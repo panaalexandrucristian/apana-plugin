@@ -8,6 +8,9 @@
     ".": "./opencode-plugin.js",
     "./tui": "./opencode-tui.js"
   },
+  "bin": {
+    "android-navigate": "./skills/jev-decision-loop/scripts/android-navigate.mjs"
+  },
   "license": "MIT",
   "author": "Alexandru-Cristian Pana",
   "repository": {

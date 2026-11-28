@@ -25,6 +25,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 export const GO_MIN = 0.6; // the chosen option needs at least this probability...
@@ -247,21 +248,24 @@ export function resolveProvider(env = process.env, readKeychain = keychain) {
 const retryable = (status) => status === 408 || status === 409 || status === 429 || (status >= 500 && status <= 599);
 
 /** POST {model, state, questions}; retries network errors, 408/409/429 and 5xx. Returns {answers, ms}. */
-export async function ask(provider, body, fetchImpl = fetch) {
+export async function ask(provider, body, fetchImpl = fetch, { signal } = {}) {
   const started = Date.now();
   let last = "no attempt";
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+    signal?.throwIfAborted();
     let response;
     try {
+      const timeout = AbortSignal.timeout(TIMEOUT_MS);
       response = await fetchImpl(provider.url, {
         method: "POST",
         headers: { Authorization: `Bearer ${provider.key}`, "Content-Type": "application/json", Accept: "application/json", "X-Title": "jev-decision-loop" },
         body: JSON.stringify({ model: provider.model, ...body }),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
     } catch (error) {
+      signal?.throwIfAborted();
       last = `request failed (${error?.name === "TimeoutError" ? "timeout" : "network"})`;
-      if (attempt < ATTEMPTS) await new Promise((r) => setTimeout(r, 400 * attempt));
+      if (attempt < ATTEMPTS) await delay(400 * attempt, undefined, { signal });
       continue;
     }
     const text = await response.text();
@@ -275,7 +279,7 @@ export async function ask(provider, body, fetchImpl = fetch) {
     try { message = JSON.parse(text)?.error?.message ?? ""; } catch {}
     last = `HTTP ${response.status}${message ? `: ${String(message).split(provider.key).join("[redacted]").split("\n")[0].slice(0, 160)}` : ""}`;
     if (!retryable(response.status) || attempt === ATTEMPTS) break;
-    await new Promise((r) => setTimeout(r, 400 * attempt));
+    await delay(400 * attempt, undefined, { signal });
   }
   throw new Refused(4, `${provider.name} ${provider.model}: ${last}`);
 }

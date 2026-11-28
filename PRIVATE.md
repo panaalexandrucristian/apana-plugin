@@ -11,6 +11,8 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.26.0` for the standalone Android navigator CLI and the `android-navigate` skill (see «Android navigator»).
+
 `0.25.0` for read-only Advisor consultations (see «OpenCode»), active goals carried across automatic handoffs (see «opencode-auto»), and retired skill removal (see «Guarded implementation tasks (historical)»).
 
 *Release checks measured on 2026-11-28 (n=1 passing run per suite):* `npm test -- --test-concurrency=4` passed 1,350 tests, `npm run test:claude-auto` passed 172 (calculated from 115 wrapper, 15 managed mode and 42 installer tests), `npm run test:claude-scope` passed 5, and `npm run test:opencode-runtime` passed all 22 on OpenCode 2.4.2. The first local `npm test` run at default concurrency had three failures, including a subprocess timeout.
@@ -178,6 +180,14 @@ The private plugin also ships `android-ui-step` (`skills/android-ui-step/`, `apa
 **Measured on 2026-10-12** (Sonnet 5.5, headless, confined, recorded screens of one app instead of a device, so observations and not rates). The same 4-step read-only task, 3 sessions per arm, with the android-cli note pasted into the prompt: with one line naming ui-step the model used it in 3 of 3 sessions and answered 12 of 12 items right (the note without the line: 0 of 3, also 12 of 12), model calls 14 against 28, cost 0.112 against 0.273 USD, context at the last call 12.6k against 21.2k tokens. As a skill (a plugin copy with all skills of this plugin and the upstream android-cli skill, prompts that do not name ui-step, built from the emulator phase of a real bug-fix session): first run, the model loaded the skill in 6 of 6 sessions but its first command was refused in all 6 (a shell variable in `--shot`), and it stopped; after the sentence «write every command in full as one plain command with literal paths» was added to SKILL.md, the skill was loaded in 6 of 6 and the program executed in 6 of 6, with both screens reached in 4 of 6 (the 2 misses asked for a card that the recorded screen does not have). A 540 px JPEG agreed with the full-size screenshot on 13 of 13 screens.
 
 **Limits.** The digest lists elements that are in the layout but not visible (an adjacent pager page, a covered card layer): it answered wrong on 2 of 13 screens, so the skill says to add `--shot` when the question is how something looks; no layout attribute separates the invisible elements (checked on 13 screens). The tests ran on a stand-in, not on a crowded real session, and not on other laptops; the saving against the same task without the skill was measured only with the note in the prompt.
+
+## Android navigator
+
+`android-navigate` starts on the current screen of the named Android app. The CLI uses Jev over the direct API with a provider key from macOS Keychain, checks the foreground package and the proposed action, and stops when the evidence does not support a navigation-only gesture. Exact `--expect` selectors verify arrival without relying on Jev's destination judgment. The result is JSON; the calling agent captures screenshots separately. The bundled CLI runs without the Jev decision-loop mode. The separate skill is offered to the model and is also available as `/apana:android-navigate`.
+
+**Measured on 2026-11-28 (n=3 paired runs on each emulator route):** median times for initial → final CLI were 7.27 → 5.26 s in Android Settings, 7.33 → 6.35 s in a Compose fixture, and 23.22 → 20.48 s in a WebView fixture. Approximate output tokens (calculated from stdout and stderr, excluding Jev, same n) were 2,268 → 1,433, 879 → 596, and 1,038 → 718, respectively.
+
+**Skill replay measured on 2026-11-28:** the initial draft and the released wording passed 5 → 15 of 25 scenarios (n=25 scenarios based on 13 prompts from 12 historical dgapp2 sessions, Qwen local, emulator state simulated). Automatic skill selection passed 0 → 5 of the 10 positive cases; workflow passed 2 → 7 of 12, and all 3 non-test requests were skipped by both. On held-out prompts the score was 2 → 3 (n=4 prompts from 4 other sessions). In an isolated OpenCode integration check (n=1 run), loading the skill resolved the bundled CLI, its `--help` ran through the shell, and the explicit command passed the prompt and skill text to the model. Automatic selection remains model-dependent; `dg-emulator-test` still competes for mixed install-and-test requests.
 
 ## Compact handoff
 

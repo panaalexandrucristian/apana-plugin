@@ -20,6 +20,7 @@ Update on each machine: `claude plugin marketplace update apana-private && claud
 | `apana:variant-check` | Before a matcher or filter over text is written or changed: lists every distinct variant of the matched token in the real data (script with counts) and requires a before/after diff. |
 | `apana:explica-clar` | A mode, switched on by the user, in which every explanation is clear. |
 | `apana:android-emulator-tuning` | Find Android Emulator source, audit effective AVD settings, tune graphics and boot, or update the SDK emulator package and verify boot. |
+| `apana:android-navigate` | Uses the bundled CLI to reach and verify the screen under test in a running Android app. |
 | `apana:android-ui-step` | Taps a label on an Android emulator and prints a digest of the new screen. |
 | `apana:review-diff` | Ask what to review (uncommitted changes, a commit, a PR) when given no argument; a fresh reviewer subagent, without the conversation that produced the code, challenges every changed hunk and every new class of the diff (why, necessary, aligned with the project standard, in the right place, optimal) in one report; the main agent applies its exact edits only on the state the reviewer saw, then has a fresh reviewer check the result in a full pass or a targeted confirmation. A bundled read-only script (`diff-target.mjs`) lists the files and hunks of the target, takes and verifies a snapshot of the reviewed state, and checks a batch of edits against it before any write. |
 | `apana:review-plan` | Ask what plan to review when given no argument; four subagents first (one finds written project standards, one looks up official best practices, one finds the most recently introduced comparable implementations with `git log`, one maps the application's layers), then a fresh reviewer subagent without the planning conversation checks each proposal across the layers it affects and challenges every step of the plan, every new class or file it adds and what it leaves out (why, necessary, aligned with the project standard, holds, in the right place, optimal); the plan text, never the code, is fixed and the pass repeated. |
@@ -38,11 +39,27 @@ Update on each machine: `claude plugin marketplace update apana-private && claud
 
 OpenCode: see [OpenCode](#opencode) below. The skills that manage Claude Code itself (the launchers and their uninstallers, `install-claude-auto`, `update-sessions`) are Claude Code only.
 
+## Android navigator CLI
+
+With Node 22+, `adb` and the `android` CLI on your Mac, open the starting screen on the connected device and run:
+
+```bash
+node skills/jev-decision-loop/scripts/android-navigate.mjs \
+  --serial emulator-5554 --app com.android.settings \
+  --goal 'Show the display and font size controls' \
+  --expect '{"role":"SeekBar","description":"Font size"}' \
+  --expect '{"role":"SeekBar","description":"Display size"}'
+```
+
+A package installation exposes the same CLI as `android-navigate`. With no `--expect`, Jev proposes whether the destination is open. Save stdout to a file and pass `--reject-arrival REPORT.json` with the same device, package and goal to continue from a screen whose Jev verdict you rejected. Screenshots are taken separately by the calling agent if needed.
+
+The CLI reads credentials from macOS Keychain, preferring TypeSafe direct before OpenRouter. Set `JEV_PROVIDER=typesafe` or `JEV_PROVIDER=openrouter` to choose one. A missing key result includes the registration command. Progress is printed to stderr; stdout contains one JSON report with the current or last readable in-app screen, judgments, actions and timings. Exit codes: `0` for `reached`, `3` for `blocked`, `2` for invalid arguments. At a blocker, the report includes Jev's recommendation when one is available. The CLI stops when navigation needs text, authentication, a change to data or settings, or leaves the requested package.
+
 ## OpenCode
 
 The supported line is OpenCode **2.4.x**, verified on **2.4.2** (the V2 plugin API; V1 is not supported). Either clone this repository and list the folder (a folder, not `opencode-plugin.js`) in `plugins` of `opencode.json` or `opencode.jsonc`, or use OpenCode's own Git install with your own Git credentials (`opencode plugin add github:panaalexandrucristian/apana-plugin`; the tests of this repository load the folder and an extracted `npm pack`, not a Git install). Restart OpenCode (or update the package) after a change: the text of the skills and commands is read when the plugin is set up, not watched.
 
-**What runs there.** `android-emulator-tuning`, `android-ui-step`, `class-graph`, `compact-handoff`, `compact-session`, `explica-clar`, `install-opencode-auto`, `jev-decision-loop`, `logic-test-debug`, `opencode-plugin-skills-sync`, `opencode-shell-guard`, `pr-convention-check`, `review-diff`, `review-plan`, `uninstall-opencode-auto`, `variant-check`, and the command `explica-optiuni`, each as `/apana:<name> <arguments>` (the arguments reach the skill untouched as the text after the command name). `compact-session` is explicit-only and is not offered to the model. The text of each skill gets a short note that maps Claude's tool names to OpenCode's; `allowed-tools` and `hooks` in a skill's frontmatter are not applied, and OpenCode's own permissions decide what runs (nothing here grants or lifts one).
+**What runs there.** `android-emulator-tuning`, `android-navigate`, `android-ui-step`, `class-graph`, `compact-handoff`, `compact-session`, `explica-clar`, `install-opencode-auto`, `jev-decision-loop`, `logic-test-debug`, `opencode-plugin-skills-sync`, `opencode-shell-guard`, `pr-convention-check`, `review-diff`, `review-plan`, `uninstall-opencode-auto`, `variant-check`, and the command `explica-optiuni`, each as `/apana:<name> <arguments>` (the arguments reach the skill untouched as the text after the command name). `compact-session` is explicit-only and is not offered to the model. The text of each skill gets a short note that maps Claude's tool names to OpenCode's; `allowed-tools` and `hooks` in a skill's frontmatter are not applied, and OpenCode's own permissions decide what runs (nothing here grants or lifts one).
 
 **The modes.** `/apana:jev-decision-loop` (or `@jev-decision-loop`) and the bare `/apana:class-graph` start their modes from the admitted message. A skill load by the model also starts the Jev loop. Jev needs one `GO` per tool call, refuses Code Mode, checks the end of a turn once, and `jev.mjs --off` ends it. A fork does not inherit a mode. State is kept under `$XDG_STATE_HOME/opencode/apana/`, apart from Claude Code's. The Jev gate applies to OpenCode tool calls; tools run by the model provider are outside it.
 

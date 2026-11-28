@@ -39,6 +39,25 @@ export function findLabel(data, label, region = null, safe = true) {
 
 const hashOf = (data) => createHash("sha1").update(JSON.stringify(data)).digest("hex");
 
+export function sendGesture(adb, kind, coordinates = []) {
+  if (kind === "back") adb("shell", "input", "keyevent", "4");
+  else adb("shell", "input", kind === "scroll" ? "swipe" : "tap", ...coordinates.map(String));
+}
+
+/** Read until two consecutive snapshots agree or the settling window expires. */
+export function waitForStable(read, fingerprint, { sleep, now, timeout, initialWait, interval = 1 }) {
+  sleep(initialWait);
+  const deadline = now() + timeout * 1000;
+  let current = read();
+  while (now() < deadline) {
+    sleep(interval);
+    const next = read();
+    if (fingerprint(next) === fingerprint(current)) return { current: next, previous: current, settled: true };
+    current = next;
+  }
+  return { current, settled: false };
+}
+
 /**
  * One step. `deps` = { run(cmd, args) -> {status, stdout}, sleep(seconds), now() -> ms } so that the logic is testable without a device.
  * Returns { action, reads, text } where `text` is what the command prints.
@@ -56,25 +75,19 @@ export function step(opts, deps) {
   let action = null;
   if (opts.tap) {
     action = findLabel(read(), opts.tap, opts.region, opts.safe !== false);
-    adb("shell", "input", "tap", String(action.x), String(action.y));
+    sendGesture(adb, "tap", [action.x, action.y]);
   } else if (opts.swipe) {
-    adb("shell", "input", "swipe", "540", "1700", "540", "900", "300");
+    sendGesture(adb, "scroll", [540, 1700, 540, 900, 300]);
     action = { swipe: "down once" };
   } else if (opts.back) {
-    adb("shell", "input", "keyevent", "4");
+    sendGesture(adb, "back");
     action = { back: true };
   }
-  if (action) sleep(opts.settle);
-  // settled = two equal reads in a row; give up after `timeout` seconds and say so
-  const deadline = now() + opts.timeout * 1000;
-  let data = read();
-  let settled = !action;
-  while (!settled && now() < deadline) {
-    sleep(1);
-    const next = read();
-    settled = hashOf(next) === hashOf(data);
-    data = next;
-  }
+  const result = action ? waitForStable(read, hashOf, {
+    sleep, now, timeout: opts.timeout, initialWait: opts.settle,
+  }) : { current: read(), settled: true };
+  let { current: data } = result;
+  const { settled } = result;
   if (appElements(data).length === 0) {
     sleep(4);
     data = read();
