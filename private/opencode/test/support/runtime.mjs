@@ -38,10 +38,9 @@ export async function startRuntime({ dir, plugin, script = [], mode = script.len
   const childEnv = { PATH: process.env.PATH, HOME: sub("home"), XDG_CONFIG_HOME: sub("config"), XDG_DATA_HOME: sub("data"), XDG_CACHE_HOME: sub("cache"), XDG_STATE_HOME: sub("state"), TMPDIR: sub("tmp"), ...env };
   const listen = port ?? 20000 + Math.floor(Math.random() * 20000);
   const ws = workspace ?? sub("ws");
-  const child = spawn(OPENCODE, ["serve", "--hostname", "127.0.0.1", "--port", String(listen), "--print-logs"], { cwd: ws, env: childEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
-  const closed = new Promise((resolve) => child.once("close", resolve));
   writeFileSync(sub("server.log"), "");
   let log = "";
+  let child, closed, headers;
   const collect = (chunk) => {
     log += chunk;
     try {
@@ -50,27 +49,40 @@ export async function startRuntime({ dir, plugin, script = [], mode = script.len
       // Directory already cleaned up on exit.
     }
   };
-  child.stdout.on("data", collect);
-  child.stderr.on("data", collect);
-  const stop = async () => {
+  const stopServer = async () => {
     try {
       process.kill(-child.pid, "SIGKILL");
     } catch {
       // Already gone.
     }
-    await Promise.allSettled([closed, stub.close()]);
+    await closed;
+  };
+  const base = `http://127.0.0.1:${listen}`;
+  const openServer = async () => {
+    const offset = log.length;
+    child = spawn(OPENCODE, ["serve", "--hostname", "127.0.0.1", "--port", String(listen), "--print-logs"], { cwd: ws, env: childEnv, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    closed = new Promise((resolve) => child.once("close", resolve));
+    child.stdout.on("data", collect);
+    child.stderr.on("data", collect);
+    let password;
+    for (let i = 0; i < 100 && !password; i += 1) {
+      password = /server password (\S+)/.exec(log.slice(offset))?.[1];
+      if (!password) await sleep(200);
+    }
+    if (!password) {
+      await stopServer();
+      throw new Error(`OpenCode did not start:\n${log.slice(offset, offset + 1500)}`);
+    }
+    headers = { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`, "content-type": "application/json", "x-opencode-directory": ws };
+    return password;
   };
   let password;
-  for (let i = 0; i < 100 && !password; i += 1) {
-    password = /server password (\S+)/.exec(log)?.[1];
-    if (!password) await sleep(200);
+  try {
+    password = await openServer();
+  } catch (error) {
+    await stub.close();
+    throw error;
   }
-  if (!password) {
-    await stop();
-    throw new Error(`OpenCode did not start:\n${log.slice(0, 1500)}`);
-  }
-  const base = `http://127.0.0.1:${listen}`;
-  const headers = { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`, "content-type": "application/json", "x-opencode-directory": ws };
   const api = async (method, path, body, directory) => {
     const res = await fetch(`${base}${path}`, { method, headers: directory ? { ...headers, "x-opencode-directory": directory } : headers, body: body === undefined ? undefined : JSON.stringify(body) });
     const text = await res.text();
@@ -88,7 +100,9 @@ export async function startRuntime({ dir, plugin, script = [], mode = script.len
     home: sub("home"),
     api,
     log: () => log,
-    close: stop,
+    async close() { await Promise.allSettled([stopServer(), stub.close()]); },
+    async restart() { await stopServer(); password = await openServer(); },
+    terminal: () => ({ binary: OPENCODE, base, env: { ...childEnv, OPENCODE_SERVER_PASSWORD: password, TERM: "xterm-256color" } }),
     /** Changes the usage the stand-in provider reports from the next reply on. */
     setUsage: stub.setUsage,
     requests: () => readFileSync(sub("requests.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)),

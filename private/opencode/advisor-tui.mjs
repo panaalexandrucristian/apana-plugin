@@ -6,7 +6,27 @@ export function setupAdvisorTui(context) {
     return route?.type === "session" ? route.sessionID : undefined;
   };
   const notify = (message, variant = "info") => context.ui.toast.show({ title: "Advisor", message, variant });
-  const rpc = () => context.client.rpc(advisorRPC);
+  const rpc = async (method, input, location) => {
+    // OpenCode registers RPCs asynchronously the first time a location is opened.
+    const deadline = Date.now() + 2_000;
+    for (;;) {
+      try {
+        return await context.client.rpc(advisorRPC)[method](input, { location });
+      } catch (error) {
+        if (error?.type !== "rpc.unavailable" || Date.now() >= deadline) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+  };
+  const sessionLocation = async (sessionID) => {
+    try {
+      const { location } = await context.client.session.get({ sessionID });
+      if (location?.directory) return location;
+    } catch {
+      // The location is required; the terminal can be attached to a different project.
+    }
+    notify("The current session directory could not be determined.", "error");
+  };
   const selecting = new Set();
 
   async function consult(question) {
@@ -14,14 +34,37 @@ export function setupAdvisorTui(context) {
     if (!sessionID || selecting.has(sessionID)) return;
     selecting.add(sessionID);
     try {
-      const { models } = await rpc().options({ sessionID });
+      const location = await sessionLocation(sessionID);
+      if (!location || currentSession() !== sessionID) return;
+      const moved = () => notify("The session moved. Run Consult Advisor again in its current directory.", "warning");
+      const select = async (dialog) => {
+        const stop = context.data.on("session.moved", ({ data }) => {
+          if (data.sessionID !== sessionID || currentSession() !== sessionID) return;
+          context.ui.dialog.clear();
+          moved();
+        });
+        try {
+          return await context.ui.dialog.select(dialog);
+        } finally {
+          stop();
+        }
+      };
+      const stillHere = async () => {
+        if (currentSession() !== sessionID) return false;
+        const latest = await sessionLocation(sessionID);
+        if (currentSession() !== sessionID || !latest) return false;
+        if (latest.directory === location.directory && latest.projectID === location.projectID) return true;
+        moved();
+        return false;
+      };
+      const { models } = await rpc("options", { sessionID }, location);
       if (!models.length) {
         notify("No configured text model supports the Advisor's read tools.", "warning");
         return;
       }
-      if (currentSession() !== sessionID) return;
+      if (!(await stillHere())) return;
       const key = ({ providerID, id }) => `${providerID}/${id}`;
-      const modelKey = await context.ui.dialog.select({
+      const modelKey = await select({
         title: "Advisor model",
         current: key(models[0]),
         options: models.map((model, i) => ({
@@ -30,24 +73,24 @@ export function setupAdvisorTui(context) {
           ...(i === 0 ? { description: "Recommended" } : {}),
         })),
       });
-      if (modelKey === undefined || currentSession() !== sessionID) return;
+      if (modelKey === undefined || !(await stillHere())) return;
       const model = models.find((candidate) => key(candidate) === modelKey);
       if (!model) return;
       const recommend = model.variants.indexOf("high") + 1;
-      const effort = await context.ui.dialog.select({
+      const effort = await select({
         title: "Advisor effort",
         current: recommend,
         options: ["Default", ...model.variants].map((title, value) => ({
           title, value, ...(value === recommend ? { description: "Recommended" } : {}),
         })),
       });
-      if (effort === undefined || currentSession() !== sessionID) return;
+      if (effort === undefined || !(await stillHere())) return;
       const variant = model.variants[effort - 1];
       notify("Consulting. Use /apana:advisor-cancel to stop.");
-      const result = await rpc().consult({
+      const result = await rpc("consult", {
         sessionID, providerID: model.providerID, modelID: model.id, question: question ?? "",
         ...(variant === undefined ? {} : { variant }),
-      });
+      }, location);
       if (!result.ok) notify(result.message, "warning");
     } catch {
       notify("Advisor is unavailable. Check that the Apana server plugin is loaded in this project.", "error");
@@ -60,7 +103,9 @@ export function setupAdvisorTui(context) {
     const sessionID = currentSession();
     if (!sessionID) return;
     try {
-      if (!(await rpc().cancel({ sessionID })).cancelled) notify("No advisor is running for this session.");
+      const location = await sessionLocation(sessionID);
+      if (!location || currentSession() !== sessionID) return;
+      if (!(await rpc("cancel", { sessionID }, location)).cancelled) notify("No advisor is running for this session.");
     } catch {
       notify("Could not reach the Advisor server plugin.", "error");
     }

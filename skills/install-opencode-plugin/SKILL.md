@@ -1,0 +1,29 @@
+---
+name: install-opencode-plugin
+description: "Installs and diagnoses the full Apana plugin for OpenCode, including Consult Advisor. Use when setting up Apana in OpenCode, when Advisor is missing from the terminal palette, or when repairing or uninstalling the local Apana plugin link."
+---
+
+# Install the Apana plugin for OpenCode
+
+This installs Apana's server and terminal components together: its OpenCode skills, hooks, modes, compaction and Advisor. It does not install the `opencode-auto` launcher. `/apana:advisor` starts a consultation.
+
+Run the bundled Node.js installer from the affected OpenCode project (or pass `--directory DIR`). Run it from Claude Code for initial setup if OpenCode has not loaded Apana yet. Without either skill catalog, use the direct command in the repository README.
+
+```sh
+node "${CLAUDE_SKILL_DIR}/scripts/install.mjs" --check
+node "${CLAUDE_SKILL_DIR}/scripts/install.mjs" --dry-run
+node "${CLAUDE_SKILL_DIR}/scripts/install.mjs"
+```
+
+- `--check` reports configured sources, legacy entries and whether the running service loaded both components in the chosen directory. A missing or incomplete component or a remaining legacy entry is a failed check. The check and dry runs do not edit configuration.
+- The default install preserves existing installations and links. For a new local installation it links the updated marketplace checkout or stable repository containing this script into `plugins/apana` under `$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`). Use `--source DIR` to select another stable, updated copy.
+
+## Migrate an existing setup
+
+1. Run `node "${CLAUDE_SKILL_DIR}/scripts/install.mjs" --migrate --dry-run`. Show which entries it found in `opencode.json(c)` and `cli.json`. It targets the local Apana plugin entry, the direct Apana `skills/` path and the temporary `apana-advisor-cli` entry. The detached adapter file is left in place. A different plugin source or configuration with options is left for the user to resolve.
+2. Only if the user approved removing the listed entries, run the same command with `--migrate` and without `--dry-run`. This keeps unrelated settings and comments.
+3. Recheck the affected directory. If the service still reports Apana absent or incomplete after reload, ask the user to finish active sessions before using `opencode service restart`. Do not restart the shared service yourself. Reopen the same session; verify `server=true, tui=true` and exactly one **Consult Advisor** in `Ctrl+P`.
+
+## Uninstall
+
+`node "${CLAUDE_SKILL_DIR}/scripts/install.mjs" --uninstall` removes only the link created by this installer. Add `--dry-run` to preview it. Configured packages, user-created links, and source files stay in place.

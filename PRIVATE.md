@@ -11,6 +11,10 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.27.0` for Advisor RPC routing by source-session location and the shared skill for installing, diagnosing and migrating the full Apana plugin for OpenCode (see «OpenCode»).
+
+*Release checks measured on 2026-11-28 (n=1 run per suite):* `npm test -- --test-concurrency=4` passed 1,377 tests; `npm run test:claude-auto` passed 172 (calculated from 115 wrapper, 15 managed mode and 42 installer tests). The implementation check on real OpenCode 2.4.2 passed all 24 runtime tests (measured, n=1 run).
+
 `0.26.0` for the standalone Android navigator CLI and the `android-navigate` skill (see «Android navigator»).
 
 `0.25.0` for read-only Advisor consultations (see «OpenCode»), active goals carried across automatic handoffs (see «opencode-auto»), and retired skill removal (see «Guarded implementation tasks (historical)»).
@@ -512,6 +516,10 @@ The old `install-claude-scope` skill and launcher sources have been removed. The
 *Handoff.* `opencode_source.py` used to refuse a session that has a `skill` message (what OpenCode appends when a skill is activated through its API, data `{skill, name, text}`). It now keeps it whole in a blob, lists the id for reloading and covers it in the independent source inventory; the test that refused it now checks that a skill message with a non-string text is refused.
 
 *Advisor (`0.25.0`).* A terminal command chooses a model and variant from the live project catalog, takes a verified snapshot at the next model-call boundary, and runs a read-only child. A linked child's native report persists and wakes an idle source. If the source request was already assembled, the context hook inserts the same report under its inbox ID; it writes nothing to session history itself. Consultation state is shared by session ID because OpenCode can load the RPC and the context hook through different aliases of the same directory. The archive tool limits file reads to the handoff and calls its bounded reader. A note that fits the selected model's inline budget goes directly in the first request; larger notes and referenced blobs use the reader.
+
+*Advisor installation and routing (`0.27.0`).* The terminal sends each Advisor RPC to the source session's current location and closes the picker if that session moves during selection. Cancellation waits for the Advisor child to stop before the consultation reports its outcome. `install-opencode-plugin` installs the full Apana plugin from a stable source, checks that both entrypoints loaded, and can preview or remove redundant legacy declarations or uninstall its managed link.
+
+**Measured on 2026-11-28 with OpenCode 2.4.2.** In isolated profiles with GPT-6.2 Sol and NVIDIA Nemotron, a clean install exposed both entrypoints, and a consultation delivered exactly one completed reply per session before testing the moved location and one per moved session (n=2 consultations per location, one per model). The Nemotron cancellation test added only OpenCode's native cancellation notice (n=1). A server-only profile based on the previous release kept its session through migration, displayed one Consult Advisor entry, and delivered one Nemotron reply (n=1 migration).
 
 **Advisor optimization, measured on OpenCode 2.4.2** (2026-11-28, local stand-in provider, n=1 consultation per arm): for the same conversation and question, the verified note was 4,432 bytes in both arms. Reading it via the advisor's tool took two requests to the advisor model and 166 ms from consultation submission to receipt; including it in the first request took one and 107 ms. This measures an avoided provider round trip on that input, not a latency estimate for a real provider.
 

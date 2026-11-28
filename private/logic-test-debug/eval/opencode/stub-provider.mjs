@@ -17,7 +17,7 @@ export function startStub({ logFile, port = 0, mode = "text", skillId = "logic-t
   const server = createServer((req, res) => {
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
+    req.on("end", async () => {
       const raw = Buffer.concat(chunks).toString("utf8");
       let body = null;
       try {
@@ -36,7 +36,7 @@ export function startStub({ logFile, port = 0, mode = "text", skillId = "logic-t
       const hasToolResult = Array.isArray(body?.messages) && body.messages.some((m) => m?.role === "tool");
       const wantsSkill = mode === "load-skill" && !calledSkill && !hasToolResult && tools.includes("skill");
       // mode "script": one scripted tool call per main request (a request that offers tools), then plain text.
-      const response = respond?.({ body, tools });
+      const response = await respond?.({ body, tools });
       const scripted = response?.tool ?? (mode === "script" && tools.length > 0 && scriptIndex < script.length ? script[scriptIndex++] : null);
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
       const chunk = (delta, finish = null) => res.write(`data: ${JSON.stringify({ id: `stub-${n}`, object: "chat.completion.chunk", created: 0, model: body?.model ?? "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`);

@@ -2,10 +2,11 @@
 // every request and calls the tools a test scripts, no credentials, no cost. Off unless APANA_OPENCODE_RUNTIME=1, and only for
 // the version it was written for: a run that skips proves nothing about OpenCode.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { execFile, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { promisify } from "node:util";
 import { CLAUDE_ONLY_SKILLS, OPENCODE_SKILLS, ROOT } from "../catalog.mjs";
 import { tempDir } from "./support/fake-ctx.mjs";
 import { opencodeVersion, startRuntime, textOfRole } from "./support/runtime.mjs";
@@ -13,6 +14,7 @@ import { opencodeVersion, startRuntime, textOfRole } from "./support/runtime.mjs
 const version = process.env.APANA_OPENCODE_RUNTIME === "1" ? opencodeVersion() : null;
 const reason = process.env.APANA_OPENCODE_RUNTIME !== "1" ? "set APANA_OPENCODE_RUNTIME=1 to run the tests on a real OpenCode" : !/^v?2\.4\./.test(version ?? "") ? `written for OpenCode 2.4.x, found ${version}` : false;
 const JEV = join(ROOT, "skills", "jev-decision-loop", "scripts", "jev.mjs");
+const INSTALLER = join(ROOT, "skills", "install-opencode-plugin", "scripts", "install.mjs");
 
 const open = [];
 const start = async (options) => {
@@ -48,7 +50,153 @@ async function settle(rt, n, ms = 30000) {
 }
 const toolResults = (request) => (request.body.messages ?? []).filter((m) => m.role === "tool").map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)));
 
+async function advisorTerminal(rt, session, title, action, signal = join(rt.dir, "advisor-request-pending")) {
+  const { binary, base, env } = rt.terminal();
+  await promisify(execFile)("python3", ["-B", join(ROOT, "private/opencode/test/support/advisor-terminal.py"),
+    binary, base, rt.ws, session, title, action, signal], { env, timeout: 130_000 });
+}
+
+async function installApana(rt, ...args) {
+  const { env } = rt.terminal();
+  return promisify(execFile)(process.execPath, [INSTALLER, ...args], { env, cwd: rt.ws, timeout: 20_000 });
+}
+
+async function apanaFeatures(rt, directory = rt.ws) {
+  const query = new URLSearchParams({ "location[directory]": directory });
+  const { status, json } = await rt.api("GET", `/api/plugin?${query}`);
+  assert.equal(status, 200);
+  return json.data.find(({ id }) => id === "apana")?.features;
+}
+
 describe("on a real OpenCode 2.4.x", { skip: reason, timeout: 600000 }, () => {
+  it("installs Apana into a clean profile and runs Advisor through the real palette across worktrees", { timeout: 250000 }, async () => {
+    const delayed = Promise.withResolvers();
+    let cancelling = false;
+    const rt = await startRuntime({
+      dir: join(realpathSync(tempDir("apana-advisor-terminal-")), "run"),
+      respond: ({ tools }) => {
+        if (!tools.includes("apana_advisor_archive")) return { text: "SOURCE_STUB_REPLY" };
+        if (!cancelling) return { text: "ADVISOR_STUB_REPLY" };
+        writeFileSync(join(rt.dir, "advisor-request-pending"), "");
+        return delayed.promise;
+      },
+    });
+    open.push(rt);
+    try {
+      const git = (...args) => {
+        const result = spawnSync("git", ["-C", rt.ws, ...args], { encoding: "utf8" });
+        assert.equal(result.status, 0, result.stderr);
+      };
+      git("init");
+      git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-m", "fixture");
+      const moved = join(rt.dir, "moved");
+      git("worktree", "add", "--detach", moved);
+
+      const title = "Advisor migration source";
+      const source = await rt.session(title);
+      assert.equal(await apanaFeatures(rt), undefined);
+      assert.match((await installApana(rt)).stdout, /Linking/);
+      assert.doesNotMatch((await installApana(rt)).stdout, /Linking/);
+      await rt.restart();
+      await rt.ready();
+      assert.deepEqual(await apanaFeatures(rt), { server: true, tui: true });
+      assert.equal(existsSync(join(rt.dir, "config/opencode/cli.json")), false);
+      assert.equal((await rt.api("GET", `/api/session/${source}`)).json.data.id, source);
+
+      await rt.prompt(source, "ADVISOR_TERMINAL_SOURCE");
+      assert.equal((await rt.api("POST", `/api/experimental/session/${source}/wait`, {})).status, 204);
+      const replies = async () => (JSON.stringify(await rt.messages(source)).match(/<background-result\b/g) ?? []).length;
+      const consult = async (count) => {
+        const delivered = join(rt.dir, "advisor-delivered");
+        const terminal = advisorTerminal(rt, source, title, "consult", delivered);
+        const verify = until(async () => (await replies()) === count, `expected ${count} native Advisor replies`);
+        const results = await Promise.allSettled([terminal, verify.then(() => writeFileSync(delivered, ""))]);
+        try {
+          const failures = results.filter((result) => result.status === "rejected");
+          if (failures.length) throw new Error(failures.map(({ reason }) => reason.message).join("\n"));
+        } catch (error) {
+          const advisorRequests = rt.mainRequests().filter(({ body }) => body.tools.some(({ function: tool }) => tool.name === "apana_advisor_archive")).length;
+          const tail = rt.log().split("\n").filter((line) => line.includes("ERROR")).slice(-5).join("\n");
+          throw new Error(`${error.message}\nAdvisor requests: ${advisorRequests}; replies: ${await replies()}\n${tail}`, { cause: error });
+        } finally {
+          if (existsSync(delivered)) unlinkSync(delivered);
+        }
+      };
+      await consult(1);
+      assert.equal((await rt.api("POST", `/api/experimental/session/${source}/wait`, {})).status, 204);
+
+      const selecting = join(rt.dir, "advisor-selecting");
+      await Promise.all([
+        advisorTerminal(rt, source, title, "move", selecting),
+        until(() => existsSync(selecting), "the Advisor model picker did not open").then(async () => {
+          const move = await rt.api("POST", `/api/session/${source}/move`, { directory: moved });
+          assert.equal(move.status, 204, move.text);
+        }),
+      ]);
+      const movedSession = (await rt.api("GET", `/api/session/${source}`)).json.data;
+      assert.equal(realpathSync(movedSession.location.directory), realpathSync(moved));
+      const options = (directory) => rt.api("POST", `/api/rpc/apana-advisor/options?${new URLSearchParams({ "location[directory]": directory })}`, { input: { sessionID: source } });
+      assert.equal((await options(rt.ws)).status, 500, "the old directory cannot serve this session");
+      await consult(2);
+      const routed = await options(movedSession.location.directory);
+      assert.equal(routed.status, 200, routed.text);
+      cancelling = true;
+      await advisorTerminal(rt, source, title, "cancel");
+      assert.equal(existsSync(join(rt.dir, "advisor-request-pending")), true);
+      delayed.resolve({ text: "CANCELLED_STUB_REPLY" });
+      const children = (await rt.api("GET", `/api/session?parentID=${source}&order=desc`, undefined, moved)).json.data;
+      assert.equal(children.length, 3);
+      assert.equal((await rt.api("POST", `/api/experimental/session/${children[0].id}/wait`, {}, moved)).status, 204);
+      assert.equal((await rt.api("POST", `/api/experimental/session/${source}/wait`, {}, moved)).status, 204);
+      const history = JSON.stringify(await rt.messages(source));
+      assert.doesNotMatch(history, /CANCELLED_STUB_REPLY/, "the cancelled consultation must not deliver the model's response");
+      assert.equal((history.match(/ADVISOR_STUB_REPLY/g) ?? []).length, 2, "only the completed consultations delivered advice");
+    } finally {
+      delayed.resolve({ text: "CANCELLED_STUB_REPLY" });
+    }
+  });
+
+  it("migrates an existing server-only profile and shows one native Advisor entry without a cli.json adapter", { timeout: 150000 }, async () => {
+    let legacy;
+    const rt = await startRuntime({
+      dir: join(tempDir("apana-advisor-migration-"), "run"),
+      setup(sub) {
+        legacy = sub("home/.claude/plugins/marketplaces/apana-private");
+        mkdirSync(join(legacy, "skills"), { recursive: true });
+        writeFileSync(join(legacy, "package.json"), JSON.stringify({
+          name: "apana-plugin", type: "module", exports: { ".": "./server.js" },
+          repository: { url: "git+https://github.com/panaalexandrucristian/apana-plugin.git" },
+        }));
+        writeFileSync(join(legacy, "server.js"), 'export default { id: "apana", setup() {} };');
+      },
+    });
+    open.push(rt);
+    const server = join(rt.dir, "config/opencode/opencode.jsonc");
+    const cli = join(rt.dir, "config/opencode/cli.json");
+    const adapter = join(rt.dir, "config/opencode/apana-advisor-cli/tui.js");
+    mkdirSync(join(adapter, ".."), { recursive: true });
+    writeFileSync(adapter, `export { default } from ${JSON.stringify(join(ROOT, "opencode-tui.js"))};`);
+    const config = JSON.parse(readFileSync(server, "utf8"));
+    writeFileSync(server, JSON.stringify({ ...config, plugins: [legacy], skills: [join(legacy, "skills")] }));
+    writeFileSync(cli, JSON.stringify({ plugins: ["./apana-advisor-cli"] }));
+    await rt.restart();
+    await until(async () => (await apanaFeatures(rt))?.server, "legacy server part did not load");
+    assert.deepEqual(await apanaFeatures(rt), { server: true });
+    const title = "Legacy Advisor source";
+    const source = await rt.session(title);
+    const { stdout } = await installApana(rt, "--migrate");
+    assert.match(stdout, /temporary Advisor TUI adapter/);
+    assert.match(stdout, /Removing redundant entries/);
+    assert.deepEqual(JSON.parse(readFileSync(cli, "utf8")).plugins, []);
+    assert.equal(existsSync(adapter), true, "the detached workaround file is preserved");
+    assert.deepEqual(JSON.parse(readFileSync(server, "utf8")), { ...config, skills: [] });
+    await rt.restart();
+    await rt.ready();
+    assert.deepEqual(await apanaFeatures(rt), { server: true, tui: true });
+    assert.equal((await rt.api("GET", `/api/session/${source}`)).json.data.id, source);
+    await advisorTerminal(rt, source, title, "palette");
+  });
+
   it("registers the OpenCode skills and their commands, and none of the tools of Claude Code", { timeout: 90000 }, async () => {
     const rt = await start({});
     const ids = (await rt.skills()).map((s) => s.id);

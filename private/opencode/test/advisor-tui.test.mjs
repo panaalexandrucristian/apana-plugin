@@ -7,26 +7,46 @@ const MODELS = [
   { providerID: "local", id: "r", name: "Local", variants: [] },
 ];
 
-function terminal(model, effort) {
+function terminal(model, effort, afterSelect = () => {}) {
   const dialogs = [];
   const calls = [];
   const toasts = [];
   let commands;
   const route = { type: "session", sessionID: "source" };
+  const session = { location: { directory: "/moved" } };
+  const locations = [];
+  let onMove, cleared;
   setupAdvisorTui({
     keymap: { layer: (create) => { commands = create().commands; } },
+    data: { on: (type, handler) => {
+      assert.equal(type, "session.moved");
+      onMove = handler;
+      return () => { onMove = undefined; };
+    } },
     ui: {
       router: { current: () => route },
-      dialog: { select: async (dialog) => { dialogs.push(dialog); return dialogs.length === 1 ? model : effort; } },
+      dialog: {
+        clear: () => { cleared = true; },
+        select: async (dialog) => {
+          dialogs.push(dialog);
+          afterSelect(dialog, session, (sessionID) => onMove({ data: { sessionID } }));
+          if (cleared) return;
+          return dialogs.length === 1 ? model : effort;
+        },
+      },
       toast: { show: (toast) => toasts.push(toast) },
     },
-    client: { rpc: () => ({
-      options: async () => ({ models: MODELS }),
-      consult: async (input) => { calls.push(input); return { ok: true }; },
-      cancel: async (input) => { calls.push(input); return { cancelled: true }; },
-    }) },
+    location: { directory: "/terminal" },
+    client: {
+      session: { get: async () => session },
+      rpc: () => ({
+        options: async (_input, request) => { locations.push(request?.location); return { models: MODELS }; },
+        consult: async (input, request) => { locations.push(request?.location); calls.push(input); return { ok: true }; },
+        cancel: async (input, request) => { locations.push(request?.location); calls.push(input); return { cancelled: true }; },
+      }),
+    },
   });
-  return { consult: commands[0], cancel: commands[1], route, dialogs, calls, toasts };
+  return { consult: commands[0], cancel: commands[1], route, session, locations, dialogs, calls, toasts };
 }
 
 it("chooses a configured model and sends only its selected variant and question", async () => {
@@ -40,13 +60,45 @@ it("chooses a configured model and sends only its selected variant and question"
 });
 
 it("uses the model default when there are no variants and passes an explicit cancellation to the source", async () => {
-  const { consult, cancel, dialogs, calls } = terminal("local/r", 0);
+  const { consult, cancel, dialogs, calls, locations } = terminal("local/r", 0);
   await consult.run();
   assert.equal(dialogs[1].current, 0);
   assert.deepEqual(dialogs[1].options.map(({ title }) => title), ["Default"]);
   assert.deepEqual(calls, [{ sessionID: "source", providerID: "local", modelID: "r", question: "" }]);
   await cancel.run();
   assert.deepEqual(calls[1], { sessionID: "source" });
+  assert.deepEqual(locations.map((location) => location?.directory), ["/moved", "/moved", "/moved"]);
+});
+
+it("invalidates a selection if the same session moves between worktrees", async () => {
+  for (const title of ["Advisor model", "Advisor effort"]) {
+    const { consult, calls, toasts } = terminal("remote/r", 2, (dialog, session) => {
+      if (dialog.title === title) session.location = { directory: "/moved-again" };
+    });
+    await consult.run();
+    assert.deepEqual(calls, []);
+    assert.match(toasts[0].message, /session moved/);
+  }
+});
+
+it("closes the open selector when its session moves, ignoring another session's move", async () => {
+  const { consult, dialogs, calls, toasts } = terminal("remote/r", 2, (dialog, _session, move) => {
+    move(dialog.title === "Advisor model" ? "another" : "source");
+  });
+  await consult.run();
+  assert.equal(dialogs.length, 2);
+  assert.deepEqual(calls, []);
+  assert.match(toasts[0].message, /session moved/);
+});
+
+it("does not fall back to the terminal directory when the session location is missing", async () => {
+  const { consult, cancel, session, locations, toasts } = terminal("remote/r", 2);
+  delete session.location;
+  await consult.run();
+  await cancel.run();
+  assert.deepEqual(locations, []);
+  assert.equal(toasts.length, 2);
+  assert.ok(toasts.every(({ message }) => message.includes("session directory")));
 });
 
 it("dismissing either selector leaves the source alone", async () => {

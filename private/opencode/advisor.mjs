@@ -191,11 +191,13 @@ export async function setupAdvisor(ctx, env = process.env, { deadlineMs = DEADLI
       clearTimeout(timer);
       signal.removeEventListener("abort", unblock);
       active.finished.resolve(advice);
-      consultations.delete(sessionID);
       if (active.childID) {
         children.delete(active.childID);
-        if (!advice) void ctx.session.interrupt({ sessionID: active.childID, resume: false }).catch(() => {});
+        if (!advice) await ctx.session.interrupt({ sessionID: active.childID, resume: false }, {
+          signal: AbortSignal.timeout(5_000),
+        }).catch(() => {});
       }
+      consultations.delete(sessionID);
     }
   }
 

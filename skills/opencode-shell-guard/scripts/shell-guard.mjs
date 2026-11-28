@@ -44,6 +44,7 @@ export class JsoncError extends Error {}
 export function parseJsonc(text) {
   let i = 0;
   const comments = [];
+  const arrayItems = new Map();
   const fail = (message) => {
     const before = text.slice(0, i).split("\n");
     throw new JsoncError(`${message} at line ${before.length}, column ${before.at(-1).length + 1}`);
@@ -87,12 +88,17 @@ export function parseJsonc(text) {
   const array = () => {
     i++;
     const out = [];
+    const items = [];
+    arrayItems.set(out, items);
     for (;;) {
       skip();
       if (text[i] === "]") return i++, out;
+      const start = i;
       out.push(value());
+      const item = { start, end: i, comma: null };
+      items.push(item);
       skip();
-      if (text[i] === ",") i++;
+      if (text[i] === ",") item.comma = i++;
       else if (text[i] === "]") return i++, out;
       else fail("expected , or ]");
     }
@@ -129,7 +135,7 @@ export function parseJsonc(text) {
   for (const key of ["shell", "permissions"]) {
     if (root.members.filter((m) => m.key === key).length > 1) throw new JsoncError(`"${key}" appears more than once`);
   }
-  return { ...root, comments };
+  return { ...root, comments, arrayItems };
 }
 
 const sameRule = (a, b) => a && typeof a === "object" && Object.keys(a).length === 3 && a.action === b.action && a.resource === b.resource && a.effect === b.effect;
@@ -439,7 +445,7 @@ export function run(argv, { env = process.env, platform = process.platform, home
   return finish(lines.some((line) => line.startsWith("fail ")) ? 1 : 0);
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { code, output } = run(process.argv.slice(2));
   process.stdout.write(output);
   process.exitCode = code;
