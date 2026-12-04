@@ -7,5 +7,11 @@ export default {
     } catch {
       console.warn("[apana] the Advisor command is unavailable in this terminal");
     }
+    try {
+      const { setupMakePlanTui } = await import("./private/opencode/make-plan-tui.mjs");
+      setupMakePlanTui(context);
+    } catch {
+      console.warn("[apana] the Make plan command is unavailable in this terminal");
+    }
   },
 };

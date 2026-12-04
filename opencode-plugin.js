@@ -26,9 +26,17 @@ export default {
     } catch {
       console.warn("[apana] Advisor is unavailable");
     }
+    let makePlan;
+    try {
+      const { setupMakePlan } = await import("./private/opencode/make-plan.mjs");
+      makePlan = await setupMakePlan(ctx);
+    } catch {
+      console.warn("[apana] Make plan is unavailable");
+    }
     return async () => {
       apana.dispose();
       await advisor?.dispose();
+      await makePlan?.dispose();
     };
   },
 };

@@ -1,0 +1,375 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { checkPlan } from "../../../skills/make-plan/scripts/check-plan.mjs";
+
+const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "skills", "make-plan", "scripts", "check-plan.mjs");
+const REPORT = `## Review report\n${"The plan reads src/greet.mjs:1 and the test file and the steps hold. ".repeat(8)}\n\n## Proposed plan edits\nNone.\n\n## Questions for the owner\nNone.\n\n## Applied edits\nNone.\n`;
+const PHASE = (n) => `### Phase ${n}\nTest first: add the test in test/greet.test.mjs; run npm test; it fails with a missing export.\nThen: add the function in src/greet.mjs.\n`;
+const APPROACH = (x) => `## Approach ${x}\nFiles: src/greet.mjs (the function), test/greet.test.mjs (its test).\n${PHASE(1)}End-to-end: none possible, the repository has no CLI; the gap is a CLI.\n`;
+const FILES = {
+  "00-request.md": "## Request\nAdd greetAll.\n\n## Owner decisions\nNo functional questions: the request is complete.\n",
+  "01-research.md": "## Standards\nAGENTS.md:3 says tests first.\n\n## Best practices\nhttps://nodejs.org/api/test.html\n\n## Precedents\ncommit 9617907 added greet.\n\n## Layers\nsrc and test.\n\n## How this project tests\nnpm test, package.json:5.\n",
+  "02-approaches.md": `${APPROACH("A")}\n${APPROACH("B")}`,
+  "03-comparison.md": "## Approach A\nPros: one line (src/greet.mjs:1).\nCons: none.\n\n## Approach B\nPros: explicit.\nCons: longer.\n\n## Choice\nChosen: Approach A. B adds code for no gain.\n",
+  "04-review-round-1.md": REPORT,
+  "04-review-round-2.md": REPORT,
+  "plan.md": `# Plan\nApproach chosen: A (comparison in 03-comparison.md)\n\n## Phase 1\nTest first: add the test; run npm test; it fails.\nThen: add the function.\n\n## End-to-end\nNone possible: no CLI.\n\n## Acceptance criteria\nCriterion: greetAll(["Ana"]) gives ["Hello, Ana!"]; passes if equal. Check: npm test. Status: planned, not run\n\n## Decision needed from the user\nNone.\n`,
+};
+const folder = (change = {}) => {
+  const dir = mkdtempSync(join(tmpdir(), "make-plan-check-"));
+  for (const [name, text] of Object.entries({ ...FILES, ...change })) if (text !== null) writeFileSync(join(dir, name), text);
+  return dir;
+};
+const fails = (change, step = "all") => {
+  const dir = folder(change);
+  try {
+    return checkPlan(dir, step, { rounds: 2, round: 1 });
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+};
+
+describe("make-plan check-plan.mjs", () => {
+  it("passes a complete folder, step by step and all at once", () => {
+    assert.deepEqual(fails({}), []);
+    for (const step of ["request", "research", "approaches", "comparison", "review", "plan"]) assert.deepEqual(fails({}, step), [], step);
+  });
+
+  it("fails each missing file and names the file", () => {
+    for (const name of Object.keys(FILES)) assert.ok(fails({ [name]: null }).some((line) => line.startsWith(`${name}:`)), name);
+  });
+
+  it("catches a reviewer report saved as a summary", () => {
+    const out = fails({ "04-review-round-1.md": "Round 1 reviewer report: no finding. Full report was returned in the session.\n" });
+    assert.ok(out.some((line) => line.includes("04-review-round-1.md") && line.includes("must start with its own")));
+    assert.ok(out.some((line) => line.includes("too short")));
+  });
+
+  it("catches a skipped round and accepts one that is declared as not reviewed, with a warning", () => {
+    assert.ok(fails({ "04-review-round-2.md": null }).some((line) => line.startsWith("04-review-round-2.md:")));
+    const out = fails({ "04-review-round-2.md": "Not independently reviewed: delegation is unavailable here.\n" });
+    assert.deepEqual(out.filter((line) => !line.startsWith("warning:")), []);
+    assert.ok(out.some((line) => line.startsWith("warning:")));
+  });
+
+  it("catches more review files than rounds", () => {
+    assert.ok(fails({ "04-review-round-3.md": REPORT }).some((line) => line.includes("more review files")));
+  });
+
+  it("requires two approaches unless one is justified, and test-first phases", () => {
+    assert.ok(fails({ "02-approaches.md": APPROACH("A") }).some((line) => line.includes("fewer than two")));
+    assert.deepEqual(fails({ "02-approaches.md": `## Only one approach\nThe API allows only this.\n\n${APPROACH("A")}` }), []);
+    assert.ok(fails({ "02-approaches.md": APPROACH("A").replace("Test first:", "First:") + APPROACH("B") }).some((line) => line.includes("Test first")));
+    assert.ok(fails({ "02-approaches.md": APPROACH("A").replace("End-to-end:", "E2E:") + APPROACH("B") }).some((line) => line.includes("End-to-end")));
+  });
+
+  it("requires pros, cons and a choice, and the plan to keep the chosen approach only", () => {
+    assert.ok(fails({ "03-comparison.md": FILES["03-comparison.md"].replace("Cons: longer.", "") }).some((line) => line.includes("Cons")));
+    assert.ok(fails({ "03-comparison.md": FILES["03-comparison.md"].replace("Chosen: Approach A", "Picked A") }).some((line) => line.includes("Chosen: Approach X")));
+    assert.ok(fails({ "plan.md": `${FILES["plan.md"]}\n## Approach B\nrejected\n` }).some((line) => line.includes("chosen approach only")));
+    assert.ok(fails({ "plan.md": FILES["plan.md"].replace("chosen: A", "chosen: B") }).some((line) => line.includes("keeps approach B")));
+  });
+
+  it("requires evidence in the research and rejects an assumption or a question in the plan", () => {
+    assert.ok(fails({ "01-research.md": FILES["01-research.md"].replace(/AGENTS\.md:3|https:\S+|9617907|package\.json:5/g, "somewhere") }).some((line) => line.includes("carry evidence")));
+    assert.ok(fails({ "plan.md": FILES["plan.md"].replace("Then: add the function.", "Then: add the function, which should work.") }).some((line) => line.includes("assumption")));
+    assert.ok(fails({ "plan.md": FILES["plan.md"].replace("Then: add the function.", "Then: add the function.\nWhich name does the owner want?") }).some((line) => line.includes("is a question")));
+    assert.deepEqual(fails({ "plan.md": FILES["plan.md"].replace("None.\n", "Which name does the owner want?\n") }), []);
+  });
+
+  it("refuses a plan step that stages or commits", () => {
+    assert.ok(fails({ "plan.md": FILES["plan.md"].replace("Then: add the function.", "Then: add the function and run git commit.") }).some((line) => line.includes("git commit")));
+  });
+
+  it("accepts a marked early stop and rejects a gap before the last round", () => {
+    const stop = fails({ "04-review-round-2.md": null });
+    assert.ok(stop.some((line) => line.startsWith("04-review-round-2.md:")), "missing round 2 fails");
+    const marked = folder({ "04-review-round-2.md": null });
+    writeFileSync(join(marked, "04-review-round-1.md"), readFileSync(join(marked, "04-review-round-1.md"), "utf8") + "\n## Stop early: no further rounds\n");
+    try {
+      assert.deepEqual(checkPlan(marked, "all", { rounds: 2 }), []);
+    } finally {
+      rmSync(marked, { recursive: true });
+    }
+    const edited = folder({ "04-review-round-2.md": null });
+    writeFileSync(join(edited, "04-review-round-1.md"), readFileSync(join(edited, "04-review-round-1.md"), "utf8").replace("## Applied edits\nNone.", "## Applied edits\nAdded a test step.") + "\n## Stop early: no further rounds\n");
+    try {
+      assert.ok(checkPlan(edited, "all", { rounds: 2 }).some((line) => line.startsWith("04-review-round-2.md:")), "stop after applied edits fails");
+    } finally {
+      rmSync(edited, { recursive: true });
+    }
+    const gap = folder({});
+    rmSync(join(gap, "04-review-round-1.md"), { force: true });
+    try {
+      assert.ok(checkPlan(gap, "all", { rounds: 2 }).some((line) => line.startsWith("04-review-round-1.md:")), "gap fails");
+    } finally {
+      rmSync(gap, { recursive: true });
+    }
+  });
+
+  it("exits 1 with the failing lines and 0 when everything passes, from the command line", () => {
+    const good = folder();
+    const bad = folder({ "04-review-round-1.md": "short\n" });
+    try {
+      assert.match(execFileSync("node", [SCRIPT, good, "all", "--rounds", "2"], { encoding: "utf8" }), /^OK: step all$/m);
+      const run = spawnSync("node", [SCRIPT, bad, "review", "--round", "1"], { encoding: "utf8" });
+      assert.equal(run.status, 1);
+      assert.match(run.stdout, /04-review-round-1\.md: .*must start with its own/);
+      assert.match(run.stdout, /^FAIL: \d+ problem\(s\) in step review/m);
+      assert.equal(spawnSync("node", [SCRIPT, good, "nonsense"], { encoding: "utf8" }).status, 2);
+    } finally {
+      rmSync(good, { recursive: true });
+      rmSync(bad, { recursive: true });
+    }
+  });
+
+  it("is referenced by the skill, with the permission to run it", () => {
+    const skill = readFileSync(join(dirname(SCRIPT), "..", "SKILL.md"), "utf8");
+    assert.match(skill, /^allowed-tools: .*Bash\(node \*check-plan\.mjs \*\)$/m);
+    assert.ok(skill.includes("${CLAUDE_SKILL_DIR}/scripts/check-plan.mjs"));
+    assert.match(skill, /after the third failed attempt of a step, stop retrying/);
+  });
+});
+
+describe("gap g01", () => {
+  it("an empty Request section is caught", () => {
+    const out = fails({"00-request.md": "## Request\n\n## Owner decisions\nNo functional questions: x.\n"}, "request");
+    assert.ok(out.some((line) => line.includes("`## Request` is empty")), out.join("\n"));
+  });
+});
+
+describe("gap g02", () => {
+  it("an empty Owner decisions section is caught", () => {
+    const out = fails({"00-request.md": "## Request\nAdd greetAll.\n\n## Owner decisions\n"}, "request");
+    assert.ok(out.some((line) => line.includes("`## Owner decisions` is empty")), out.join("\n"));
+  });
+});
+
+describe("gap g03", () => {
+  it("an empty research heading is caught", () => {
+    const out = fails({"01-research.md": "## Standards\n\n## Best practices\nhttps://nodejs.org/api/test.html\n\n## Precedents\ncommit 9617907 added greet.\n\n## Layers\nsrc.\n\n## How this project tests\nnpm test, package.json:5.\nAGENTS.md:3.\n"}, "research");
+    assert.ok(out.some((line) => line.includes("`## Standards` is empty")), out.join("\n"));
+  });
+});
+
+describe("gap g04", () => {
+  it("a Precedents section without evidence is caught", () => {
+    const out = fails({"01-research.md": "## Standards\nAGENTS.md:3 says tests first.\n\n## Best practices\nhttps://nodejs.org/api/test.html\n\n## Precedents\nThe project has older code for this.\n\n## Layers\nsrc and test.\n\n## How this project tests\nnpm test, package.json:5.\n"}, "research");
+    assert.ok(out.some((line) => line.includes("`## Precedents` has no evidence")), out.join("\n"));
+  });
+});
+
+describe("gap g05", () => {
+  it("an empty Files line in an approach is caught", () => {
+    const out = fails({ "02-approaches.md": APPROACH("A").replace("Files: src/greet.mjs (the function), test/greet.test.mjs (its test).", "Files:") + APPROACH("B") }, "approaches");
+    assert.ok(out.some((line) => line.includes("has no `Files:` line")), out.join("\n"));
+  });
+});
+
+describe("gap g06", () => {
+  it("an empty Test first line in an approach is caught", () => {
+    const out = fails({ "02-approaches.md": APPROACH("A").replace("Test first: add the test in test/greet.test.mjs; run npm test; it fails with a missing export.", "Test first:") + APPROACH("B") }, "approaches");
+    assert.ok(out.some((line) => line.includes("has no `Test first:` line")), out.join("\n"));
+  });
+});
+
+describe("gap g07", () => {
+  it("an empty Then line in an approach is caught", () => {
+    const out = fails({ "02-approaches.md": APPROACH("A").replace("Then: add the function in src/greet.mjs.", "Then:") + APPROACH("B") }, "approaches");
+    assert.ok(out.some((line) => line.includes("has no `Then:` line")), out.join("\n"));
+  });
+});
+
+describe("gap g08", () => {
+  it("an empty End-to-end line in an approach is caught", () => {
+    const out = fails({ "02-approaches.md": APPROACH("A").replace("End-to-end: none possible, the repository has no CLI; the gap is a CLI.", "End-to-end:") + APPROACH("B") }, "approaches");
+    assert.ok(out.some((line) => line.includes("has no `End-to-end:` line")), out.join("\n"));
+  });
+});
+
+describe("gap g09", () => {
+  it("an empty Pros line is caught", () => {
+    const out = fails({"03-comparison.md": "## Approach A\nPros:\nCons: none.\n\n## Approach B\nPros: explicit.\nCons: longer.\n\n## Choice\nChosen: Approach A. B adds code for no gain.\n"}, "comparison");
+    assert.ok(out.some((line) => line.includes("has no `Pros:` list")), out.join("\n"));
+  });
+});
+
+describe("gap g10", () => {
+  it("an empty Cons line is caught", () => {
+    const out = fails({"03-comparison.md": "## Approach A\nPros: one line.\nCons:\n\n## Approach B\nPros: explicit.\nCons: longer.\n\n## Choice\nChosen: Approach A. B adds code for no gain.\n"}, "comparison");
+    assert.ok(out.some((line) => line.includes("has no `Cons:` list")), out.join("\n"));
+  });
+});
+
+describe("gap g11", () => {
+  it("a plan line that does not point to the comparison file is caught", () => {
+    const out = fails({ "plan.md": FILES["plan.md"].replace("Approach chosen: A (comparison in 03-comparison.md)", "Approach chosen: A") }, "plan");
+    assert.ok(out.some((line) => line.includes("03-comparison.md")), out.join("\n"));
+  });
+});
+
+describe("gap g12", () => {
+  it("a plan Test first line with no value is caught", () => {
+    const out = fails({ "plan.md": FILES["plan.md"].replace("Test first: add the test; run npm test; it fails.", "Test first:") }, "plan");
+    assert.ok(out.some((line) => line.includes("has no `Test first:` line")), out.join("\n"));
+  });
+});
+
+describe("gap g13", () => {
+  it("a plan Then line with no value is caught", () => {
+    const out = fails({ "plan.md": FILES["plan.md"].replace("Then: add the function.", "Then:") }, "plan");
+    assert.ok(out.some((line) => line.includes("has no `Then:` line")), out.join("\n"));
+  });
+});
+
+describe("gap g14", () => {
+  it("phases numbered out of order in the plan are caught", () => {
+    const out = fails({ "plan.md": FILES["plan.md"].replace("## Phase 1", "## Phase 2") }, "plan");
+    assert.ok(out.some((line) => line.includes("is out of order")), out.join("\n"));
+  });
+});
+
+describe("gap g15", () => {
+  it("approach phases numbered out of order are caught", () => {
+    const out = fails({ "02-approaches.md": APPROACH("A").replace("### Phase 1", "### Phase 2") + APPROACH("B") }, "approaches");
+    assert.ok(out.some((line) => line.includes("is out of order")), out.join("\n"));
+  });
+});
+
+describe("gap g16", () => {
+  it("approaches not lettered A, B in order are caught", () => {
+    const out = fails({ "02-approaches.md": APPROACH("A") + APPROACH("C") }, "approaches");
+    assert.ok(out.some((line) => line.includes("lettered")), out.join("\n"));
+  });
+});
+
+describe("gap g17", () => {
+  it("a drafted approach missing from the comparison is caught", () => {
+    const out = fails({ "03-comparison.md": "## Approach A\nPros: one line.\nCons: none.\n\n## Choice\nChosen: Approach A. B was dropped.\n" });
+    assert.ok(out.some((line) => line.includes("no `## Approach B` section")), out.join("\n"));
+  });
+});
+
+describe("gap g18", () => {
+  it("a chosen approach that the comparison does not contain is caught", () => {
+    const out = fails({ "03-comparison.md": FILES["03-comparison.md"].replace("Chosen: Approach A", "Chosen: Approach Z"), "plan.md": FILES["plan.md"].replace("Approach chosen: A", "Approach chosen: Z") });
+    assert.ok(out.some((line) => line.includes("Approach Z") && line.includes("not one of")), out.join("\n"));
+  });
+});
+
+describe("gap g19", () => {
+  it("an empty plan End-to-end section is caught", () => {
+    const out = fails({ "plan.md": FILES["plan.md"].replace("## End-to-end\nNone possible: no CLI.\n", "## End-to-end\n") }, "plan");
+    assert.ok(out.some((line) => line.includes("`## End-to-end` is empty")), out.join("\n"));
+  });
+});
+
+describe("gap g20", () => {
+  it("an empty Decision needed section is caught", () => {
+    const out = fails({ "plan.md": FILES["plan.md"].replace("## Decision needed from the user\nNone.\n", "## Decision needed from the user\n") }, "plan");
+    assert.ok(out.some((line) => line.includes("`## Decision needed from the user` is empty")), out.join("\n"));
+  });
+});
+
+describe("gap g21", () => {
+  it("a Status without `not run` is caught", () => {
+    const out = fails({ "plan.md": FILES["plan.md"].replace("Status: planned, not run", "Status: planned") }, "plan");
+    assert.ok(out.some((line) => line.includes("Criterion")), out.join("\n"));
+  });
+});
+
+describe("gap g22", () => {
+  it("a malformed criterion line next to a good one is caught", () => {
+    const out = fails({ "plan.md": FILES["plan.md"].replace("\n\n## Decision needed", "\nCriterion: it works.\n\n## Decision needed") }, "plan");
+    assert.ok(out.some((line) => line.includes("is not in the form")), out.join("\n"));
+  });
+});
+
+describe("gap g23", () => {
+  it("an empty reviewer Proposed plan edits section is caught", () => {
+    const out = fails({"04-review-round-1.md": "## Review report\nThe plan reads src/greet.mjs:1 and the test file and the steps hold. The plan reads src/greet.mjs:1 and the test file and the steps hold. The plan reads src/greet.mjs:1 and the test file and the steps hold. The plan reads src/greet.mjs:1 and the test file and the steps hold. The plan reads src/greet.mjs:1 and the test file and the steps hold. The plan reads src/greet.mjs:1 and the test file and the steps hold. The plan reads src/greet.mjs:1 and the test file and the steps hold. The plan reads src/greet.mjs:1 and the test file and the steps hold. \n\n## Proposed plan edits\n\n## Questions for the owner\nNone.\n\n## Applied edits\nNone.\n"}, "review");
+    assert.ok(out.some((line) => line.includes("`## Proposed plan edits` is empty")), out.join("\n"));
+  });
+});
+
+describe("gap g24", () => {
+  it("an empty Applied edits section is caught", () => {
+    const out = fails({"04-review-round-1.md": "## Review report\nThe plan reads src/greet.mjs:1 and the test file and the steps hold. The plan reads src/greet.mjs:1 and the test file and the steps hold. The plan reads src/greet.mjs:1 and the test file and the steps hold. The plan reads src/greet.mjs:1 and the test file and the steps hold. The plan reads src/greet.mjs:1 and the test file and the steps hold. The plan reads src/greet.mjs:1 and the test file and the steps hold. The plan reads src/greet.mjs:1 and the test file and the steps hold. The plan reads src/greet.mjs:1 and the test file and the steps hold. \n\n## Proposed plan edits\nNone.\n\n## Questions for the owner\nNone.\n\n## Applied edits\n"}, "review");
+    assert.ok(out.some((line) => line.includes("`## Applied edits` is empty")), out.join("\n"));
+  });
+});
+
+describe("gap g26", () => {
+  it("more words that show an assumption are caught", () => {
+    const out = fails({ "plan.md": FILES["plan.md"].replace("Then: add the function.", "Then: add the function. I believe the file is in src.") }, "plan");
+    assert.ok(out.some((line) => line.includes("is an assumption")), out.join("\n"));
+  });
+});
+
+describe("gap g27", () => {
+  it("a question that ends in a closing bracket is caught", () => {
+    const out = fails({ "plan.md": FILES["plan.md"].replace("Then: add the function.", "Then: add the function (does the file exist?)") }, "plan");
+    assert.ok(out.some((line) => line.includes("is a question")), out.join("\n"));
+  });
+});
+
+describe("gap g28", () => {
+  it("--rounds outside 1 to 5 exits with 2", () => {
+    const dir = folder({});
+    try {
+      const run = spawnSync(process.execPath, [SCRIPT, dir, "all", "--rounds", "7"], { encoding: "utf8" });
+      assert.equal(run.status, 2, run.stdout + run.stderr);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+});
+
+describe("gap g29", () => {
+  it("a flag without a number exits with 2", () => {
+    const dir = folder({});
+    try {
+      const run = spawnSync(process.execPath, [SCRIPT, dir, "all", "--rounds", "two"], { encoding: "utf8" });
+      assert.equal(run.status, 2, run.stdout + run.stderr);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+});
+
+describe("gap g30", () => {
+  it("an unknown flag exits with 2", () => {
+    const dir = folder({});
+    try {
+      const run = spawnSync(process.execPath, [SCRIPT, dir, "all", "--rounds", "2", "--verbose"], { encoding: "utf8" });
+      assert.equal(run.status, 2, run.stdout + run.stderr);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+});
+
+describe("gap h01", () => {
+  it("the skill tells the writer to write None in an answered Decision section, as the checker requires", () => {
+    const skill = readFileSync(join(dirname(SCRIPT), "..", "SKILL.md"), "utf8");
+    assert.match(skill, /`Decision needed from the user` \(`None` when everything is answered\)/);
+    assert.doesNotMatch(skill, /empty when everything is answered/);
+  });
+});
+
+describe("gap h02", () => {
+  it("an early stop is refused when Applied edits says more than None on its first line", () => {
+    const dir = folder({ "04-review-round-2.md": null });
+    writeFileSync(join(dir, "04-review-round-1.md"), readFileSync(join(dir, "04-review-round-1.md"), "utf8").replace("## Applied edits\nNone.", "## Applied edits\nNone, except I added a test step.") + "\n## Stop early: no further rounds\n");
+    try {
+      assert.ok(checkPlan(dir, "all", { rounds: 2 }).some((line) => line.startsWith("04-review-round-2.md:")));
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+});

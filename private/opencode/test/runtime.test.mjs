@@ -197,6 +197,24 @@ describe("on a real OpenCode 2.4.x", { skip: reason, timeout: 600000 }, () => {
     await advisorTerminal(rt, source, title, "palette");
   });
 
+  it("runs Make plan through the real palette: five dialogs, then the skill starts in the same session with the chosen settings", { timeout: 200000 }, async () => {
+    const rt = await startRuntime({ dir: join(realpathSync(tempDir("apana-make-plan-terminal-")), "run"), respond: () => ({ text: "PLAN_STUB_REPLY" }) });
+    open.push(rt);
+    const title = "Make plan source";
+    const source = await rt.session(title);
+    assert.match((await installApana(rt)).stdout, /Linking/);
+    await rt.restart();
+    await rt.ready();
+    assert.deepEqual(await apanaFeatures(rt), { server: true, tui: true });
+    const { binary, base, env } = rt.terminal();
+    await promisify(execFile)("python3", ["-B", join(ROOT, "private/opencode/test/support/make-plan-terminal.py"), binary, base, rt.ws, source, title, "x"],
+      { env, timeout: 130_000 });
+    await settle(rt, 1);
+    const user = textOfRole(rt.mainRequests()[0], "user");
+    assert.ok(user.includes("/apana:make-plan [make-plan settings] writer=stub/m#high reviewer=stub/m#high rounds=2"), user.slice(-300));
+    assert.ok(user.includes("OpenCode adapter. The tool names") && user.includes("$XDG_DATA_HOME/opencode/apana/plans/make-plan/"), "the skill's text came with the message");
+  });
+
   it("registers the OpenCode skills and their commands, and none of the tools of Claude Code", { timeout: 90000 }, async () => {
     const rt = await start({});
     const ids = (await rt.skills()).map((s) => s.id);

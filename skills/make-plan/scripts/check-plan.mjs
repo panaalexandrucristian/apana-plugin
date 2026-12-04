@@ -1,0 +1,210 @@
+#!/usr/bin/env node
+// Checks the files of one make-plan folder against the format the skill fixes, one step at a time or all of them.
+// Usage: node check-plan.mjs <plan-folder> <request|research|approaches|comparison|review|plan|all> [--round N] [--rounds N]
+// Exit 0: every check passed. Exit 1: the failures are printed, one per line, each naming the file and what to redo.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const STEPS = ["request", "research", "approaches", "comparison", "review", "plan", "all"];
+const EVIDENCE = /(\S+\.\w+:\d+)|(https?:\/\/\S+)|(\b[0-9a-f]{7,40}\b)/;
+const UNSURE = /\b(probably|presumably|maybe|perhaps|TBD|TODO|I assume|we assume|should work|I believe|I guess|not sure|unsure)\b/i;
+const NO_REPORT = /^Not independently reviewed: .{3,}/;
+
+const sections = (text, level) => {
+  const marker = "#".repeat(level);
+  const parts = text.split(new RegExp(`^${marker} (?!#)`, "m")).slice(1);
+  return parts.map((part) => ({ title: part.split("\n")[0].trim(), body: part.slice(part.indexOf("\n") + 1) }));
+};
+const has = (text, heading) => new RegExp(`^#{1,4} ${heading}\\b`, "mi").test(text);
+const approachesOf = (text) => sections(text, 2).filter(({ title }) => /^Approach [A-Z]\b/.test(title));
+const phasesOf = (body) => sections(body, 3).filter(({ title }) => /^Phase \d+/.test(title));
+const bodyOf = (text, heading) => text.match(new RegExp(`^#{1,4} ${heading}\\b[^\\n]*\\n?([\\s\\S]*?)(?=^#{1,4} |(?![\\s\\S]))`, "mi"))?.[1].trim();
+
+function read(folder, name, fails) {
+  const path = join(folder, name);
+  if (!existsSync(path)) {
+    fails.push(`${name}: the file does not exist. Write it.`);
+    return undefined;
+  }
+  const text = readFileSync(path, "utf8");
+  if (!text.trim()) {
+    fails.push(`${name}: the file is empty. Write it.`);
+    return undefined;
+  }
+  return text;
+}
+
+const check = {
+  request(folder, fails) {
+    const text = read(folder, "00-request.md", fails);
+    if (!text) return;
+    if (!has(text, "Request")) fails.push("00-request.md: missing the heading `## Request`. Add the request, verbatim.");
+    if (has(text, "Request") && !bodyOf(text, "Request")) fails.push("00-request.md: `## Request` is empty. Paste the request, verbatim.");
+    if (has(text, "Owner decisions") && !bodyOf(text, "Owner decisions")) fails.push("00-request.md: `## Owner decisions` is empty. List the owner's answers verbatim, or write `No functional questions: <why>`.");
+    if (!has(text, "Owner decisions")) fails.push("00-request.md: missing the heading `## Owner decisions`. List the owner's answers verbatim, or write `No functional questions: <why the repository already answers them>`.");
+  },
+  research(folder, fails) {
+    const text = read(folder, "01-research.md", fails);
+    if (!text) return;
+    for (const heading of ["Standards", "Best practices", "Precedents", "Layers", "How this project tests"]) {
+      if (!has(text, heading)) fails.push(`01-research.md: missing the heading \`## ${heading}\`. Add it with what the helper or you found, or what was searched and not found.`);
+      else if (!bodyOf(text, heading)) fails.push(`01-research.md: \`## ${heading}\` is empty. Write what was found, or what was searched and not found.`);
+    }
+    const precedents = bodyOf(text, "Precedents");
+    if (precedents && !EVIDENCE.test(precedents)) fails.push("01-research.md: `## Precedents` has no evidence (file:line, a commit hash or a URL). Name the commit or file of the comparable implementation.");
+    const proofs = text.split("\n").filter((line) => EVIDENCE.test(line)).length;
+    if (proofs < 3) fails.push(`01-research.md: only ${proofs} lines carry evidence (file:line, a commit hash or a URL); at least 3 are needed. Read the cited files again and cite them.`);
+  },
+  approaches(folder, fails) {
+    const text = read(folder, "02-approaches.md", fails);
+    if (!text) return;
+    const approaches = approachesOf(text);
+    const single = /^## Only one approach\b/m.test(text);
+    const letters = approaches.map(({ title }) => title[9]);
+    if (letters.some((letter, i) => letter !== String.fromCharCode(65 + i))) fails.push(`02-approaches.md: the approaches are lettered ${letters.join(", ")}; use A, B, C in order, each once.`);
+    if (approaches.length < 2 && !single) fails.push("02-approaches.md: fewer than two `## Approach A` / `## Approach B` sections. Draft a second approach, or add `## Only one approach` with what rules out every other.");
+    if (single && approaches.length < 1) fails.push("02-approaches.md: `## Only one approach` needs the one approach written as `## Approach A`.");
+    for (const { title, body } of approaches) {
+      if (!/^Files:[ \t]*\S/m.test(body)) fails.push(`02-approaches.md: ${title} has no \`Files:\` line naming each file it changes and why it is strictly necessary.`);
+      const phases = phasesOf(body);
+      if (!phases.length) fails.push(`02-approaches.md: ${title} has no \`### Phase N\` section.`);
+      phases.forEach((phase, i) => {
+        if (Number(phase.title.match(/^Phase (\d+)/)[1]) !== i + 1) fails.push(`02-approaches.md: ${title}, ${phase.title} is out of order; number the phases 1, 2, 3 in sequence.`);
+      });
+      for (const phase of phases) {
+        if (!/^Test first:[ \t]*\S/m.test(phase.body)) fails.push(`02-approaches.md: ${title}, ${phase.title} has no \`Test first:\` line (the test, its command and the failure it must show).`);
+        if (!/^Then:[ \t]*\S/m.test(phase.body)) fails.push(`02-approaches.md: ${title}, ${phase.title} has no \`Then:\` line (the smallest change that makes it pass).`);
+      }
+      if (!/^End-to-end:[ \t]*\S/m.test(body)) fails.push(`02-approaches.md: ${title} has no \`End-to-end:\` line (the scenario, the command and the pass condition, or the gap and what is needed).`);
+    }
+  },
+  comparison(folder, fails) {
+    const text = read(folder, "03-comparison.md", fails);
+    if (!text) return;
+    const approaches = approachesOf(text);
+    if (!approaches.length) fails.push("03-comparison.md: no `## Approach X` section. Give each approach its own section.");
+    for (const { title, body } of approaches) {
+      if (!/^Pros:[ \t]*\S/m.test(body)) fails.push(`03-comparison.md: ${title} has no \`Pros:\` list.`);
+      if (!/^Cons:[ \t]*\S/m.test(body)) fails.push(`03-comparison.md: ${title} has no \`Cons:\` list.`);
+    }
+    if (!/^## Choice\b/m.test(text)) fails.push("03-comparison.md: missing `## Choice`. Say which approach is kept and why each other loses.");
+    else if (!/Chosen: Approach [A-Z]\b/.test(text)) fails.push("03-comparison.md: `## Choice` must contain the line `Chosen: Approach X`.");
+  },
+  review(folder, fails, { round }) {
+    const name = `04-review-round-${round}.md`;
+    const text = read(folder, name, fails);
+    if (!text) return;
+    if (NO_REPORT.test(text.trim())) return;
+    if (!/^## Review report\b/m.test(text)) fails.push(`${name}: the reviewer's report must start with its own \`## Review report\` heading. Save the complete text the reviewer returned, word for word, not a summary.`);
+    for (const heading of ["Proposed plan edits", "Questions for the owner"]) {
+      if (!has(text, heading)) fails.push(`${name}: the reviewer's \`## ${heading}\` is missing. Save the complete report, or start the round again.`);
+      else if (!bodyOf(text, heading)) fails.push(`${name}: the reviewer's \`## ${heading}\` is empty. Save the complete report, or start the round again.`);
+    }
+    if (text.length < 400) fails.push(`${name}: only ${text.length} characters, too short for a reviewer's report. Save the full text, or start the round again.`);
+    if (!/^## Applied edits\b/m.test(text)) fails.push(`${name}: missing \`## Applied edits\`. Say which proposed edits you applied to plan.md, or \`None\`.`);
+    else if (!bodyOf(text, "Applied edits")) fails.push(`${name}: \`## Applied edits\` is empty. Say which proposed edits you applied to plan.md, or \`None\`.`);
+  },
+  plan(folder, fails) {
+    const text = read(folder, "plan.md", fails);
+    if (!text) return;
+    if (!/^Approach chosen: [A-Z]\b.*03-comparison\.md/m.test(text)) fails.push("plan.md: missing the line `Approach chosen: X (comparison in 03-comparison.md)`.");
+    const rejected = approachesOf(text).length;
+    if (rejected) fails.push(`plan.md: has ${rejected} \`## Approach X\` sections; it keeps the chosen approach only. Remove the others.`);
+    const phases = sections(text, 2).filter(({ title }) => /^Phase \d+/.test(title));
+    if (!phases.length) fails.push("plan.md: no `## Phase N` section.");
+    phases.forEach((phase, i) => {
+      if (Number(phase.title.match(/^Phase (\d+)/)[1]) !== i + 1) fails.push(`plan.md: ${phase.title} is out of order; number the phases 1, 2, 3 in sequence.`);
+    });
+    for (const phase of phases) {
+      if (!/^Test first:[ \t]*\S/m.test(phase.body)) fails.push(`plan.md: ${phase.title} has no \`Test first:\` line.`);
+      if (!/^Then:[ \t]*\S/m.test(phase.body)) fails.push(`plan.md: ${phase.title} has no \`Then:\` line.`);
+    }
+    text.split("\n").forEach((line, i) => {
+      if (/^Criterion:/.test(line) && !/^Criterion: .+Check: .+Status: planned, not run/.test(line)) fails.push(`plan.md:${i + 1}: "${line.slice(0, 60)}" is not in the form \`Criterion: ... Check: ... Status: planned, not run\`.`);
+    });
+    if (!has(text, "End-to-end")) fails.push("plan.md: missing `## End-to-end` (the scenario, or the gap and what is needed).");
+    else if (!bodyOf(text, "End-to-end")) fails.push("plan.md: `## End-to-end` is empty (the scenario, or the gap and what is needed).");
+    if (!/^Criterion: .+Check: .+Status: planned, not run/m.test(text)) fails.push("plan.md: no acceptance criterion in the form `Criterion: ... Check: ... Status: planned, not run`.");
+    if (!/^## Decision needed from the user\b/m.test(text)) fails.push("plan.md: missing `## Decision needed from the user` (write `None` when everything is answered).");
+    if (has(text, "Decision needed from the user") && !bodyOf(text, "Decision needed from the user")) fails.push("plan.md: `## Decision needed from the user` is empty (write `None` when everything is answered).");
+    const open = text.split(/^## Decision needed from the user\b/m);
+    const before = open[0];
+    const unsure = before.split("\n").map((line, i) => [line, i + 1]).filter(([line]) => UNSURE.test(line));
+    for (const [line, n] of unsure) fails.push(`plan.md:${n}: "${line.trim().slice(0, 80)}" is an assumption. Find the answer, or turn it into a verification step.`);
+    const questions = before.split("\n").map((line, i) => [line, i + 1]).filter(([line]) => /\?[)"'`*]*\s*$/.test(line.trim()));
+    for (const [line, n] of questions) fails.push(`plan.md:${n}: "${line.trim().slice(0, 80)}" is a question. A plan contains none; answer it, or move it to \`Decision needed from the user\`.`);
+    if (/\bgit (add|commit|push)\b/.test(before) && !/commit is part of the request/i.test(before)) fails.push("plan.md: a step runs `git add`, `git commit` or `git push`. Committing is never a step unless the request asks for it.");
+  },
+};
+
+export function checkPlan(folder, step, { rounds, round } = {}) {
+  const fails = [];
+  if (!existsSync(folder)) return [`${folder}: the folder does not exist.`];
+  if (step === "review") {
+    if (!Number.isInteger(round)) return ["review: pass --round N."];
+    check.review(folder, fails, { round });
+  } else if (step === "all") {
+    for (const name of ["request", "research", "approaches", "comparison", "plan"]) check[name](folder, fails);
+    const files = readdirSync(folder).filter((f) => /^04-review-round-\d+\.md$/.test(f));
+    if (!Number.isInteger(rounds)) fails.push("all: pass --rounds N, the number of review rounds that was chosen.");
+    else {
+      const nums = files.map((f) => Number(f.match(/round-(\d+)/)[1])).sort((a, b) => a - b);
+      const last = nums.length ? nums[nums.length - 1] : 0;
+      const lastText = last > 0 ? readFileSync(join(folder, `04-review-round-${last}.md`), "utf8") : "";
+      const stopped = /^## Applied edits\s*\n+\s*None\.?[ \t]*\n(?:(?!^## )[^\n]*\n)*\n*^## Stop early: no further rounds\s*$/m.test(lastText);
+      for (let n = 1; n <= rounds; n += 1) {
+        if (existsSync(join(folder, `04-review-round-${n}.md`))) check.review(folder, fails, { round: n });
+        else if (n > last && stopped) continue;
+        else fails.push(`04-review-round-${n}.md: the file does not exist. Write it.${n <= last ? "" : " A round that changes nothing stops early: mark the last round's file with `## Stop early: no further rounds`."}`);
+      }
+      const extra = files.filter((f) => Number(f.match(/round-(\d+)/)[1]) > rounds);
+      if (extra.length) fails.push(`${extra.join(", ")}: more review files than the ${rounds} rounds chosen.`);
+      const skipped = Array.from({ length: rounds }, (_, i) => i + 1).filter((n) => existsSync(join(folder, `04-review-round-${n}.md`)) && NO_REPORT.test(readFileSync(join(folder, `04-review-round-${n}.md`), "utf8").trim()));
+      if (skipped.length) fails.push(`warning: round ${skipped.join(", ")} was not independently reviewed; the final message must say so.`);
+    }
+    const chosen = existsSync(join(folder, "plan.md")) ? readFileSync(join(folder, "plan.md"), "utf8").match(/^Approach chosen: ([A-Z])\b/m)?.[1] : undefined;
+    const comparison = existsSync(join(folder, "03-comparison.md")) ? readFileSync(join(folder, "03-comparison.md"), "utf8").match(/Chosen: Approach ([A-Z])\b/)?.[1] : undefined;
+    const lettersIn = (name) => (existsSync(join(folder, name)) ? approachesOf(readFileSync(join(folder, name), "utf8")).map(({ title }) => title[9]) : []);
+    const drafted = lettersIn("02-approaches.md");
+    const compared = lettersIn("03-comparison.md");
+    for (const letter of drafted) if (compared.length && !compared.includes(letter)) fails.push(`03-comparison.md: no \`## Approach ${letter}\` section, but 02-approaches.md drafts it. Compare every approach.`);
+    if (comparison && compared.length && !compared.includes(comparison)) fails.push(`03-comparison.md: chose Approach ${comparison}, which is not one of its approaches (${compared.join(", ")}).`);
+    if (chosen && comparison && chosen !== comparison) fails.push(`plan.md keeps approach ${chosen} but 03-comparison.md chose ${comparison}. Make them agree.`);
+  } else {
+    check[step](folder, fails, {});
+  }
+  return fails;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const [folder, step, ...rest] = process.argv.slice(2);
+  const flag = (name) => {
+    const at = rest.indexOf(name);
+    return at >= 0 ? Number(rest[at + 1]) : undefined;
+  };
+  if (!folder || !STEPS.includes(step)) {
+    console.error(`usage: check-plan.mjs <plan-folder> <${STEPS.join("|")}> [--round N] [--rounds N]`);
+    process.exit(2);
+  }
+  const unknown = rest.filter((arg) => arg.startsWith("--") && !["--round", "--rounds"].includes(arg));
+  if (unknown.length) {
+    console.error(`unknown flag ${unknown.join(", ")}; use --round N or --rounds N.`);
+    process.exit(2);
+  }
+  for (const name of ["--round", "--rounds"]) {
+    if (rest.includes(name) && !Number.isInteger(flag(name))) {
+      console.error(`usage: ${name} takes a whole number.`);
+      process.exit(2);
+    }
+  }
+  const rounds = flag("--rounds");
+  if (rounds < 1 || rounds > 5) {
+    console.error("usage: --rounds takes a whole number from 1 to 5.");
+    process.exit(2);
+  }
+  const fails = checkPlan(folder, step, { rounds, round: flag("--round") });
+  const errors = fails.filter((f) => !f.startsWith("warning:"));
+  for (const line of fails) console.log(line);
+  console.log(errors.length ? `FAIL: ${errors.length} problem(s) in step ${step}. Redo that step and run this check again.` : `OK: step ${step}`);
+  process.exit(errors.length ? 1 : 0);
+}

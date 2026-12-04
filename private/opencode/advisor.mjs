@@ -33,7 +33,7 @@ const sameModel = (model, ref) => model.providerID === ref?.providerID && model.
 const eligible = (model) => model.enabled && model.capabilities?.tools && model.capabilities?.input?.includes("text");
 const byName = (a, b) => a.name.localeCompare(b.name) || a.providerID.localeCompare(b.providerID) || a.id.localeCompare(b.id);
 
-function rankedModels(models, current) {
+export function rankedModels(models, current) {
   return models.filter(eligible).sort((a, b) =>
     Number(a.status === "deprecated") - Number(b.status === "deprecated") ||
     Number(sameModel(a, current)) - Number(sameModel(b, current)) ||

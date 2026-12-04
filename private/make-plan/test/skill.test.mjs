@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { loadCatalog } from "../../opencode/catalog.mjs";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const read = (name) => readFileSync(join(ROOT, "skills", name, "SKILL.md"), "utf8");
+const source = () => read("make-plan");
+const section = (heading) => {
+  const text = source();
+  const start = text.indexOf(`\n${heading}\n`);
+  assert.ok(start >= 0, heading);
+  const level = heading.match(/^#+/)[0].length;
+  const rest = text.slice(start + heading.length + 2);
+  const end = rest.search(new RegExp(`^#{1,${level}} `, "m"));
+  return end < 0 ? rest : rest.slice(0, end);
+};
+
+describe("make-plan skill", () => {
+  it("has the frontmatter, reads git history only and may create its own folder", () => {
+    const match = source().match(/^---\n([\s\S]*?)\n---\n/);
+    assert.ok(match, "frontmatter");
+    assert.match(match[1], /^name: make-plan$/m);
+    assert.match(match[1], /^argument-hint: \[what to plan\]$/m);
+    assert.match(match[1], /^allowed-tools: Bash\(git log \*\) Bash\(git show \*\) Bash\(mkdir \*\) Bash\(date \*\) Bash\(node \*check-plan\.mjs \*\)$/m);
+    assert.match(match[1], /^description: "Write an implementation plan that is grounded before it is drafted/m);
+  });
+
+  it("asks only functional questions, in plain words and one batch, and answers technical ones itself", () => {
+    const text = section("## Part 1: the request and the functional questions");
+    assert.match(text, /Technical questions.*are never asked/);
+    assert.match(text, /Ask all of them once, in one message, before Part 2 starts/);
+    assert.match(text, /plain words a person who has not read the code can answer/);
+    assert.match(text, /a recommended one marked/);
+    assert.match(text, /If the request is already clear functionally, ask nothing/);
+    assert.match(text, /contains no question and no assumption/);
+    assert.match(text, /`Decision needed from the user`/);
+  });
+
+  it("runs the research of review-plan first, from sections of review-plan that exist", () => {
+    const text = section("## Part 2: research before drafting");
+    const review = read("review-plan");
+    for (const heading of ["Git history required", "Agents before the review", "Dating a precedent", "Web lookup"]) {
+      assert.ok(text.includes(heading), heading);
+      assert.match(review, new RegExp(`^(#+ ${heading}|\\*\\*${heading}\\.\\*\\*)`, "m"), `review-plan has ${heading}`);
+    }
+    assert.ok(text.includes("${CLAUDE_SKILL_DIR}/../review-plan/SKILL.md"));
+    assert.match(text, /start the four helpers in one message, in parallel/);
+    assert.match(text, /how an end-to-end check runs here: for an Android project, on an emulator or device/);
+  });
+
+  it("drafts at least two approaches, compares each with pros and cons and keeps one in the plan", () => {
+    const draft = section("## Part 3: at least two approaches");
+    assert.match(draft, /at least two genuinely different approaches/);
+    assert.match(draft, /do not invent a second one to fill a quota/);
+    const compare = section("## Part 4: compare and keep one");
+    assert.match(compare, /a list of pros and a list of cons, each point with its evidence/);
+    assert.match(compare, /`plan\.md` with the chosen approach only/);
+    assert.match(compare, /the rejected approaches and their pros and cons are not repeated in it/);
+    assert.match(compare, /tie-break/);
+  });
+
+  it("states the plan rules: minimal change, git mv, TDD, unit and end-to-end tests, phases", () => {
+    const text = section("### What every approach contains");
+    assert.match(text, /\*\*Minimal change\.\*\* Touch only what the request needs/);
+    assert.match(text, /use `git mv`, in a phase of its own/);
+    assert.match(text, /`git diff --stat -M`/);
+    assert.match(text, /\*\*TDD\.\*\* In every phase the test comes first/);
+    assert.match(text, /unit tests/);
+    assert.match(text, /end-to-end test of the requirement.*emulator or device/);
+    assert.match(text, /\*\*Phases\.\*\*/);
+    assert.match(text, /\*\*No assumptions, no questions\.\*\*/);
+  });
+
+  it("saves every step in files outside the repository and never stages or commits", () => {
+    const text = section("## Where everything is saved");
+    for (const file of ["00-request.md", "01-research.md", "02-approaches.md", "03-comparison.md", "04-review-round-<n>.md", "plan.md"]) {
+      assert.ok(text.includes(file), file);
+    }
+    assert.match(text, /outside every repository, so that nothing in it can be staged/);
+    assert.match(text, /do not offer to commit them/);
+    assert.match(source(), /never stages or commits anything/);
+    assert.ok(!/git (add|commit|push)/.test(source()), "no git write command appears");
+  });
+
+  it("reviews in rounds with a fresh reviewer, the chosen model and review-plan's own review text", () => {
+    const text = section("## Part 5: review rounds");
+    assert.match(text, /as many rounds as `rounds` says \(2 without a setting\)/);
+    assert.match(text, /fresh reviewer subagent, never a fork and never a resumed child/);
+    assert.match(text, /Do not give it the conversation, your reasoning, the rejected approaches or an earlier reviewer's report/);
+    for (const part of ["Each pass", "Part A", "Part B", "Part C", "Where fixes go"]) {
+      assert.ok(text.includes(part), part);
+      assert.ok(read("review-plan").includes(part), `review-plan has ${part}`);
+    }
+    assert.match(text, /Stop early when a round changes nothing/);
+  });
+
+  it("does not let the writer skip the review rounds because the change is small", () => {
+    const text = section("## Part 5: review rounds");
+    assert.match(text, /Never skip or shorten the rounds because the change is small/);
+  });
+
+  it("allows an early stop only after a round whose Applied edits is None, with the marker after it", () => {
+    const text = read("make-plan");
+    assert.match(text, /`## Applied edits` says `None`/);
+    assert.match(text, /`## Stop early: no further rounds` after it/);
+  });
+
+  it("saves each reviewer report in full, not as a summary", () => {
+    assert.match(section("## Part 5: review rounds"), /as the complete text it returned, copied word for word/);
+  });
+
+  it("takes the folder time from date and never reuses a plan folder", () => {
+    const text = source();
+    assert.match(text, /`date \+%Y%m%d-%H%M%S`, never from your own guess/);
+    assert.match(text, /three separate plain commands with literal paths, no variables/);
+    assert.match(text, /`mkdir -p <the make-plan folder above>` \(only the parent/);
+    assert.match(text, /`mkdir <the make-plan folder>\/<time>-<slug>` without `-p`/);
+    assert.match(text, /never write into a plan folder that already exists/);
+  });
+
+  it("takes the models and rounds from the settings line that the terminal command writes", () => {
+    const text = section("## Settings");
+    assert.match(text, /`\[make-plan settings\] writer=<ref> reviewer=<ref> rounds=<n>`/);
+    assert.match(text, /use 2 review rounds/);
+  });
+});
+
+describe("make-plan in OpenCode", () => {
+  it("is registered, names the OpenCode plans folder and the subagent model format, and keeps no Claude variable", async () => {
+    const skill = (await loadCatalog()).skills.find((s) => s.id === "make-plan");
+    assert.ok(skill);
+    assert.ok(!skill.content.includes("${CLAUDE_"));
+    const reviewPlan = `${join(ROOT, "skills", "make-plan")}/../review-plan/SKILL.md`;
+    assert.ok(skill.content.includes(reviewPlan), "the review-plan path is resolved");
+    assert.ok(readFileSync(join(ROOT, "skills", "make-plan", "..", "review-plan", "SKILL.md"), "utf8"), "and it exists");
+    assert.match(skill.content, /\$XDG_DATA_HOME\/opencode\/apana\/plans\/make-plan\//);
+    assert.match(skill.content, /`providerID\/modelID#variant`/);
+    assert.match(skill.content, /use the `subagent` tool/);
+  });
+});
