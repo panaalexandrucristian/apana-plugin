@@ -174,7 +174,7 @@ function chooseShell(current, forced, out) {
   throw new Error(`no bash found in ${BASH_CANDIDATES.join(", ")}; pass --shell <path to bash>`);
 }
 
-function indentOf(text, root) {
+export function indentOf(text, root) {
   const first = root.members[0];
   if (!first) return "  ";
   const lineStart = text.lastIndexOf("\n", first.keyStart) + 1;
@@ -188,7 +188,7 @@ const formatRule = (rule) => (rule && typeof rule === "object" && !Array.isArray
 const formatRules = (rules, indent) => `[\n${rules.map((rule) => `${indent}${indent}${formatRule(rule)}`).join(",\n")}\n${indent}]`;
 
 /** Sets one top-level member: replaces its value in place, or adds it after `after` (or first) when it is missing. */
-function setMember(text, key, valueText, after) {
+export function setMember(text, key, valueText, after) {
   const root = parseJsonc(text);
   const member = root.members.find((m) => m.key === key);
   if (member) return text.slice(0, member.valueStart) + valueText + text.slice(member.valueEnd);
