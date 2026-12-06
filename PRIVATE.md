@@ -13,7 +13,7 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 `0.30.0` for the `opencode-tool-mask` skill: an OpenCode plugin that hides old tool output in each request, installed and uninstalled as one link (see «opencode-tool-mask»).
 
-`0.29.0` for the `opencode-claude-rules` skill: OpenCode loads the instruction files of Claude Code, global and per project (see «opencode-claude-rules»). Not released.
+`0.29.0` for the `opencode-claude-rules` skill: OpenCode loads the instruction files of Claude Code, global and per project (see «opencode-claude-rules»).
 
 `0.28.0` for the `make-plan` skill and its **Make plan** terminal command (see «Make plan»).
 
@@ -648,7 +648,7 @@ The shared skill verifies a pinned Harness² installation, runs the local creden
 
 ## opencode-claude-rules
 
-**`opencode-claude-rules` (`0.29.0`, not released).** The owner asked for OpenCode to use all the rules of Claude Code, found automatically, global and per project. OpenCode reads `AGENTS.md`, and `CLAUDE.md` only when a directory has no `AGENTS.md`; `.claude/rules`, `CLAUDE.local.md`, `.claude/CLAUDE.md` never reach it. The skill writes six entries into `"instructions"` in the global config (`CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`, `.claude/rules/**/*.md`, `~/.claude/CLAUDE.md`, `~/.claude/rules/**/*.md`); OpenCode searches the relative ones from the workspace up to the project root, so no project needs a config of its own. No plugin or hook was needed, so nothing runs after the script. `scripts/claude-rules.mjs` edits the config as text with the JSONC parser of `opencode-shell-guard` (comments, the user's own entries and the order of the other keys stay), backs it up to `<name>.bak-claude-rules-<time>`, and replaces it by a rename; `--check` and `--dry-run` write nothing.
+**`opencode-claude-rules` (`0.29.0`).** The owner asked for OpenCode to use all the rules of Claude Code, found automatically, global and per project. OpenCode reads `AGENTS.md`, and `CLAUDE.md` only when a directory has no `AGENTS.md`; `.claude/rules`, `CLAUDE.local.md`, `.claude/CLAUDE.md` never reach it. The skill writes six entries into `"instructions"` in the global config (`CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`, `.claude/rules/**/*.md`, `~/.claude/CLAUDE.md`, `~/.claude/rules/**/*.md`); OpenCode searches the relative ones from the workspace up to the project root, so no project needs a config of its own. No plugin or hook was needed, so nothing runs after the script. `scripts/claude-rules.mjs` edits the config as text with the JSONC parser of `opencode-shell-guard` (comments, the user's own entries and the order of the other keys stay), backs it up to `<name>.bak-claude-rules-<time>`, and replaces it by a rename; `--check` and `--dry-run` write nothing.
 
 *Decisions of the owner (2026-12-04):* the skill form (a script in the plugin, not five lines added by hand); `CLAUDE.md` is listed even when an `AGENTS.md` exists; a rule with `paths:` is always loaded.
 
