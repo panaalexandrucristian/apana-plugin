@@ -11,6 +11,8 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.31.0` for the `opencode-setup` skill: one command that checks and updates the six skills that install something into OpenCode (see «opencode-setup»).
+
 `0.30.0` for the `opencode-tool-mask` skill: an OpenCode plugin that hides old tool output in each request, installed and uninstalled as one link (see «opencode-tool-mask»).
 
 `0.29.0` for the `opencode-claude-rules` skill: OpenCode loads the instruction files of Claude Code, global and per project (see «opencode-claude-rules»).
@@ -677,3 +679,13 @@ The shared skill verifies a pinned Harness² installation, runs the local creden
 *Not measured:* the cost with `window` 20 (it masks the same results 10 turns later, so the saving per session should be smaller; guessed, not run).
 
 *Measured on 2026-12-05 (OpenCode 2.4.4, config isolated through `OPENCODE_CONFIG_DIR`, `openai/gpt-6-luna`, n=1 run):* after `tool-mask.mjs --config-dir`, with no `plugins` key in the config, OpenCode loaded `server.js` through the link and called the `context` hook (`TOOL_MASK_LOG`: `setup: {"window":20,"step":20,...}` and `context: provider=openai messages=1 masked=0`). The probe session was deleted. Masking itself was not run live with `window` 20; the code that masks is the hand-made copy's, live-verified by the earlier session (18 to 22 results masked on the real config), and the tests use the tool-result shape read in the strings of the installed OpenCode binary (extracted 2026-12-04) (`role: "tool"`, a `tool-result` part with `name` and `result: { type: "text", value }`).
+
+## opencode-setup
+
+**`opencode-setup` (`0.31.0`).** The owner asked for one command that checks and updates the six skills that install into OpenCode (name, the six, and the modes check and update only, with a dry run of the update, were decided by the owner). `scripts/setup.mjs` runs the existing scripts of those skills, found next to it (`skills/<name>/scripts/`), and copies none of their logic. No argument updates; `--check` and `--dry-run` write nothing; anything else is exit 2 before a script runs. Update order: `install-opencode-plugin` (`--migrate`, because a plain run with an existing install only prints status), `opencode-shell-guard`, `opencode-tool-mask`, `opencode-claude-rules`, `opencode-plugin-skills-sync`, `install-opencode-auto`. For each: check, writer only if it needs an update, check again, stop at the first failure.
+
+Verified in the scripts (read 2026-12-06): checks of 2 to 5 exit 1 both for drift (`warn`) and for a `fail` line, so the wrapper reads the lines; `shell-guard`'s `fail "shell" ... not an executable bash` is repaired by its own plain run, so it counts as `needs update`; `install-opencode-auto` has no `--check`, its `--dry-run` exits 0 even with changes pending and prints `ok ...: would be new|would be updated|would add the PATH block|would update the PATH block`, so only those anchored lines count; the sync script exits 1 on warnings (for example no `skills` entry in OpenCode's config) even for `--dry-run`, so a warning-only preview is accepted, but after a real update the same warning stops the run before `install-opencode-auto`. Backups: each script makes its own where it makes any (plugin migration replaces config by rename, sync overwrites differing files); the wrapper adds none. Updating the apana plugin itself is left to the agent (SKILL.md), not the script.
+
+*Tests:* `skills/opencode-setup/scripts/test/setup.test.mjs` runs the real script in a copy shaped like the plugin cache (spaces in the path) against fake Node and Python siblings, with HOME, XDG and ZDOTDIR in a temporary folder. Two more run the real `install-opencode-auto` installer in a throw-away home: installed is `ok`, an empty home is `needs update`, and a `plugins/apana-auto` that is not a link is `failed` with or without another pending change (the installer exits 1 on that warning, `install.py:300`), and the update then runs no installer. 21 tests, all passing (measured on 2026-12-07, n=1 run of `node --test skills/opencode-setup/scripts/test/*.mjs`).
+
+Scripts 2, 3 and 6 link OpenCode to the copy they run from, so `setup.mjs` run from a worktree reported those three as `needs update` on the real config (observed 2026-12-06, n=1, `--check` and `--dry-run` only); SKILL.md says to apply an update only from the installed skill.
