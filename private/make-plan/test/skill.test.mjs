@@ -82,6 +82,27 @@ describe("make-plan skill", () => {
     assert.match(section("## Part 4: compare and keep one"), /Criterion: in situation X we observe Y; passes if Z\. Entry point: where the test starts; fails if: the defect it catches \(for a criterion that crosses a component boundary\)\. Check: command\./);
   });
 
+  it("lists the network requests before and after for each approach and justifies every new one", () => {
+    const text = section("### What every approach contains");
+    assert.match(text, /\*\*Network requests\.\*\* Every approach has a `Network:` line/);
+    assert.match(text, /before and after/);
+    assert.match(text, /when it runs and how often/);
+    assert.match(text, /already carries the data/);
+    assert.match(text, /the response of the action that triggers it/);
+    assert.match(text, /every caller of that shared code/);
+    assert.match(section("## Where everything is saved"), /`Network:` line/);
+    assert.match(section("## Where everything is saved"), /`## Network requests`/);
+    assert.match(section("## Part 4: compare and keep one"), /number of requests and how often they run/);
+  });
+
+  it("has every reviewer challenge each new request against an alternative without it", () => {
+    const text = section("## Part 5: review rounds");
+    assert.match(text, /challenge each request the plan adds or runs more often/);
+    assert.match(text, /every caller of the shared code that handles it/);
+    assert.match(text, /or the facts to derive it locally/);
+    assert.match(text, /alternative without that request/);
+  });
+
   it("saves every step in files outside the repository and never stages or commits", () => {
     const text = section("## Where everything is saved");
     for (const file of ["00-request.md", "01-research.md", "02-approaches.md", "03-comparison.md", "04-review-round-<n>.md", "plan.md", "05-files-read.md"]) {

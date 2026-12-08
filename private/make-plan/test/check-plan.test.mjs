@@ -10,7 +10,7 @@ import { checkPlan } from "../../../skills/make-plan/scripts/check-plan.mjs";
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "skills", "make-plan", "scripts", "check-plan.mjs");
 const REPORT = `## Review report\n${"The plan reads src/greet.mjs:1 and the test file and the steps hold. ".repeat(8)}\n\n## Proposed plan edits\nNone.\n\n## Questions for the owner\nNone.\n\n## Applied edits\nNone.\n`;
 const PHASE = (n) => `### Phase ${n}\nTest first: add the test in test/greet.test.mjs; run npm test; it fails with a missing export.\nThen: add the function in src/greet.mjs.\n`;
-const APPROACH = (x) => `## Approach ${x}\nFiles: src/greet.mjs (the function), test/greet.test.mjs (its test).\n${PHASE(1)}End-to-end: none possible, the repository has no CLI; the gap is a CLI.\n`;
+const APPROACH = (x) => `## Approach ${x}\nFiles: src/greet.mjs (the function), test/greet.test.mjs (its test).\nNetwork: none added; greetAll is local, src/greet.mjs:1 sends no request before or after.\n${PHASE(1)}End-to-end: none possible, the repository has no CLI; the gap is a CLI.\n`;
 const FILES = {
   "00-request.md": "## Request\nAdd greetAll.\n\n## Owner decisions\nNo functional questions: the request is complete.\n",
   "01-research.md": "## Standards\nAGENTS.md:3 says tests first.\n\n## Best practices\nhttps://nodejs.org/api/test.html\n\n## Precedents\ncommit 9617907 added greet.\n\n## Layers\nsrc and test.\n\n## How this project tests\nnpm test, package.json:5.\n",
@@ -18,7 +18,7 @@ const FILES = {
   "03-comparison.md": "## Approach A\nPros: one line (src/greet.mjs:1).\nCons: none.\n\n## Approach B\nPros: explicit.\nCons: longer.\n\n## Choice\nChosen: Approach A. B adds code for no gain.\n",
   "04-review-round-1.md": REPORT,
   "04-review-round-2.md": REPORT,
-  "plan.md": `# Plan\nApproach chosen: A (comparison in 03-comparison.md)\n\n## Phase 1\nTest first: add the test; run npm test; it fails.\nThen: add the function.\n\n## End-to-end\nNone possible: no CLI.\n\n## Acceptance criteria\nCriterion: greetAll(["Ana"]) gives ["Hello, Ana!"]; passes if equal. Check: npm test. Status: planned, not run\n\n## Decision needed from the user\nNone.\n`,
+  "plan.md": `# Plan\nApproach chosen: A (comparison in 03-comparison.md)\n\n## Phase 1\nTest first: add the test; run npm test; it fails.\nThen: add the function.\n\n## Network requests\nNone added: src/greet.mjs:1 sends no request before or after.\n\n## End-to-end\nNone possible: no CLI.\n\n## Acceptance criteria\nCriterion: greetAll(["Ana"]) gives ["Hello, Ana!"]; passes if equal. Check: npm test. Status: planned, not run\n\n## Decision needed from the user\nNone.\n`,
   "05-files-read.md": "# Files read\n\nProject: /tmp/greet\nSessions: S1\nFrom: 2026-12-07 11:59:00 (/apana:make-plan command) to 2026-12-07 12:30:00 (collection)\nOutside the project: 0 reads, not listed\nOther subagents: 0, not listed\nCoverage: complete\n\n## Main agent\n- `src/greet.mjs`: whole file\n- `test/greet.test.mjs`: lines 1-20, 30-41\n\n## Subagent: Reviewer round 1\nNone.\n",
 };
 const LIST = FILES["05-files-read.md"];
@@ -407,6 +407,24 @@ describe("gap h02", () => {
       assert.ok(checkPlan(dir, "all", { rounds: 2 }).some((line) => line.startsWith("04-review-round-2.md:")));
     } finally {
       rmSync(dir, { recursive: true });
+    }
+  });
+});
+
+describe("network requests", () => {
+  it("an approach without a Network line, or with an empty one, is caught", () => {
+    const line = "Network: none added; greetAll is local, src/greet.mjs:1 sends no request before or after.";
+    for (const replacement of ["", "Network:"]) {
+      const out = fails({ "02-approaches.md": APPROACH("A").replace(line, replacement) + APPROACH("B") }, "approaches");
+      assert.ok(out.some((l) => l.includes("Approach A has no `Network:` line")), out.join("\n"));
+    }
+  });
+
+  it("a plan without a Network requests section, or with an empty one, is caught", () => {
+    const section = "## Network requests\nNone added: src/greet.mjs:1 sends no request before or after.\n\n";
+    for (const replacement of ["", "## Network requests\n\n"]) {
+      const out = fails({ "plan.md": FILES["plan.md"].replace(section, replacement) }, "plan");
+      assert.ok(out.some((l) => l.startsWith("plan.md:") && l.includes("`## Network requests`")), out.join("\n"));
     }
   });
 });

@@ -66,6 +66,7 @@ const check = {
     if (single && approaches.length < 1) fails.push("02-approaches.md: `## Only one approach` needs the one approach written as `## Approach A`.");
     for (const { title, body } of approaches) {
       if (!/^Files:[ \t]*\S/m.test(body)) fails.push(`02-approaches.md: ${title} has no \`Files:\` line naming each file it changes and why it is strictly necessary.`);
+      if (!/^Network:[ \t]*\S/m.test(body)) fails.push(`02-approaches.md: ${title} has no \`Network:\` line (the requests before and after, when and how often each new one runs and why no existing response holds its data, or \`none added\` with the evidence).`);
       const phases = phasesOf(body);
       if (!phases.length) fails.push(`02-approaches.md: ${title} has no \`### Phase N\` section.`);
       phases.forEach((phase, i) => {
@@ -122,6 +123,8 @@ const check = {
     text.split("\n").forEach((line, i) => {
       if (/^Criterion:/.test(line) && !/^Criterion: .+Check: .+Status: planned, not run/.test(line)) fails.push(`plan.md:${i + 1}: "${line.slice(0, 60)}" is not in the form \`Criterion: ... Check: ... Status: planned, not run\`.`);
     });
+    if (!has(text, "Network requests")) fails.push("plan.md: missing `## Network requests` (each request added or run more often, when and how often, and why no existing response holds its data; or `None added` with the evidence).");
+    else if (!bodyOf(text, "Network requests")) fails.push("plan.md: `## Network requests` is empty (write `None added` with the evidence when the plan adds no request).");
     if (!has(text, "End-to-end")) fails.push("plan.md: missing `## End-to-end` (the scenario, or the gap and what is needed).");
     else if (!bodyOf(text, "End-to-end")) fails.push("plan.md: `## End-to-end` is empty (the scenario, or the gap and what is needed).");
     if (!/^Criterion: .+Check: .+Status: planned, not run/m.test(text)) fails.push("plan.md: no acceptance criterion in the form `Criterion: ... Check: ... Status: planned, not run`.");
