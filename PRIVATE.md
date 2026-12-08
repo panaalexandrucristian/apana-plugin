@@ -11,6 +11,8 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.33.0` for `opencode-tool-mask`: results of the person's latest prompt are never masked, so a session from one prompt is never masked however long it gets, and the plugin also masks requests to `github-copilot` (see «opencode-tool-mask»).
+
 `0.32.0` for `make-plan`'s list of files read: after the last review round the skill writes `05-files-read.md`, the project files that the main agent and each subagent of the plan opened with the read tool or printed with a shell reader such as `cat`, and the parts that reached the agent (see «Make plan»); and tests that start from the real entry point: `make-plan` and `review-plan` ask a criterion that crosses a component boundary for its entry point and the defect that would fail it, and `review-diff` gets Part C, every changed behavior traced to its observable result (see «Diff review»).
 
 `0.31.0` for the `opencode-setup` skill: one command that checks and updates the six skills that install something into OpenCode (see «opencode-setup»).
@@ -685,6 +687,17 @@ The shared skill verifies a pinned Harness² installation, runs the local creden
 *Not measured:* the cost with `window` 20 (it masks the same results 10 turns later, so the saving per session should be smaller; guessed, not run).
 
 *Measured on 2026-12-05 (OpenCode 2.4.4, config isolated through `OPENCODE_CONFIG_DIR`, `openai/gpt-6-luna`, n=1 run):* after `tool-mask.mjs --config-dir`, with no `plugins` key in the config, OpenCode loaded `server.js` through the link and called the `context` hook (`TOOL_MASK_LOG`: `setup: {"window":20,"step":20,...}` and `context: provider=openai messages=1 masked=0`). The probe session was deleted. Masking itself was not run live with `window` 20; the code that masks is the hand-made copy's, live-verified by the earlier session (18 to 22 results masked on the real config), and the tests use the tool-result shape read in the strings of the installed OpenCode binary (extracted 2026-12-04) (`role: "tool"`, a `tool-result` part with `name` and `result: { type: "text", value }`).
+
+**Latest prompt kept whole, and `github-copilot` (`0.33.0`).** On 2026-12-08, in an isolated test of claude-mem 17.3.0 on OpenCode 2.4.4, a `claude-agent/haiku` session asked in one prompt to read 45 files one per step looped: at turn 40 the plugin masked the first 20 results, the model started again from the first file, and it read each file about 25 times (about 1000 reads, stopped by hand after 25 minutes; measured, n=1). The owner chose "Nu ascunde nimic din cererea curentă" and "Toate modelele Copilot". Rule: a tool result is masked only if it is older than the quantised boundary and comes before the person's latest prompt, so a session from one prompt is never masked. The prompt is the newest stored message of type `user`, read with `ctx.session.context({ sessionID })` on each request to a listed provider (as OpenCode's own Copilot plugin does, `github-copilot.ts:328-329` at v2.4.4, and `private/opencode-auto/goal-handoff.mjs:89-91` here); the request alone cannot tell it, because synthetic, skill, shell, location-switched and compaction messages also reach it with the role `user` (`to-llm-message.ts` at v2.4.4). No prompt found, an id not in the request, or a failed read: nothing is masked and the failure is logged. `github-copilot` joins `providers` with no model check, so every Copilot model is masked.
+
+*Not measured:* the cost and the prompt-cache effect on `github-copilot` (the owner chose not to run a cost comparison, so the docs claim no saving there), the other Copilot model families, which only the unit test covers, the cost of the `session.context` read on a long session, and the cost figures of `window` 20 under the new rule.
+
+*Measured on 2026-12-08 (OpenCode 2.4.4, sandbox `XDG_CONFIG_HOME` with the worktree's plugin linked and a sandbox-only observer plugin, real data folder, `--archived`; stop rule 100 requests or 15 minutes, never reached; n=1 run each):*
+- `claude-agent/haiku`, the prompt that looped on 2026-12-08 (45 files, one per step, then the codes of `m03` and `m44`): 46 requests, 46 `masked=0` log lines for 46 observer lines, 45 assistant messages in the last request, each file read once, both codes right, 55 s. Pass.
+- `github-copilot/claude-haiku-5.5`, the same prompt as prompt 1 of a session: 46 requests, all `masked=0`, 45 assistant messages, each file read once, both codes right. Pass.
+- Prompt 2 in the same session (`n01`..`n45`): 48 requests, every one with a positive count (20 on the first 14, then 40, then 45, every result of prompt 1), every masked result before the second prompt and none after it, both codes right. The model also re-read `m03` and `m44` once each, unasked, to confirm its earlier answer. Pass.
+- A native subagent started from a Copilot session: the child's first stored row, the one holding the task's marker, has the type `user`, so a child session follows the same rule. In the parent, the subagent's result came back as a stored `synthetic` row that reaches the request with the role `user`; the observer's role-based rule took it for the prompt, the plugin did not.
+- These runs measured no cost.
 
 ## opencode-setup
 

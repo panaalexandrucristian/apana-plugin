@@ -24,10 +24,30 @@ after(() => temporaries.forEach((dir) => rmSync(dir, { recursive: true, force: t
 const LONG = "x".repeat(399) + "\n" + "y".repeat(100);
 /** A tool result as OpenCode 2.4.2 builds it for a request: role "tool", one tool-result part with a text result. */
 const toolResult = (name, value) => ({ role: "tool", content: [{ type: "tool-result", id: `call-${name}`, name, result: { type: "text", value }, resultType: "text" }] });
-/** A request of `turns` assistant turns, each followed by the result of `name`; the first message is the user's. */
-const request = (turns, name = "read", value = LONG) => {
-  const messages = [{ role: "user", content: [{ type: "text", text: "start" }] }];
-  for (let i = 0; i < turns; i++) messages.push({ role: "assistant", content: [{ type: "tool-call", id: `call-${name}`, name }] }, toolResult(name, `${i}:${value}`));
+/** A user-role message with an id: the person's prompt, or a notice OpenCode also sends as role "user" (synthetic, skill, shell). */
+const userMessage = (id, text) => ({ id, role: "user", content: [{ type: "text", text }] });
+/**
+ * A request of `turns` assistant turns, each followed by the result of `name`; the first message is the person's prompt `msg_p1`.
+ * With `promptAt`, a second prompt `promptID` comes just before assistant turn `promptAt` (`promptAt` equal to `turns`: at the end,
+ * as in the first request of a new prompt).
+ */
+const request = (turns, name = "read", value = LONG, { promptAt, promptID = "msg_p2" } = {}) => {
+  const messages = [userMessage("msg_p1", "start")];
+  for (let i = 0; i < turns; i++) {
+    if (i === promptAt) messages.push(userMessage(promptID, "next"));
+    messages.push({ role: "assistant", content: [{ type: "tool-call", id: `call-${name}`, name }] }, toolResult(name, `${i}:${value}`));
+  }
+  if (promptAt === turns) messages.push(userMessage(promptID, "next"));
+  return messages;
+};
+/** A request whose latest prompt `msg_p2` comes after every turn, so only the age of a result decides whether it is masked. */
+const later = (turns, name, value) => request(turns, name, value, { promptAt: turns });
+/** Masks `messages` with `msg_p2` as the person's latest prompt. */
+const mask = (messages, options) => maskMessages(messages, options, "msg_p2");
+/** Puts a role "user" notice with `id` right after the tool result of turn `turn`. */
+const withNotice = (messages, turn, id) => {
+  const at = messages.findIndex((m) => m.role === "tool" && valueOf(m).startsWith(`${turn}:`));
+  messages.splice(at + 1, 0, userMessage(id, "notice"));
   return messages;
 };
 const valueOf = (message) => message.content[0].result.value;
@@ -45,10 +65,10 @@ describe("maskMessages", () => {
   it("keeps the newest 20 turns, masks in steps of 20, and starts only once 40 turns exist", () => {
     assert.equal(DEFAULTS.window, 20);
     assert.equal(DEFAULTS.step, 20);
-    for (const turns of [1, 20, 39]) assert.equal(maskMessages(request(turns)), 0, `${turns} turns`);
+    for (const turns of [1, 20, 39]) assert.equal(mask(later(turns)), 0, `${turns} turns`);
     for (const [turns, upTo] of [[40, 20], [41, 20], [59, 20], [60, 40], [79, 40], [80, 60]]) {
-      const messages = request(turns);
-      assert.equal(maskMessages(messages), upTo, `${turns} turns`);
+      const messages = later(turns);
+      assert.equal(mask(messages), upTo, `${turns} turns`);
       assert.deepEqual(maskedTurns(messages), [...Array(upTo).keys()], `${turns} turns`);
       assert.ok(turns - upTo >= 20, "at least the newest 20 turns stay whole");
     }
@@ -56,8 +76,8 @@ describe("maskMessages", () => {
 
   it("keeps the masked prefix the same from one request to the next until the boundary moves by a whole step", () => {
     const masked = (turns) => {
-      const messages = request(turns);
-      maskMessages(messages);
+      const messages = later(turns);
+      mask(messages);
       return JSON.stringify(messages.slice(0, 1 + 2 * 40));
     };
     assert.equal(masked(41), masked(59));
@@ -65,57 +85,112 @@ describe("maskMessages", () => {
   });
 
   it("writes a one-line note with the size and how to get the text back, and leaves the rest of the part as it was", () => {
-    const messages = request(40);
-    maskMessages(messages);
+    const messages = later(40);
+    mask(messages);
     const part = messages[2].content[0];
     assert.equal(part.result.value, "[tool output masked: 2 lines, 0.5 KB. Re-read the file or run the search again if you need it.]");
     assert.deepEqual({ ...part, result: { ...part.result, value: "" } }, { type: "tool-result", id: "call-read", name: "read", result: { type: "text", value: "" }, resultType: "text" });
   });
 
   it("leaves alone short results, tools that are not listed (shell), results that are not text, and every message that is not a tool result", () => {
-    const short = request(40, "read", "short");
-    assert.equal(maskMessages(short), 0);
-    for (const name of ["shell", "edit", "write", "task"]) assert.equal(maskMessages(request(40, name)), 0, name);
-    for (const name of DEFAULTS.tools) assert.equal(maskMessages(request(40, name)), 20, name);
-    const media = request(40);
+    const short = later(40, "read", "short");
+    assert.equal(mask(short), 0);
+    for (const name of ["shell", "edit", "write", "task"]) assert.equal(mask(later(40, name)), 0, name);
+    for (const name of DEFAULTS.tools) assert.equal(mask(later(40, name)), 20, name);
+    const media = later(40);
     for (const m of media) if (m.role === "tool") m.content[0].result = { type: "media", value: [{ type: "image", data: "abc" }] };
     const before = JSON.stringify(media);
-    assert.equal(maskMessages(media), 0);
+    assert.equal(mask(media), 0);
     assert.equal(JSON.stringify(media), before);
-    const messages = request(40);
+    const messages = later(40);
     const others = JSON.stringify(messages.filter((m) => m.role !== "tool"));
-    maskMessages(messages);
+    mask(messages);
     assert.equal(JSON.stringify(messages.filter((m) => m.role !== "tool")), others);
   });
 
   it("takes its settings from the call", () => {
-    assert.equal(maskMessages(request(30), { window: 10, step: 10 }), 20);
-    assert.equal(maskMessages(request(40), { tools: ["shell"] }), 0);
-    assert.equal(maskMessages(request(40), { minChars: 10_000 }), 0);
+    assert.equal(mask(later(30), { window: 10, step: 10 }), 20);
+    assert.equal(mask(later(40), { tools: ["shell"] }), 0);
+    assert.equal(mask(later(40), { minChars: 10_000 }), 0);
+  });
+
+  it("never masks the results of the person's latest prompt, so a session from one prompt stays whole however long it gets", () => {
+    const messages = request(45);
+    const before = JSON.stringify(messages);
+    assert.equal(maskMessages(messages, {}, "msg_p1"), 0);
+    assert.equal(JSON.stringify(messages), before);
+  });
+
+  it("masks only before the latest prompt, even when the age of the results would mask more", () => {
+    const messages = request(60, "read", LONG, { promptAt: 25 });
+    assert.equal(mask(messages), 25);
+    assert.deepEqual(maskedTurns(messages), [...Array(25).keys()]);
+  });
+
+  it("does not take a later role user notice for the latest prompt", () => {
+    const messages = withNotice(request(60, "read", LONG, { promptAt: 25 }), 30, "msg_s1");
+    assert.equal(mask(messages), 25);
+    assert.deepEqual(maskedTurns(messages), [...Array(25).keys()]);
+  });
+
+  it("keeps the quantised boundary when the latest prompt comes after it", () => {
+    const messages = request(60, "read", LONG, { promptAt: 50 });
+    assert.equal(mask(messages), 40);
+    assert.deepEqual(maskedTurns(messages), [...Array(40).keys()]);
+  });
+
+  it("masks nothing when the latest prompt is unknown or not in the request", () => {
+    for (const promptID of [undefined, "msg_gone"]) {
+      const messages = later(60);
+      const before = JSON.stringify(messages);
+      assert.equal(maskMessages(messages, {}, promptID), 0, String(promptID));
+      assert.equal(JSON.stringify(messages), before, String(promptID));
+    }
   });
 });
 
 describe("the plugin", () => {
-  /** Runs the plugin's setup with a stand-in session.hook and returns the registered name, callback and the dispose function. */
-  const setUp = async (options) => {
+  /** The stored history of a session whose latest prompt is `msg_p2`, followed by a synthetic notice. */
+  const STORED = [{ type: "user", id: "msg_p1" }, { type: "assistant", id: "msg_a1" }, { type: "user", id: "msg_p2" }, { type: "synthetic", id: "msg_s1" }];
+  /**
+   * Runs the plugin's setup with a stand-in session.hook and session.context, and returns the registered name, callback, the dispose
+   * function and the session ids the stored history was read for. `context` replaces the stand-in session.context.
+   */
+  const setUp = async (options, { stored = STORED, context } = {}) => {
     const calls = [];
+    const reads = [];
     let callback;
-    const dispose = await plugin.setup({ options, session: { hook: async (name, cb) => (calls.push(name), (callback = cb), { dispose: () => calls.push("dispose") }) } });
-    return { calls, callback, dispose };
+    const session = {
+      hook: async (name, cb) => (calls.push(name), (callback = cb), { dispose: () => calls.push("dispose") }),
+      context: context ?? (async ({ sessionID }) => (reads.push(sessionID), stored)),
+    };
+    const dispose = await plugin.setup({ options, session });
+    return { calls, callback, dispose, reads };
   };
-  const event = (providerID, messages) => ({ model: { providerID, id: "m" }, messages });
+  const event = (providerID, messages) => ({ sessionID: "ses_test", model: { providerID, id: "m" }, messages });
+  /** Runs `callback` on `event` with TOOL_MASK_LOG set, and returns the log lines after setup. */
+  const logged = async (callback, ...events) => {
+    const log = join(temp(), "mask.log");
+    process.env.TOOL_MASK_LOG = log;
+    try {
+      for (const e of events) await callback(e);
+    } finally {
+      delete process.env.TOOL_MASK_LOG;
+    }
+    return existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+  };
 
-  it("registers one context hook that masks for openai and claude-agent only, and disposes it", async () => {
+  it("registers one context hook that masks for openai, claude-agent and every github-copilot model only, and disposes it", async () => {
     const { calls, callback, dispose } = await setUp();
     assert.deepEqual(calls, ["context"]);
-    for (const provider of ["openai", "claude-agent"]) {
-      const messages = request(40);
-      callback(event(provider, messages));
-      assert.equal(maskedTurns(messages).length, 20, provider);
+    for (const [provider, model] of [["openai", "m"], ["claude-agent", "m"], ["github-copilot", "claude-haiku-5.5"], ["github-copilot", "gpt-5.2"]]) {
+      const messages = later(40);
+      await callback({ ...event(provider, messages), model: { providerID: provider, id: model } });
+      assert.equal(maskedTurns(messages).length, 20, `${provider}/${model}`);
     }
-    for (const provider of ["github-copilot", "abliteration-ai", ""]) {
-      const messages = request(40);
-      callback(event(provider, messages));
+    for (const provider of ["abliteration-ai", ""]) {
+      const messages = later(40);
+      await callback(event(provider, messages));
       assert.equal(maskedTurns(messages).length, 0, provider);
     }
     await dispose();
@@ -123,17 +198,54 @@ describe("the plugin", () => {
   });
 
   it("takes OpenCode's plugin options over its defaults", async () => {
-    const { callback } = await setUp({ providers: ["github-copilot"] });
-    const messages = request(40);
-    callback(event("github-copilot", messages));
+    const { callback } = await setUp({ providers: ["openai"] });
+    const messages = later(40);
+    await callback(event("github-copilot", messages));
+    assert.equal(maskedTurns(messages).length, 0);
+    await callback(event("openai", messages));
     assert.equal(maskedTurns(messages).length, 20);
+  });
+
+  it("finds the latest prompt in the stored history of the event's session, not among the role user messages of the request", async () => {
+    const { callback, reads } = await setUp();
+    const messages = withNotice(request(60, "read", LONG, { promptAt: 25 }), 30, "msg_s1");
+    await callback(event("openai", messages));
+    assert.deepEqual(maskedTurns(messages), [...Array(25).keys()]);
+    assert.deepEqual(reads, ["ses_test"]);
+  });
+
+  it("leaves the request as it is when the stored history has no prompt, or its latest prompt is not in the request", async () => {
+    for (const stored of [[{ type: "assistant", id: "msg_a1" }], [{ type: "user", id: "msg_p2" }, { type: "user", id: "msg_p3" }]]) {
+      const { callback } = await setUp(undefined, { stored });
+      const messages = later(60);
+      const before = JSON.stringify(messages);
+      await callback(event("openai", messages));
+      assert.equal(JSON.stringify(messages), before, JSON.stringify(stored));
+    }
+  });
+
+  it("leaves the request as it is and logs the failure when the stored history cannot be read", async () => {
+    for (const context of [async () => { throw new Error("no history"); }, 5]) {
+      const { callback } = await setUp(undefined, { context });
+      const messages = later(60);
+      const before = JSON.stringify(messages);
+      const lines = await logged(callback, event("openai", messages));
+      assert.equal(JSON.stringify(messages), before);
+      assert.match(lines.at(-1), /^context: provider=openai failed: /);
+    }
+  });
+
+  it("does not read the stored history for a provider it does not mask", async () => {
+    const { callback, reads } = await setUp();
+    await callback(event("abliteration-ai", later(60)));
+    assert.deepEqual(reads, []);
   });
 
   it("never throws into OpenCode: a broken event leaves the request as it is, and a failed registration only warns", async () => {
     const { callback } = await setUp();
-    for (const broken of [undefined, {}, { model: { providerID: "openai" } }, event("openai", null)]) assert.doesNotThrow(() => callback(broken));
+    for (const broken of [undefined, {}, { model: { providerID: "openai" } }, event("openai", null)]) await assert.doesNotReject(async () => callback(broken));
     const { callback: badOptions } = await setUp({ providers: 5 });
-    assert.doesNotThrow(() => badOptions(event("openai", request(40))));
+    await assert.doesNotReject(async () => badOptions(event("openai", later(40))));
     const warn = console.warn;
     const warned = [];
     console.warn = (message) => warned.push(message);
@@ -150,15 +262,17 @@ describe("the plugin", () => {
     process.env.TOOL_MASK_LOG = log;
     try {
       const { callback } = await setUp();
-      callback(event("openai", request(40)));
-      callback(event("github-copilot", request(40)));
+      await callback(event("openai", later(40)));
+      await callback(event("github-copilot", later(40)));
+      await callback(event("abliteration-ai", later(40)));
     } finally {
       delete process.env.TOOL_MASK_LOG;
     }
     const lines = readFileSync(log, "utf8").trim().split("\n");
     assert.match(lines[0], /^setup: \{"window":20,"step":20,/);
-    assert.equal(lines[1], "context: provider=openai messages=81 masked=20");
-    assert.equal(lines[2], "context: provider=github-copilot skipped");
+    assert.equal(lines[1], "context: provider=openai messages=82 masked=20");
+    assert.equal(lines[2], "context: provider=github-copilot messages=82 masked=20");
+    assert.equal(lines[3], "context: provider=abliteration-ai skipped");
   });
 });
 

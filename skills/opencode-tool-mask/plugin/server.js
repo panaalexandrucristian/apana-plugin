@@ -4,6 +4,7 @@
 // Rules (deterministic):
 //   - an assistant message counts as one turn;
 //   - the newest `window` turns stay verbatim;
+//   - results produced after the person's latest prompt are never masked (no prompt found: nothing is masked);
 //   - the boundary is quantised to `step` turns, so the prefix stays the same between two masks and the provider's prompt cache keeps
 //     working (each mask costs one re-send of the changed prefix, so a larger step is cheaper);
 //   - a tool result shorter than `minChars` is left alone;
@@ -20,7 +21,7 @@ export const DEFAULTS = Object.freeze({
   window: 20,
   step: 20,
   minChars: 400,
-  providers: Object.freeze(["openai", "claude-agent"]),
+  providers: Object.freeze(["openai", "claude-agent", "github-copilot"]),
   tools: Object.freeze(["read", "websearch", "webfetch", "grep", "glob", "list"]),
 });
 
@@ -67,9 +68,14 @@ function setText(message, text) {
   return false;
 }
 
-/** Masks, in place, the long results of the listed tools before the quantised boundary; returns how many it masked. */
-export function maskMessages(messages, options = {}) {
+/**
+ * Masks, in place, the long results of the listed tools before the quantised boundary and before the message `promptID` (the person's
+ * latest prompt); returns how many it masked. Without that message in `messages` it masks nothing.
+ */
+export function maskMessages(messages, options = {}, promptID) {
   const { window, step, minChars, tools } = { ...DEFAULTS, ...options };
+  const promptIndex = typeof promptID === "string" ? messages.findIndex((m) => m?.id === promptID) : -1;
+  if (promptIndex < 0) return 0;
   const turns = [];
   for (let i = 0; i < messages.length; i++) {
     if (messages[i]?.role === "assistant") turns.push(i);
@@ -78,7 +84,7 @@ export function maskMessages(messages, options = {}) {
   if (total <= window) return 0;
   const keepFromTurn = Math.floor((total - window) / step) * step;
   if (keepFromTurn <= 0) return 0;
-  const cut = turns[keepFromTurn];
+  const cut = Math.min(turns[keepFromTurn], promptIndex);
   const keepTools = new Set(tools);
   let masked = 0;
   for (let i = 0; i < cut; i++) {
@@ -105,11 +111,14 @@ export default {
     };
     log(`setup: ${JSON.stringify(options)}`);
     try {
-      const hook = await ctx.session.hook("context", (event) => {
+      const hook = await ctx.session.hook("context", async (event) => {
         const provider = event?.model?.providerID || "";
         try {
           if (!options.providers.includes(provider)) return log(`context: provider=${provider} skipped`);
-          log(`context: provider=${provider} messages=${event.messages.length} masked=${maskMessages(event.messages, options)}`);
+          // The request also carries synthetic, skill and shell messages as role "user"; only the stored type tells the person's prompt.
+          const stored = await ctx.session.context({ sessionID: event.sessionID });
+          const promptID = stored.findLast((m) => m?.type === "user")?.id;
+          log(`context: provider=${provider} messages=${event.messages.length} masked=${maskMessages(event.messages, options, promptID)}`);
         } catch (error) {
           log(`context: provider=${provider} failed: ${error?.message}`);
         }
