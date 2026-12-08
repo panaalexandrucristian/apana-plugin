@@ -95,10 +95,10 @@ describe("review-diff skill", () => {
     assert.match(brief, /If the question stays unverified or no pass remains, report it as unresolved and do not close the review as finding nothing\. Do not present an inline answer or verdict as independent/);
   });
 
-  it("runs Part A and Part B on the same snapshot and reports both before anything is applied", () => {
+  it("runs Parts A, B and C on the same snapshot and reports all three before anything is applied", () => {
     const pass = section("## Each pass");
-    assert.match(pass, /A pass reviews one snapshot: Part A for every hunk, then Part B for every new class, on the same snapshot/);
-    assert.match(pass, /A finding that needs a fix does not end the pass: record it with its proposed edit and go on, so that one report covers both parts/);
+    assert.match(pass, /A pass reviews one snapshot: Part A for every hunk, then Part B for every new class, then Part C for every changed behavior, on the same snapshot/);
+    assert.match(pass, /A finding that needs a fix does not end the pass: record it with its proposed edit and go on, so that one report covers all three parts/);
     assert.match(pass, /A "right place" finding is not a fix: note it and go on/);
     assert.match(pass, /if something the review needs is missing \(the requirement, access to the snapshot\), the reviewer stops and says why, without verdicts/);
     assert.match(pass, /if a fix depends on a decision of the owner, it returns that as a question, without assuming the answer or moving code/);
@@ -220,9 +220,9 @@ describe("review-diff skill", () => {
 
   it("allows a targeted confirmation only after a full pass, with a proven delta and a delimited impact", () => {
     const next = section("### The next pass");
-    assert.match(next, /^\nKeep the original requirement\. With a faithful new snapshot and passes left, start a fresh reviewer for a full pass \(Part A and Part B on the whole new diff\), unless a targeted confirmation is allowed: a full pass already covered the whole diff, `verify expected:` matched after the edits and after the checks, and the impact of the edits can be delimited \(no contract used in several places changed\)\. After an approved move, always run a full pass/);
+    assert.match(next, /^\nKeep the original requirement\. With a faithful new snapshot and passes left, start a fresh reviewer for a full pass \(Part A, Part B and Part C on the whole new diff\), unless a targeted confirmation is allowed: a full pass already covered the whole diff, `verify expected:` matched after the edits and after the checks, and the impact of the edits can be delimited \(no contract used in several places changed\)\. After an approved move or an approved fix outside the diff, always run a full pass/);
     assert.match(next, /the applied edits \(the saved `json` entries of the accepted edits and the `expect` lines that accepted them\) and the `verify expected:` command that shows the checkout is the earlier snapshot plus exactly these edits/);
-    assert.match(next, /It gives no conversation and no earlier verdict\. The reviewer verifies the delta itself, applies Part A to the affected hunks and changes without hunks and Part B to the affected new classes, also when the impact comes through a caller or a dependency, and does not run the checks/);
+    assert.match(next, /It gives no conversation and no earlier verdict\. The reviewer verifies the delta itself, applies Part A to the affected hunks and changes without hunks, Part B to the affected new classes and Part C to the affected behaviors, also when the impact comes through a caller or a dependency, and does not run the checks/);
   });
 
   it("keeps earlier findings open until a report covers them, and counts a targeted confirmation as a pass", () => {
@@ -265,5 +265,30 @@ describe("review-diff skill", () => {
 
   it("asks for the requirement instead of marking every hunk 'no reason'", () => {
     assert.match(source(), /ask which requirement the diff serves/);
+  });
+
+  it("traces every changed behavior from its entry point and asks whether the test would pass with the defect", () => {
+    const partC = section("### Part C: changed behavior");
+    assert.match(partC, /^\nRun this part after Part B, on the same snapshot\./);
+    assert.match(partC, /For each changed behavior, trace the real entry point to the observable result, including unchanged callers and producers when they determine whether the changed code is reached/);
+    assert.match(partC, /A refactor that changes no behavior is not a changed behavior/);
+    assert.match(partC, /Ask whether the test would still pass if the suspected defect were present/);
+    for (const c of ["`defect`", "`coverage gap`", "`unverified contract`", "`preserved by the requirement`", "`ok`"]) assert.ok(partC.includes(c), c);
+    assert.match(partC, /A defect stays a defect when its test is also missing/);
+    assert.match(partC, /A fix outside the hunks of the diff is not an edit: `expect` refuses it\. Report the finding and add a blocker question under `## Questions for the owner`/);
+    assert.ok(section("### Part B: every new class").indexOf("If any answer") >= 0);
+    assert.ok(source().indexOf("### Part C: changed behavior") > source().indexOf("### Part B: every new class"));
+  });
+
+  it("names Part C wherever the parts of a pass are listed", () => {
+    assert.match(section("## Each pass"), /Part A for every hunk, then Part B for every new class, then Part C for every changed behavior, on the same snapshot/);
+    assert.match(section("### Start a fresh reviewer"), /\(Each pass, Part A, Part B, Part C, the scope rule/);
+    assert.match(section("### The next pass"), /full pass \(Part A, Part B and Part C on the whole new diff\)/);
+    assert.match(section("### The next pass"), /Part C to the affected behaviors/);
+    assert.match(section("### The next pass"), /After an approved move or an approved fix outside the diff, always run a full pass/);
+    assert.match(section("## Stop"), /Stop when a full pass \(Part A, Part B and Part C\) changes nothing/);
+    assert.match(section("## Stop"), /Stopping is not approval: a Part C blocker that is still open is reported as open, and the review is not called clean/);
+    assert.match(source(), /^\| behavior \| entry point → observable result \| test that would fail \| category \| action \|$/m);
+    assert.match(source(), /^description: ".*then every changed behavior from its entry point/m);
   });
 });

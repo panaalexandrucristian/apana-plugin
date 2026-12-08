@@ -70,7 +70,9 @@ const SPECIAL = {
     SUBAGENT_NOTE,
     "Save the plan folder under `$XDG_DATA_HOME/opencode/apana/plans/make-plan/` (default `~/.local/share/opencode/apana/plans/make-plan/`),",
     "not under `~/.claude/plans/`. The `model` of `subagent` is written `providerID/modelID` or `providerID/modelID#variant`;",
-    "the settings line of `$ARGUMENTS` already gives it in that form.",
+    "the settings line of `$ARGUMENTS` already gives it in that form. In `## Collection source` of `00-request.md`, write",
+    "`Platform: opencode` instead of `Platform: claude-code`, and write the value of `$OPENCODE_SESSION_ID` (`printenv OPENCODE_SESSION_ID`),",
+    "not the variable's name.",
   ].join(" "),
   "jev-decision-loop": [
     "The Apana adapter enforces this mode, not frontmatter hooks: every direct tool call needs a fresh `GO` from `jev.mjs`",
@@ -104,7 +106,7 @@ const COMPACT_SESSION = [
 /** The text a skill has in OpenCode: variables replaced, plus the adapter's note. `skill` is {id, path, content}. */
 export function contentFor(skill, root = ROOT) {
   if (skill.id === "compact-session") return COMPACT_SESSION;
-  const body = skill.content.replaceAll("${CLAUDE_SKILL_DIR}", () => dirname(skill.path)).replaceAll("${CLAUDE_PLUGIN_ROOT}", () => root);
+  const body = skill.content.replaceAll("${CLAUDE_SKILL_DIR}", () => dirname(skill.path)).replaceAll("${CLAUDE_PLUGIN_ROOT}", () => root).replaceAll("${CLAUDE_SESSION_ID}", "$OPENCODE_SESSION_ID");
   const note = [COMMON_NOTE, SPECIAL[skill.id]].filter(Boolean).join("\n\n");
   return `${note}\n\n${body}`;
 }

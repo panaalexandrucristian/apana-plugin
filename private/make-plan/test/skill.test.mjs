@@ -24,7 +24,7 @@ describe("make-plan skill", () => {
     assert.ok(match, "frontmatter");
     assert.match(match[1], /^name: make-plan$/m);
     assert.match(match[1], /^argument-hint: \[what to plan\]$/m);
-    assert.match(match[1], /^allowed-tools: Bash\(git log \*\) Bash\(git show \*\) Bash\(mkdir \*\) Bash\(date \*\) Bash\(node \*check-plan\.mjs \*\)$/m);
+    assert.match(match[1], /^allowed-tools: Bash\(git log \*\) Bash\(git show \*\) Bash\(mkdir \*\) Bash\(date \*\) Bash\(node \*files-read\.mjs \*\) Bash\(node \*check-plan\.mjs \*\)$/m);
     assert.match(match[1], /^description: "Write an implementation plan that is grounded before it is drafted/m);
   });
 
@@ -74,9 +74,17 @@ describe("make-plan skill", () => {
     assert.match(text, /\*\*No assumptions, no questions\.\*\*/);
   });
 
+  it("starts a test that crosses a component boundary from the real entry point and names the defect it catches", () => {
+    const text = section("### What every approach contains");
+    assert.match(text, /For each acceptance criterion that crosses a component boundary, name the real entry point, the input that exercises the affected branch, the observable result, and the defect that would make the test fail/);
+    assert.match(text, /Stub external dependencies behind the code being verified/);
+    assert.match(text, /When an external contract is unverified, name the source needed and the exact criterion it blocks; keep independently verifiable criteria separate/);
+    assert.match(section("## Part 4: compare and keep one"), /Criterion: in situation X we observe Y; passes if Z\. Entry point: where the test starts; fails if: the defect it catches \(for a criterion that crosses a component boundary\)\. Check: command\./);
+  });
+
   it("saves every step in files outside the repository and never stages or commits", () => {
     const text = section("## Where everything is saved");
-    for (const file of ["00-request.md", "01-research.md", "02-approaches.md", "03-comparison.md", "04-review-round-<n>.md", "plan.md"]) {
+    for (const file of ["00-request.md", "01-research.md", "02-approaches.md", "03-comparison.md", "04-review-round-<n>.md", "plan.md", "05-files-read.md"]) {
       assert.ok(text.includes(file), file);
     }
     assert.match(text, /outside every repository, so that nothing in it can be staged/);
@@ -121,6 +129,30 @@ describe("make-plan skill", () => {
     assert.match(text, /never write into a plan folder that already exists/);
   });
 
+  it("lists the files read after the last round, from the session recorded in 00-request.md, and checks the list", () => {
+    const text = section("## Where everything is saved");
+    assert.match(text, /`## Collection source`/);
+    assert.match(text, /`Session: \$\{CLAUDE_SESSION_ID\}`/);
+    assert.match(text, /On resuming this plan in another session, add a `Session: <full id>` line/);
+    const check = section("### Check every step");
+    assert.ok(check.includes("node ${CLAUDE_SKILL_DIR}/scripts/files-read.mjs <plan folder> --project <checkout path>"));
+    assert.match(check, /then the step `files`/);
+    assert.ok(check.indexOf("files-read.mjs") < check.indexOf(" all --rounds"), "the list is written before the final check");
+    assert.match(check, /`Coverage: incomplete`/);
+    assert.match(section("## Final message"), /`Coverage: incomplete`/);
+  });
+
+  it("marks every subagent it starts with the plan folder and names it by role", () => {
+    const marker = /`Plan run: <absolute plan folder>`/;
+    assert.match(section("## Part 2: research before drafting"), marker);
+    assert.match(section("## Part 2: research before drafting"), /`Standards helper`, `Practices helper`, `Precedents helper`, `Layers helper`/);
+    assert.match(section("## Part 3: at least two approaches"), marker);
+    assert.match(section("## Part 3: at least two approaches"), /`Approaches writer`/);
+    const review = section("## Part 5: review rounds");
+    assert.match(review, /`Independent review pass: review the current plan\.` and on the next line `Plan run: <absolute plan folder>`/);
+    assert.match(review, /`Reviewer round <n>`/);
+  });
+
   it("takes the models and rounds from the settings line that the terminal command writes", () => {
     const text = section("## Settings");
     assert.match(text, /`\[make-plan settings\] writer=<ref> reviewer=<ref> rounds=<n>`/);
@@ -139,5 +171,9 @@ describe("make-plan in OpenCode", () => {
     assert.match(skill.content, /\$XDG_DATA_HOME\/opencode\/apana\/plans\/make-plan\//);
     assert.match(skill.content, /`providerID\/modelID#variant`/);
     assert.match(skill.content, /use the `subagent` tool/);
+    assert.ok(skill.content.includes(`node ${join(ROOT, "skills", "make-plan")}/scripts/files-read.mjs <plan folder>`), "the collector path is resolved");
+    assert.ok(skill.content.includes("`Session: $OPENCODE_SESSION_ID`"), "the session variable is OpenCode's");
+    assert.match(skill.content, /`Platform: opencode`/);
+    assert.match(skill.content, /write the value of `\$OPENCODE_SESSION_ID`/);
   });
 });

@@ -265,6 +265,15 @@ describe("review-plan skill", () => {
     assert.match(text, /Criterion — result \/ steps: in situation X we observe Y; passes if Z\. Check: method\. Evidence: artefact or output\./);
   });
 
+  it("asks a criterion that crosses a component boundary for its entry point, input and the defect that would fail it", () => {
+    const partC = section("### Part C: what the plan leaves out");
+    assert.match(partC, /\*\*Boundary:\*\* for a criterion that crosses a component boundary, check that it names the real entry point, the input that exercises the affected branch, the observable result and the defect that would make the test fail/);
+    assert.match(partC, /A test that would still pass with that defect present does not demonstrate the criterion/);
+    assert.match(partC, /stubs sit only behind the code being verified/);
+    assert.match(partC, /an unverified external contract names the source needed and the exact criterion it blocks/);
+    assert.match(partC, /A criterion inside one component needs none of this/);
+  });
+
   it("keeps good criteria, follows the requirement and forces neither numbers nor screenshots", () => {
     const text = source();
     assert.match(text, /follows the requirement, not the number of files/);

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Checks the files of one make-plan folder against the format the skill fixes, one step at a time or all of them.
-// Usage: node check-plan.mjs <plan-folder> <request|research|approaches|comparison|review|plan|all> [--round N] [--rounds N]
+// Usage: node check-plan.mjs <plan-folder> <request|research|approaches|comparison|review|plan|files|all> [--round N] [--rounds N]
 // Exit 0: every check passed. Exit 1: the failures are printed, one per line, each naming the file and what to redo.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const STEPS = ["request", "research", "approaches", "comparison", "review", "plan", "all"];
+const STEPS = ["request", "research", "approaches", "comparison", "review", "plan", "files", "all"];
 const EVIDENCE = /(\S+\.\w+:\d+)|(https?:\/\/\S+)|(\b[0-9a-f]{7,40}\b)/;
 const UNSURE = /\b(probably|presumably|maybe|perhaps|TBD|TODO|I assume|we assume|should work|I believe|I guess|not sure|unsure)\b/i;
 const NO_REPORT = /^Not independently reviewed: .{3,}/;
@@ -135,6 +135,43 @@ const check = {
     for (const [line, n] of questions) fails.push(`plan.md:${n}: "${line.trim().slice(0, 80)}" is a question. A plan contains none; answer it, or move it to \`Decision needed from the user\`.`);
     if (/\bgit (add|commit|push)\b/.test(before) && !/commit is part of the request/i.test(before)) fails.push("plan.md: a step runs `git add`, `git commit` or `git push`. Committing is never a step unless the request asks for it.");
   },
+  files(folder, fails) {
+    const name = "05-files-read.md";
+    const text = read(folder, name, fails);
+    if (!text) return;
+    const regenerate = "Run files-read.mjs again; do not edit the list by hand.";
+    const [head, ...rest] = text.split(/^## /m);
+    for (const [label, pattern] of [
+      ["Project:", /^Project: \/\S/m],
+      ["Sessions:", /^Sessions: \S/m],
+      ["From:", /^From: \S.* to \S/m],
+      ["Outside the project:", /^Outside the project: \d+ reads, not listed$/m],
+      ["Other subagents:", /^Other subagents: \d+, not listed$/m],
+      ["Coverage:", /^Coverage: (complete|incomplete: \S.*)$/m],
+    ]) if (!pattern.test(head)) fails.push(`${name}: missing or malformed \`${label}\` line. ${regenerate}`);
+    const sectionsRead = rest.map((part) => ({ title: part.split("\n")[0].trim(), lines: part.split("\n").slice(1).map((l) => l.trimEnd()).filter((l) => l && !/^<!--.*-->$/.test(l)) }));
+    if (!sectionsRead.some(({ title }) => title === "Main agent")) fails.push(`${name}: missing \`## Main agent\`. ${regenerate}`);
+    const range = (r) => {
+      const [a, b] = r.split("-").map(Number);
+      return a >= 1 && a <= b;
+    };
+    const partOk = (part) => {
+      if (["whole file", "no lines returned", "extent unavailable"].includes(part)) return true;
+      const m = part.match(/^(lines|pages) (\d+-\d+(?:, \d+-\d+)*)$/);
+      return Boolean(m) && m[2].split(", ").every(range);
+    };
+    const ENTRY = /^- (`[^`]+`|`` .+? ``): (.+)$/;
+    for (const { title, lines } of sectionsRead) {
+      if (title !== "Main agent" && !/^Subagent: \S/.test(title)) fails.push(`${name}: \`## ${title}\` is neither \`## Main agent\` nor \`## Subagent: <description>\`. ${regenerate}`);
+      if (!lines.length) fails.push(`${name}: \`## ${title}\` is empty; it needs \`None.\` or one entry per file. ${regenerate}`);
+      else if (lines.includes("None.") && lines.length > 1) fails.push(`${name}: \`## ${title}\` has \`None.\` and entries; it has one or the other. ${regenerate}`);
+      for (const line of lines) {
+        if (line === "None.") continue;
+        const m = line.match(ENTRY);
+        if (!m || !m[2].split("; ").every(partOk)) fails.push(`${name}: in \`## ${title}\`, "${line.slice(0, 80)}" is not \`- \\\`<path>\\\`: <parts>\` with parts \`whole file\`, \`lines a-b, ...\`, \`pages a-b, ...\`, \`no lines returned\` or \`extent unavailable\`. ${regenerate}`);
+      }
+    }
+  },
 };
 
 export function checkPlan(folder, step, { rounds, round } = {}) {
@@ -144,7 +181,7 @@ export function checkPlan(folder, step, { rounds, round } = {}) {
     if (!Number.isInteger(round)) return ["review: pass --round N."];
     check.review(folder, fails, { round });
   } else if (step === "all") {
-    for (const name of ["request", "research", "approaches", "comparison", "plan"]) check[name](folder, fails);
+    for (const name of ["request", "research", "approaches", "comparison", "plan", "files"]) check[name](folder, fails);
     const files = readdirSync(folder).filter((f) => /^04-review-round-\d+\.md$/.test(f));
     if (!Number.isInteger(rounds)) fails.push("all: pass --rounds N, the number of review rounds that was chosen.");
     else {

@@ -19,7 +19,9 @@ const FILES = {
   "04-review-round-1.md": REPORT,
   "04-review-round-2.md": REPORT,
   "plan.md": `# Plan\nApproach chosen: A (comparison in 03-comparison.md)\n\n## Phase 1\nTest first: add the test; run npm test; it fails.\nThen: add the function.\n\n## End-to-end\nNone possible: no CLI.\n\n## Acceptance criteria\nCriterion: greetAll(["Ana"]) gives ["Hello, Ana!"]; passes if equal. Check: npm test. Status: planned, not run\n\n## Decision needed from the user\nNone.\n`,
+  "05-files-read.md": "# Files read\n\nProject: /tmp/greet\nSessions: S1\nFrom: 2026-12-07 11:59:00 (/apana:make-plan command) to 2026-12-07 12:30:00 (collection)\nOutside the project: 0 reads, not listed\nOther subagents: 0, not listed\nCoverage: complete\n\n## Main agent\n- `src/greet.mjs`: whole file\n- `test/greet.test.mjs`: lines 1-20, 30-41\n\n## Subagent: Reviewer round 1\nNone.\n",
 };
+const LIST = FILES["05-files-read.md"];
 const folder = (change = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "make-plan-check-"));
   for (const [name, text] of Object.entries({ ...FILES, ...change })) if (text !== null) writeFileSync(join(dir, name), text);
@@ -37,7 +39,32 @@ const fails = (change, step = "all") => {
 describe("make-plan check-plan.mjs", () => {
   it("passes a complete folder, step by step and all at once", () => {
     assert.deepEqual(fails({}), []);
-    for (const step of ["request", "research", "approaches", "comparison", "review", "plan"]) assert.deepEqual(fails({}, step), [], step);
+    for (const step of ["request", "research", "approaches", "comparison", "review", "plan", "files"]) assert.deepEqual(fails({}, step), [], step);
+  });
+
+  it("checks the list of files read: headers, sections, entries and their parts", () => {
+    const bad = (text) => fails({ "05-files-read.md": text }, "files");
+    for (const [what, text] of [
+      ["an entry without parts", LIST.replace("- `src/greet.mjs`: whole file", "- `src/greet.mjs`")],
+      ["no Main agent section", LIST.replace("## Main agent", "## Main")],
+      ["no Coverage line", LIST.replace("Coverage: complete\n", "")],
+      ["no Project line", LIST.replace("Project: /tmp/greet\n", "")],
+      ["an empty section", LIST.replace("## Subagent: Reviewer round 1\nNone.\n", "## Subagent: Reviewer round 1\n\n")],
+      ["None. mixed with entries", LIST.replace("None.\n", "None.\n- `a.mjs`: whole file\n")],
+      ["a reversed range", LIST.replace("lines 1-20, 30-41", "lines 20-1")],
+      ["a zero line number", LIST.replace("lines 1-20, 30-41", "lines 0-4")],
+      ["an unknown part", LIST.replace("whole file", "most of it")],
+      ["a section that is neither the main agent nor a subagent", `${LIST}\n## Notes\nNone.\n`],
+      ["a Coverage line that is neither complete nor incomplete with a reason", LIST.replace("Coverage: complete", "Coverage: partial")],
+    ]) assert.ok(bad(text).some((line) => line.startsWith("05-files-read.md:")), what);
+    for (const [what, text] of [
+      ["blank separator lines", LIST.replace("## Main agent\n", "## Main agent\n\n")],
+      ["page ranges and the other parts", LIST.replace("whole file", "pages 1-3, 5-5; extent unavailable").replace("lines 1-20, 30-41", "no lines returned")],
+      ["a file name with a backtick", LIST.replace("- `src/greet.mjs`", "- `` src/a`b.mjs ``")],
+      ["repeated descriptions told apart by child id", `${LIST}\n## Subagent: Reviewer round 1 (ses_b)\n- \`a.mjs\`: whole file\n`],
+      ["an incomplete coverage with its reason", LIST.replace("Coverage: complete", "Coverage: incomplete: the history of ses_x is unavailable")],
+      ["the generator's trailer comment", `${LIST}\n<!-- files-read.mjs sha256:abc -->\n`],
+    ]) assert.deepEqual(bad(text), [], what);
   });
 
   it("fails each missing file and names the file", () => {
@@ -126,11 +153,21 @@ describe("make-plan check-plan.mjs", () => {
       rmSync(good, { recursive: true });
       rmSync(bad, { recursive: true });
     }
+    for (const change of [{ "05-files-read.md": null }, { "05-files-read.md": LIST.replace(": whole file", "") }]) {
+      const dir = folder(change);
+      try {
+        const run = spawnSync("node", [SCRIPT, dir, "all", "--rounds", "2"], { encoding: "utf8" });
+        assert.equal(run.status, 1, run.stdout);
+        assert.match(run.stdout, /^05-files-read\.md: /m);
+      } finally {
+        rmSync(dir, { recursive: true });
+      }
+    }
   });
 
   it("is referenced by the skill, with the permission to run it", () => {
     const skill = readFileSync(join(dirname(SCRIPT), "..", "SKILL.md"), "utf8");
-    assert.match(skill, /^allowed-tools: .*Bash\(node \*check-plan\.mjs \*\)$/m);
+    assert.match(skill, /^allowed-tools: .*Bash\(node \*files-read\.mjs \*\) Bash\(node \*check-plan\.mjs \*\)$/m);
     assert.ok(skill.includes("${CLAUDE_SKILL_DIR}/scripts/check-plan.mjs"));
     assert.match(skill, /after the third failed attempt of a step, stop retrying/);
   });

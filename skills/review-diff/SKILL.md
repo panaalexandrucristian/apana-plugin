@@ -1,11 +1,11 @@
 ---
 name: review-diff
-description: "Review a diff before it is committed, using a fresh reviewer subagent without the conversation that produced the code: ask what to review when no argument is given (uncommitted changes, a commit, a pull request, something else), have the reviewer challenge every changed hunk, then every new class (why, strictly necessary, aligned with the project standard, in the right place, optimal); the main agent applies the edits it proposes on the state the reviewer saw and has a fresh reviewer check the result, in a full pass or a targeted confirmation. Use when the user runs /apana:review-diff or asks to challenge, double-check or find the weak points of the changes in the diff."
+description: "Review a diff before it is committed, using a fresh reviewer subagent without the conversation that produced the code: ask what to review when no argument is given (uncommitted changes, a commit, a pull request, something else), have the reviewer challenge every changed hunk, then every new class (why, strictly necessary, aligned with the project standard, in the right place, optimal), then every changed behavior from its entry point to its observable result; the main agent applies the edits it proposes on the state the reviewer saw and has a fresh reviewer check the result, in a full pass or a targeted confirmation. Use when the user runs /apana:review-diff or asks to challenge, double-check or find the weak points of the changes in the diff."
 argument-hint: [base-ref]
 allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/diff-target.mjs *)
 ---
 
-The main agent coordinates; a fresh reviewer subagent goes through every change in the diff, then every new class, and challenges each one. Only the reviewer makes the verdicts, and only the main agent edits files.
+The main agent coordinates; a fresh reviewer subagent goes through every change in the diff, then every new class, then every changed behavior, and challenges each one. Only the reviewer makes the verdicts, and only the main agent edits files.
 
 ## What to review
 
@@ -68,7 +68,7 @@ If a reviewer raises such a question, it records it as a blocker for the verdict
 
 ## Each pass
 
-A pass reviews one snapshot: Part A for every hunk, then Part B for every new class, on the same snapshot. A finding that needs a fix does not end the pass: record it with its proposed edit and go on, so that one report covers both parts. A "right place" finding is not a fix: note it and go on. Two exceptions: if something the review needs is missing (the requirement, access to the snapshot), the reviewer stops and says why, without verdicts; if a fix depends on a decision of the owner, it returns that as a question, without assuming the answer or moving code. A pass is a full pass or a targeted confirmation (see "The next pass").
+A pass reviews one snapshot: Part A for every hunk, then Part B for every new class, then Part C for every changed behavior, on the same snapshot. A finding that needs a fix does not end the pass: record it with its proposed edit and go on, so that one report covers all three parts. A "right place" finding is not a fix: note it and go on. Two exceptions: if something the review needs is missing (the requirement, access to the snapshot), the reviewer stops and says why, without verdicts; if a fix depends on a decision of the owner, it returns that as a question, without assuming the answer or moving code. A pass is a full pass or a targeted confirmation (see "The next pass").
 
 ### Who runs each pass
 
@@ -76,7 +76,7 @@ The main agent owns the loop: it starts the reviewer, applies the proposed edits
 
 ### Start a fresh reviewer
 
-For each pass, the main agent uses `Agent` in Claude Code or `subagent` in OpenCode to start a fresh generic child on the platform's configured model. In Claude Code it must be a non-fork subagent: a fork inherits the whole conversation. Do not resume a child, fork the conversation, or ask the child to invoke this skill. Start the brief with `Independent review pass: review the current diff.` Give it the current snapshot (the target, the `files` and `hunks` lists, the digest and the manifest), how to read and verify it (see "The snapshot"), the review checkout and the relevant paths, the requirement, the owner's relevant decisions quoted verbatim and marked as owner decisions, a Briefing answer verbatim if there is one, and the applicable instructions of this skill (Each pass, Part A, Part B, the scope rule of "Apply the proposed edits", Web lookup, Report and "What the reviewer returns"). Include this line as it is: `Do not call the skill tool for review-diff and do not read its SKILL.md; the instructions you need are in this brief.` If a check failed after the previous fix and a fresh pass remains, give the exact command and its relevant output as evidence, not your interpretation. Do not send the parent conversation, its reasoning, rejected options, the parent's verdicts or earlier reviewer reports.
+For each pass, the main agent uses `Agent` in Claude Code or `subagent` in OpenCode to start a fresh generic child on the platform's configured model. In Claude Code it must be a non-fork subagent: a fork inherits the whole conversation. Do not resume a child, fork the conversation, or ask the child to invoke this skill. Start the brief with `Independent review pass: review the current diff.` Give it the current snapshot (the target, the `files` and `hunks` lists, the digest and the manifest), how to read and verify it (see "The snapshot"), the review checkout and the relevant paths, the requirement, the owner's relevant decisions quoted verbatim and marked as owner decisions, a Briefing answer verbatim if there is one, and the applicable instructions of this skill (Each pass, Part A, Part B, Part C, the scope rule of "Apply the proposed edits", Web lookup, Report and "What the reviewer returns"). Include this line as it is: `Do not call the skill tool for review-diff and do not read its SKILL.md; the instructions you need are in this brief.` If a check failed after the previous fix and a fresh pass remains, give the exact command and its relevant output as evidence, not your interpretation. Do not send the parent conversation, its reasoning, rejected options, the parent's verdicts or earlier reviewer reports.
 
 Tell the reviewer not to write any file, stage, create or remove worktrees, run tests or builds, ask the owner directly or start other agents; it may run the `verify` command. These are instructions, not a sandbox. The reviewer reads the patch and the files itself and cites every verdict with a `file:line` it read.
 
@@ -112,6 +112,19 @@ For each new class, answer with evidence:
 
 If any answer in either part is "not optimal" (or "no reason", or "not correct"), propose the fix as an edit: revert the unneeded part, or reshape it to match the standard. If the fix needs a decision about the requirement, return it as a blocker question under `## Questions for the owner` instead of guessing.
 
+### Part C: changed behavior
+
+Run this part after Part B, on the same snapshot. Part A and Part B judge the code that changed; this part judges what it does. A changed behavior is what a caller or a user can now observe differently; group the hunks that serve one behavior. A refactor that changes no behavior is not a changed behavior; say so in one line.
+
+For each changed behavior, trace the real entry point to the observable result, including unchanged callers and producers when they determine whether the changed code is reached. Cite the relevant code and test with `file:line`; reading beyond the diff is allowed. For logic that stays inside one function, the trace is that function. Ask whether the test would still pass if the suspected defect were present. Compare the result with the requirement and report it as one of:
+- `defect`: the behavior contradicts the requirement. A defect stays a defect when its test is also missing; add the missing test to its action.
+- `coverage gap`: the behavior is right, but no test would fail if it broke.
+- `unverified contract`: the behavior depends on an external contract the repository does not show; name the source needed.
+- `preserved by the requirement`: existing behavior the requirement keeps as it is.
+- `ok`: right, and a test would fail if it broke.
+
+A fix inside the hunks of the diff is proposed as an edit, as in Part A. A fix outside the hunks of the diff is not an edit: `expect` refuses it. Report the finding and add a blocker question under `## Questions for the owner` that names the file and the fix.
+
 ### Apply the proposed edits
 
 Apply nothing from a report that stopped on a missing prerequisite, even if it has partial proposals. Otherwise save the reviewer's `json` block unchanged to a file outside the review checkout (in the temporary folder: inside the checkout it would change the reviewed state), and immediately before the first write run:
@@ -133,9 +146,9 @@ Then take the new diff:
 
 ### The next pass
 
-Keep the original requirement. With a faithful new snapshot and passes left, start a fresh reviewer for a full pass (Part A and Part B on the whole new diff), unless a targeted confirmation is allowed: a full pass already covered the whole diff, `verify expected:` matched after the edits and after the checks, and the impact of the edits can be delimited (no contract used in several places changed). After an approved move, always run a full pass.
+Keep the original requirement. With a faithful new snapshot and passes left, start a fresh reviewer for a full pass (Part A, Part B and Part C on the whole new diff), unless a targeted confirmation is allowed: a full pass already covered the whole diff, `verify expected:` matched after the edits and after the checks, and the impact of the edits can be delimited (no contract used in several places changed). After an approved move or an approved fix outside the diff, always run a full pass.
 
-The brief of a targeted confirmation gives, instead of the whole diff: the new snapshot and the earlier digest; the applied edits (the saved `json` entries of the accepted edits and the `expect` lines that accepted them) and the `verify expected:` command that shows the checkout is the earlier snapshot plus exactly these edits; the hunks and the changes without hunks that the edits touched or added; the callers and dependencies they affect, with `file:line`; the requirement and the owner's relevant decisions; the commands and outputs of the checks. It gives no conversation and no earlier verdict. The reviewer verifies the delta itself, applies Part A to the affected hunks and changes without hunks and Part B to the affected new classes, also when the impact comes through a caller or a dependency, and does not run the checks.
+The brief of a targeted confirmation gives, instead of the whole diff: the new snapshot and the earlier digest; the applied edits (the saved `json` entries of the accepted edits and the `expect` lines that accepted them) and the `verify expected:` command that shows the checkout is the earlier snapshot plus exactly these edits; the hunks and the changes without hunks that the edits touched or added; the callers and dependencies they affect, with `file:line`; the requirement and the owner's relevant decisions; the commands and outputs of the checks. It gives no conversation and no earlier verdict. The reviewer verifies the delta itself, applies Part A to the affected hunks and changes without hunks, Part B to the affected new classes and Part C to the affected behaviors, also when the impact comes through a caller or a dependency, and does not run the checks.
 
 The main agent keeps the earlier findings and the checks still open apart from the briefs. Before closing an earlier finding, it checks that the new report covers the change that would resolve it and that the evidence supports closing it. A finding outside the confirmed area stays open; a missing check is not a success. A targeted confirmation counts as one of the 5 passes. It closes the review when it finds no new problem and no finding, check or question stays open or blocked; if it proposes edits, apply them as above and go on.
 
@@ -153,7 +166,7 @@ Search the web only when you are not sure about a fact the answer depends on (AP
 
 ## Stop
 
-Stop when a full pass (Part A and Part B) changes nothing, when a targeted confirmation closes the review (see "The next pass"), or after 5 passes (then list what is still open). Count review passes, not launch attempts: a retry of the same pass is not a new pass.
+Stop when a full pass (Part A, Part B and Part C) changes nothing, when a targeted confirmation closes the review (see "The next pass"), or after 5 passes (then list what is still open). Count review passes, not launch attempts: a retry of the same pass is not a new pass. Stopping is not approval: a Part C blocker that is still open is reported as open, and the review is not called clean.
 
 ## Report
 
@@ -167,5 +180,11 @@ The reviewer's report has one table per part, one row per hunk or class, each an
 | --- | --- | --- | --- | --- | --- | --- |
 | `a.kt:12` | login fix | yes | yes, like `b.kt:40` | yes | yes | none |
 | `a.kt:30` | no reason | no | n/a | n/a | n/a | propose reverting |
+
+The Part C table has one row per changed behavior:
+
+| behavior | entry point → observable result | test that would fail | category | action |
+| --- | --- | --- | --- | --- |
+| saving a draft | `Screen.kt:20` → `Store.kt:44` → stored row | none | coverage gap | propose a test at `Screen.kt:20` |
 
 Then the "Place questions" list. Say which checks you actually ran (build, tests); do not claim a green build you did not run. Give the worktree path and ask what to do with the fixes, as in "Where fixes go". Do not stage or commit.
