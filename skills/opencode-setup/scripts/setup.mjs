@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks and updates, in one command, the six apana skills that install something into OpenCode, by running their own scripts
+// Checks and updates, in one command, the seven apana skills that install something into OpenCode, by running their own scripts
 // (found next to this skill, so it works from a checkout, the marketplace clone and the plugin cache). It copies none of their logic and
 // makes no backups: each script makes its own where it makes any. Node stdlib only.
 import { spawnSync } from "node:child_process";
@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 const SKILLS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TIMEOUT_MS = 120_000;
 
-/** The six skills in the order they run. `check`, `update` and `preview` are the arguments of each script; skill 6 has no --check. */
+/** The seven skills in the order they run. `check`, `update` and `preview` are the arguments of each script; skill 6 has no --check.
+ * `timeoutMs` replaces the default for a script whose update runs a slow installer. */
 export const STEPS = Object.freeze([
   { name: "install-opencode-plugin", file: "install.mjs", check: ["--check"], update: ["--migrate"], preview: ["--migrate", "--dry-run"] },
   { name: "opencode-shell-guard", file: "shell-guard.mjs", check: ["--check"], update: [], preview: ["--dry-run"], repairsShell: true },
@@ -18,6 +19,7 @@ export const STEPS = Object.freeze([
   { name: "opencode-claude-rules", file: "claude-rules.mjs", check: ["--check"], update: [], preview: ["--dry-run"] },
   { name: "opencode-plugin-skills-sync", file: "install.py", check: ["--check"], update: [], preview: ["--dry-run"], warnOnlyPreview: true },
   { name: "install-opencode-auto", file: "install.py", check: ["--dry-run"], update: [], preview: null, probe: true },
+  { name: "opencode-claude-mem", file: "claude-mem.mjs", check: ["--check"], update: [], preview: ["--dry-run"], timeoutMs: 20 * 60_000 },
 ]);
 
 const USAGE = "usage: setup.mjs [--check | --dry-run]; with no argument it updates";
@@ -33,7 +35,7 @@ function exec(skillsDir, step, args, { env, cwd }) {
   if (!existsSync(script)) return { launch: `${script} does not exist`, stdout: "", stderr: "" };
   const python = step.file.endsWith(".py");
   const result = spawnSync(python ? "python3" : process.execPath, python ? ["-I", script, ...args] : [script, ...args], {
-    encoding: "utf8", env, cwd, timeout: TIMEOUT_MS,
+    encoding: "utf8", env, cwd, timeout: step.timeoutMs ?? TIMEOUT_MS,
   });
   const launch = result.error ? `could not run it: ${result.error.message}` : result.signal ? `ended by signal ${result.signal}` : null;
   return { launch, status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "", command: `${python ? "python3 -I" : "node"} ${script} ${args.join(" ")}`.trim() };
