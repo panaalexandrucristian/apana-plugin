@@ -1,7 +1,7 @@
 // Runs claude-mem.mjs against a throw-away HOME. A fake installer writes the files claude-mem 17.3.0 installs, with the real minified
 // forms of its telemetry code, so no test reaches npm, the real Claude Code settings or OpenCode's config.
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -19,10 +19,9 @@ const BUNDLE = [
 const roots = [];
 after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
 
-function home({ codex = true } = {}) {
+function home() {
   const root = mkdtempSync(join(tmpdir(), "claude-mem test "));
   roots.push(root);
-  if (codex) write(join(root, ".codex", "auth.json"), "{}");
   return root;
 }
 
@@ -55,8 +54,9 @@ function fakeInstaller(root, calls, { status = 0 } = {}) {
   };
 }
 
-const CODEX = "/opt/bin/codex";
-const go = (root, argv, extra = {}) => run(argv, { env: {}, home: root, workers: () => [], codexPath: () => CODEX, ...extra });
+const CLAUDE = "/opt/bin/claude";
+const LOGGED_IN = () => ({ loggedIn: true });
+const go = (root, argv, extra = {}) => run(argv, { env: {}, home: root, workers: () => [], claudePath: () => CLAUDE, loginStatus: LOGGED_IN, ...extra });
 
 describe("neutralise", () => {
   it("turns the consent gate off, drops the key and the PostHog hosts, and keeps the rest", () => {
@@ -92,9 +92,9 @@ describe("install", () => {
     assert.doesNotMatch(first.output, /^(warn|fail) /m);
 
     const p = paths({}, root);
-    assert.deepEqual(json(p.claudeSettings), { model: "opus", enabledPlugins: { "other@x": true, "claude-mem@thedotmack": false } });
+    assert.deepEqual(json(p.claudeSettings), { model: "opus", enabledPlugins: { "other@x": true } });
     assert.equal(readdirSync(dirname(p.claudeSettings)).filter((f) => f.startsWith("settings.json.bak-claude-mem-")).length, 1);
-    assert.deepEqual(json(p.memSettings), { CLAUDE_MEM_PROVIDER: "codex", CLAUDE_MEM_RUNTIME: "worker", CLAUDE_MEM_AUTO_UPDATE: "false", CLAUDE_MEM_CODEX_PATH: CODEX });
+    assert.deepEqual(json(p.memSettings), { CLAUDE_MEM_PROVIDER: "claude", CLAUDE_MEM_RUNTIME: "worker", CLAUDE_MEM_MODEL: "haiku", CLAUDE_MEM_WORK_VIEW_CLAUDE_MODEL: "haiku", CLAUDE_MEM_AUTO_UPDATE: "false", CLAUDE_CODE_PATH: CLAUDE });
     assert.equal(json(p.telemetry).enabled, false);
     assert.equal(json(p.telemetry).installId, "i");
     assert.equal(json(p.knownMarketplaces).thedotmack.autoUpdate, false);
@@ -144,6 +144,36 @@ describe("install", () => {
     assert.match(r.output, /^warn a claude-mem worker is running \(PID 4242\)/m);
   });
 
+  it("removes a false entry, which stopped claude-mem's worker, and keeps the plugin off in Claude Code", () => {
+    const root = home();
+    go(root, [], { installer: fakeInstaller(root, []) });
+    const p = paths({}, root);
+    write(p.claudeSettings, JSON.stringify({ enabledPlugins: { "other@x": false, "claude-mem@thedotmack": false } }));
+    const check = go(root, ["--check"]);
+    assert.equal(check.code, 1);
+    assert.match(check.output, /^warn .*enabledPlugins\["claude-mem@thedotmack"\] is false; claude-mem's worker exits on false/m);
+    const r = go(root, []);
+    assert.equal(r.code, 0, r.output);
+    assert.match(r.output, /remove enabledPlugins\["claude-mem@thedotmack"\]/);
+    assert.deepEqual(json(p.claudeSettings), { enabledPlugins: { "other@x": false } });
+    assert.match(go(root, ["--check"]).output, /^ok .*claude-mem@thedotmack has no enabledPlugins entry/m);
+  });
+
+  it("moves a Codex setup to Claude Code haiku and warns about the worker that still runs with Codex", () => {
+    const root = home();
+    go(root, [], { installer: fakeInstaller(root, []) });
+    const p = paths({}, root);
+    write(p.memSettings, JSON.stringify({ CLAUDE_MEM_PROVIDER: "codex", CLAUDE_MEM_AUTO_UPDATE: "false", CLAUDE_MEM_CODEX_PATH: "/opt/bin/codex" }));
+    assert.match(go(root, ["--check"]).output, /^warn .*CLAUDE_MEM_PROVIDER is "codex", not "claude"; CLAUDE_MEM_MODEL is null, not "haiku"/m);
+    const r = go(root, [], { workers: () => ["4242"] });
+    assert.equal(r.code, 0, r.output);
+    assert.match(r.output, /^warn a claude-mem worker is running \(PID 4242\) with the code and settings it loaded before this run/m);
+    assert.equal(json(p.memSettings).CLAUDE_MEM_PROVIDER, "claude");
+    assert.equal(json(p.memSettings).CLAUDE_MEM_MODEL, "haiku");
+    assert.equal(json(p.memSettings).CLAUDE_MEM_WORK_VIEW_CLAUDE_MODEL, "haiku");
+    assert.equal(go(root, ["--check"]).code, 0);
+  });
+
   it("reinstalls when another version is installed", () => {
     const root = home();
     const calls = [];
@@ -156,24 +186,36 @@ describe("install", () => {
 });
 
 describe("stops", () => {
-  it("fails without a Codex login and changes nothing", () => {
-    const root = home({ codex: false });
-    const calls = [];
-    const r = go(root, [], { installer: fakeInstaller(root, calls) });
-    assert.equal(r.code, 1);
-    assert.match(r.output, /^fail .*auth\.json does not exist: run `codex login` first; nothing was changed$/m);
-    assert.equal(calls.length, 0);
-    assert.match(go(root, ["--check"]).output, /^fail .*run `codex login`/m);
-  });
-
-  it("fails without codex on PATH and changes nothing", () => {
+  it("fails without a Claude Code login and changes nothing", () => {
     const root = home();
     const calls = [];
-    const r = go(root, [], { installer: fakeInstaller(root, calls), codexPath: () => null });
+    const loginStatus = () => ({ loggedIn: false, reason: "`claude auth status` reports loggedIn false" });
+    const r = go(root, [], { installer: fakeInstaller(root, calls), loginStatus });
     assert.equal(r.code, 1);
-    assert.match(r.output, /^fail codex is not on PATH: install the Codex CLI first; nothing was changed$/m);
+    assert.match(r.output, /^fail Claude Code is not logged in \(.*loggedIn false\): run `claude auth login` first; nothing was changed$/m);
     assert.equal(calls.length, 0);
-    assert.match(go(root, ["--check"], { codexPath: () => null }).output, /^fail codex is not on PATH/m);
+    assert.match(go(root, ["--check"], { loginStatus }).output, /^fail Claude Code is not logged in .*run `claude auth login`/m);
+  });
+
+  it("fails without claude on PATH and changes nothing", () => {
+    const root = home();
+    const calls = [];
+    const r = go(root, [], { installer: fakeInstaller(root, calls), claudePath: () => null });
+    assert.equal(r.code, 1);
+    assert.match(r.output, /^fail claude is not on PATH: install Claude Code first; nothing was changed$/m);
+    assert.equal(calls.length, 0);
+    assert.match(go(root, ["--check"], { claudePath: () => null }).output, /^fail claude is not on PATH/m);
+  });
+
+  it("reads the login from `claude auth status` without writing to stderr", () => {
+    const root = home();
+    const fake = join(root, "bin", "claude");
+    write(fake, "#!/bin/sh\necho noise >&2\n[ \"$1 $2\" = \"auth status\" ] || exit 9\necho \"$FAKE_STATUS\"\n");
+    chmodSync(fake, 0o755);
+    const status = (text) => run(["--check"], { env: { FAKE_STATUS: text }, home: root, workers: () => [], claudePath: () => fake }).output;
+    assert.match(status('{"loggedIn": true}'), /^ok `claude auth status`: Claude Code is logged in$/m);
+    assert.match(status('{"loggedIn": false}'), /^fail Claude Code is not logged in \(`claude auth status` reports loggedIn false\)/m);
+    assert.match(status("Not logged in"), /^fail Claude Code is not logged in \(`claude auth status` did not print JSON\)/m);
   });
 
   it("follows a symlinked settings file and expands ~ in CLAUDE_MEM_DATA_DIR", () => {
@@ -186,7 +228,7 @@ describe("stops", () => {
     symlinkSync(real, p.claudeSettings);
     assert.equal(go(root, []).code, 0);
     assert.ok(lstatSync(p.claudeSettings).isSymbolicLink());
-    assert.equal(json(real).enabledPlugins["claude-mem@thedotmack"], false);
+    assert.deepEqual(json(real).enabledPlugins, {});
     assert.equal(paths({ CLAUDE_MEM_DATA_DIR: "~/mem" }, "/h").memSettings, "/h/mem/settings.json");
   });
 
@@ -211,11 +253,10 @@ describe("stops", () => {
     assert.equal(go(home(), ["--check", "--dry-run"]).code, 2);
   });
 
-  it("honours CLAUDE_CONFIG_DIR, OPENCODE_CONFIG_DIR, CLAUDE_MEM_DATA_DIR and CODEX_HOME", () => {
-    const p = paths({ CLAUDE_CONFIG_DIR: "/c", OPENCODE_CONFIG_DIR: "/o", CLAUDE_MEM_DATA_DIR: "/d", CODEX_HOME: "/x" }, "/h");
+  it("honours CLAUDE_CONFIG_DIR, OPENCODE_CONFIG_DIR and CLAUDE_MEM_DATA_DIR", () => {
+    const p = paths({ CLAUDE_CONFIG_DIR: "/c", OPENCODE_CONFIG_DIR: "/o", CLAUDE_MEM_DATA_DIR: "/d" }, "/h");
     assert.equal(p.claudeSettings, "/c/settings.json");
     assert.equal(p.ocPlugin, "/o/plugins/claude-mem.js");
     assert.equal(p.memSettings, "/d/settings.json");
-    assert.equal(p.codexAuth, "/x/auth.json");
   });
 });

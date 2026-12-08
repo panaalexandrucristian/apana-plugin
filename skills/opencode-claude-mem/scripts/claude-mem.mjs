@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Installs claude-mem 17.3.0 for OpenCode only and keeps it that way: runs claude-mem's own installer (npx, --ide opencode) when the
-// pinned version is missing, turns the plugin off in Claude Code (the installer always enables it there), stops both auto-updaters,
-// makes the worker summarise with Codex (OpenAI, the logged-in ChatGPT account), and neutralises the telemetry code in every installed
+// pinned version is missing, turns the plugin off in Claude Code by removing its enabledPlugins entry (the installer always sets it to
+// true there, and claude-mem's worker exits when it is false), stops both auto-updaters,
+// makes the worker summarise with Claude Code's haiku (the logged-in Claude account), and neutralises the telemetry code in every installed
 // script of claude-mem: the consent gate always answers "DO_NOT_TRACK is set", the PostHog project key is removed and the PostHog hosts
 // point to a closed local port. Node stdlib only.
 import { spawnSync } from "node:child_process";
@@ -16,7 +17,8 @@ const INSTALL_TIMEOUT_MS = 15 * 60_000;
 export const INSTALL_ARGS = Object.freeze(["-y", `claude-mem@${VERSION}`, "install", "--ide", "opencode", "--provider", "claude", "--no-auto-start"]);
 // Off for the installer run itself; claude-mem reads these before telemetry.json.
 export const INSTALL_ENV = Object.freeze({ DO_NOT_TRACK: "1", CLAUDE_MEM_TELEMETRY: "0", CLAUDE_MEM_AUTO_UPDATE: "false", NO_COLOR: "1" });
-export const MEM_SETTINGS = Object.freeze({ CLAUDE_MEM_PROVIDER: "codex", CLAUDE_MEM_AUTO_UPDATE: "false" });
+// CLAUDE_MEM_MODEL is the observer's model; the My Work refresh has its own, sonnet for three of its six tasks unless this one is set.
+export const MEM_SETTINGS = Object.freeze({ CLAUDE_MEM_PROVIDER: "claude", CLAUDE_MEM_MODEL: "haiku", CLAUDE_MEM_WORK_VIEW_CLAUDE_MODEL: "haiku", CLAUDE_MEM_AUTO_UPDATE: "false" });
 
 // The one form of claude-mem's isDoNotTrackSet in the 17.3.0 bundles (9 copies in 9 files, minified names differ).
 const GATE = /function ([\w$]+)\(([\w$]+)\)\{let ([\w$]+)=\2\.DO_NOT_TRACK;return \3===void 0\|\|\3===""\?!1:\3!=="0"&&\3!=="false"\}/g;
@@ -111,7 +113,6 @@ export function paths(env, home) {
     ocConfig: join(opencode, "opencode.json"),
     memSettings: join(data, "settings.json"),
     telemetry: join(data, "telemetry.json"),
-    codexAuth: join(env.CODEX_HOME || join(home, ".codex"), "auth.json"),
   };
 }
 
@@ -131,10 +132,13 @@ function telemetryFiles(p) {
   return scripts([p.cache, p.market, p.ocPlugin]).map((file) => ({ file, found: telemetryIn(readFileSync(file, "utf8")) }));
 }
 
-/** The settings the worker needs: MEM_SETTINGS and, when codex is found, its absolute path (a worker started by a service may lack the caller's PATH). */
-const wantedSettings = (codex) => (codex ? { ...MEM_SETTINGS, CLAUDE_MEM_CODEX_PATH: codex } : { ...MEM_SETTINGS });
+/** Whether Claude Code's settings name the plugin in enabledPlugins at all. */
+const hasEntry = (settings) => Boolean(settings.enabledPlugins) && typeof settings.enabledPlugins === "object" && Object.hasOwn(settings.enabledPlugins, PLUGIN_KEY);
 
-function report(p, out, codex) {
+/** The settings the worker needs: MEM_SETTINGS and, when claude is found, its absolute path (a worker started by a service may lack the caller's PATH). */
+const wantedSettings = (cli) => (cli ? { ...MEM_SETTINGS, CLAUDE_CODE_PATH: cli } : { ...MEM_SETTINGS });
+
+function report(p, out, cli, login) {
   const missing = missingInstall(p);
   if (missing) out("warn", `claude-mem ${VERSION} is not installed for OpenCode: ${missing}`);
   else out("ok", `claude-mem ${VERSION} is installed for OpenCode (${p.ocPlugin}, mcp "claude-mem" in ${p.ocConfig})`);
@@ -147,9 +151,9 @@ function report(p, out, codex) {
   const mem = readJson(p.memSettings);
   if (mem.error) out("fail", `${p.memSettings} ${mem.error}`);
   else {
-    const wrong = Object.entries(wantedSettings(codex)).filter(([key, value]) => mem.value[key] !== value);
+    const wrong = Object.entries(wantedSettings(cli)).filter(([key, value]) => mem.value[key] !== value);
     if (wrong.length) out("warn", `${p.memSettings}: ${wrong.map(([key, value]) => `${key} is ${JSON.stringify(mem.value[key] ?? null)}, not "${value}"`).join("; ")}`);
-    else out("ok", `${p.memSettings}: the worker summarises with Codex and never updates claude-mem`);
+    else out("ok", `${p.memSettings}: the worker summarises with Claude Code (haiku) and never updates claude-mem`);
   }
 
   const telemetry = readJson(p.telemetry);
@@ -160,17 +164,20 @@ function report(p, out, codex) {
   const claude = readJson(p.claudeSettings);
   if (claude.error) out("fail", `${p.claudeSettings} ${claude.error}`);
   else if (claude.value.enabledPlugins?.[PLUGIN_KEY] === true) out("warn", `${p.claudeSettings}: ${PLUGIN_KEY} is enabled in Claude Code`);
-  else out("ok", `${p.claudeSettings}: ${PLUGIN_KEY} is not enabled in Claude Code`);
+  else if (hasEntry(claude.value)) out("warn", `${p.claudeSettings}: enabledPlugins["${PLUGIN_KEY}"] is ${JSON.stringify(claude.value.enabledPlugins[PLUGIN_KEY])}; claude-mem's worker exits on false, and Claude Code leaves the plugin off without the entry`);
+  else out("ok", `${p.claudeSettings}: ${PLUGIN_KEY} has no enabledPlugins entry, so it is off in Claude Code and its worker can start`);
 
   const known = readJson(p.knownMarketplaces);
   if (known.error) out("fail", `${p.knownMarketplaces} ${known.error}`);
   else if (known.value.thedotmack && known.value.thedotmack.autoUpdate !== false) out("warn", `${p.knownMarketplaces}: Claude Code still updates the thedotmack marketplace in the background`);
   else out("ok", `${p.knownMarketplaces}: Claude Code does not update the thedotmack marketplace`);
 
-  if (codex) out("ok", `codex is ${codex}`);
-  else out("fail", "codex is not on PATH: install the Codex CLI so the worker can summarise with it");
-  if (existsSync(p.codexAuth)) out("ok", `${p.codexAuth} exists: Codex is logged in`);
-  else out("fail", `${p.codexAuth} does not exist: run \`codex login\` so the worker can summarise with Codex`);
+  if (!cli) out("fail", "claude is not on PATH: install Claude Code so the worker can summarise with it");
+  else {
+    out("ok", `claude is ${cli}`);
+    if (login.loggedIn) out("ok", "`claude auth status`: Claude Code is logged in");
+    else out("fail", `Claude Code is not logged in (${login.reason}): run \`claude auth login\` so the worker can summarise with it`);
+  }
 }
 
 function defaultInstaller(env) {
@@ -178,11 +185,22 @@ function defaultInstaller(env) {
   return { status: result.error ? null : result.status, error: result.error?.message ?? (result.signal ? `ended by signal ${result.signal}` : null), output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
 }
 
-/** The absolute path of codex on the caller's PATH, or null. */
-function findCodex(env) {
-  const result = spawnSync("/bin/sh", ["-c", "command -v codex"], { env, encoding: "utf8" });
+/** The absolute path of claude on the caller's PATH, or null. */
+function findClaude(env) {
+  const result = spawnSync("/bin/sh", ["-c", "command -v claude"], { env, encoding: "utf8" });
   const found = result.status === 0 ? result.stdout.trim() : "";
   return found.startsWith("/") ? found : null;
+}
+
+/** Whether `claude auth status` reports a login; its output stays out of the caller's stderr. */
+function claudeLogin(cli, env) {
+  const result = spawnSync(cli, ["auth", "status"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
+  if (result.error || result.status !== 0) return { loggedIn: false, reason: `\`claude auth status\` failed: ${result.error?.message ?? (result.signal ? `ended by signal ${result.signal}` : `exit ${result.status}`)}` };
+  try {
+    return JSON.parse(result.stdout).loggedIn === true ? { loggedIn: true } : { loggedIn: false, reason: "`claude auth status` reports loggedIn false" };
+  } catch {
+    return { loggedIn: false, reason: "`claude auth status` did not print JSON" };
+  }
 }
 
 /** PIDs of a running claude-mem worker, which keeps the code it loaded before a patch. */
@@ -191,7 +209,7 @@ function runningWorkers() {
   return result.status === 0 ? result.stdout.trim().split(/\s+/).filter(Boolean) : [];
 }
 
-export function run(argv, { env = process.env, home = homedir(), installer = defaultInstaller, workers = runningWorkers, codexPath = findCodex } = {}) {
+export function run(argv, { env = process.env, home = homedir(), installer = defaultInstaller, workers = runningWorkers, claudePath = findClaude, loginStatus = claudeLogin } = {}) {
   const lines = [];
   const out = (level, message) => lines.push(`${level} ${message}`);
   const finish = (code) => ({ code, output: lines.join("\n") + (lines.length ? "\n" : "") });
@@ -205,13 +223,14 @@ export function run(argv, { env = process.env, home = homedir(), installer = def
   if (args.check && args.dryRun) return stop(2, "usage: --check cannot be used with --dry-run");
 
   const p = paths(env, home);
-  const codex = codexPath(env);
+  const cli = claudePath(env);
+  const login = cli ? loginStatus(cli, env) : { loggedIn: false, reason: "claude is not on PATH" };
   if (args.check) {
-    report(p, out, codex);
+    report(p, out, cli, login);
     return finish(lines.some((line) => !line.startsWith("ok ")) ? 1 : 0);
   }
-  if (!codex) return stop(1, "codex is not on PATH: install the Codex CLI first; nothing was changed");
-  if (!existsSync(p.codexAuth)) return stop(1, `${p.codexAuth} does not exist: run \`codex login\` first; nothing was changed`);
+  if (!cli) return stop(1, "claude is not on PATH: install Claude Code first; nothing was changed");
+  if (!login.loggedIn) return stop(1, `Claude Code is not logged in (${login.reason}): run \`claude auth login\` first; nothing was changed`);
   for (const path of [p.memSettings, p.telemetry, p.claudeSettings, p.knownMarketplaces]) {
     const read = readJson(path);
     if (read.error) return stop(1, `${path} ${read.error}; nothing was changed`);
@@ -237,9 +256,10 @@ export function run(argv, { env = process.env, home = homedir(), installer = def
   }
 
   const time = stamp();
-  const wanted = wantedSettings(codex);
+  const wanted = wantedSettings(cli);
   const mem = readJson(p.memSettings).value;
-  if (Object.entries(wanted).some(([key, value]) => mem[key] !== value)) {
+  const memChanges = Object.entries(wanted).some(([key, value]) => mem[key] !== value);
+  if (memChanges) {
     changes.push({
       what: `${p.memSettings}: set ${Object.entries(wanted).map(([k, v]) => `${k}=${v}`).join(", ")}`,
       apply: () => (backup(p.memSettings, time), writeAtomic(p.memSettings, JSON.stringify({ ...readJson(p.memSettings).value, ...wanted }, null, 2) + "\n")),
@@ -250,12 +270,13 @@ export function run(argv, { env = process.env, home = homedir(), installer = def
     changes.push({ what: `${p.telemetry}: set "enabled": false`, apply: () => writeAtomic(p.telemetry, JSON.stringify({ ...telemetry, enabled: false, decidedAt: new Date().toISOString() }, null, 2) + "\n") });
   }
   const claude = readJson(p.claudeSettings).value;
-  if (claude.enabledPlugins?.[PLUGIN_KEY] === true) {
+  if (hasEntry(claude)) {
     changes.push({
-      what: `${p.claudeSettings}: set enabledPlugins["${PLUGIN_KEY}"] to false (backup ${p.claudeSettings}.bak-claude-mem-${time})`,
+      what: `${p.claudeSettings}: remove enabledPlugins["${PLUGIN_KEY}"] (backup ${p.claudeSettings}.bak-claude-mem-${time})`,
       apply: () => {
         backup(p.claudeSettings, time);
-        writeAtomic(p.claudeSettings, JSON.stringify({ ...claude, enabledPlugins: { ...claude.enabledPlugins, [PLUGIN_KEY]: false } }, null, 2) + "\n");
+        const { [PLUGIN_KEY]: _, ...enabledPlugins } = claude.enabledPlugins;
+        writeAtomic(p.claudeSettings, JSON.stringify({ ...claude, enabledPlugins }, null, 2) + "\n");
       },
     });
   }
@@ -275,11 +296,11 @@ export function run(argv, { env = process.env, home = homedir(), installer = def
   } catch (error) {
     return stop(1, `writing stopped: ${error.message}`);
   }
-  if (live.length) {
+  if (live.length || memChanges) {
     const pids = workers();
-    if (pids.length) out("warn", `a claude-mem worker is running (PID ${pids.join(", ")}) with the code it loaded before the patch; stop it (\`kill ${pids.join(" ")}\`), and the next OpenCode session starts it again`);
+    if (pids.length) out("warn", `a claude-mem worker is running (PID ${pids.join(", ")}) with the code and settings it loaded before this run; stop it (\`kill ${pids.join(" ")}\`), and the next OpenCode session starts it again`);
   }
-  report(p, out, codex);
+  report(p, out, cli, login);
   return finish(lines.some((line) => line.startsWith("fail ")) ? 1 : 0);
 }
 
