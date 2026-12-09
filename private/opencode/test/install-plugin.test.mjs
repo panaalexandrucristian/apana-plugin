@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { it } from "node:test";
 import { ROOT } from "../catalog.mjs";
@@ -15,14 +15,18 @@ function profile() {
   const bin = join(home, "bin");
   mkdirSync(bin);
   const opencode = join(bin, "opencode");
-  writeFileSync(opencode, `#!/bin/sh\nif [ "$1" = service ]; then exit 0; fi\nprintf '%s' "$APANA_TEST_STATUS"\n`, { mode: 0o755 });
+  // APANA_TEST_EMPTY answers that many plugin queries with an empty list first, as a service still opening the directory does.
+  const calls = join(home, "calls");
+  writeFileSync(opencode, `#!/bin/sh\nif [ "$1" = service ]; then exit 0; fi\necho x >> "${calls}"\n` +
+    `if [ "$(/usr/bin/wc -l < "${calls}")" -le "\${APANA_TEST_EMPTY:-0}" ]; then printf '{"data":[]}'; else printf '%s' "$APANA_TEST_STATUS"; fi\n`, { mode: 0o755 });
   const link = join(config, "plugins", "apana");
   const cwd = join(home, "project");
   mkdirSync(cwd);
-  const run = (args, rows = [], entry = installer) => {
+  const run = (args, rows = [], entry = installer, env = {}) => {
+    rmSync(calls, { force: true });
     const result = spawnSync(process.execPath, [entry, ...args], {
       cwd, encoding: "utf8",
-      env: { HOME: home, XDG_CONFIG_HOME: xdg, PATH: bin, APANA_TEST_STATUS: JSON.stringify({ data: rows }) },
+      env: { HOME: home, XDG_CONFIG_HOME: xdg, PATH: bin, APANA_TEST_STATUS: JSON.stringify({ data: rows }), APANA_PLUGIN_STATUS_WAIT_MS: "0", ...env },
     });
     assert.ifError(result.error);
     return { code: result.status, output: result.stdout + result.stderr };
@@ -125,4 +129,34 @@ it("uses the stable marketplace checkout when started from the Claude Code plugi
   const result = run([], [], join(cached, script));
   assert.equal(result.code, 0, result.output);
   assert.equal(readlinkSync(link), ROOT);
+});
+
+it("checks that the link on disk still leads to Apana, since the service keeps a plugin it already loaded", () => {
+  const { config, link, run } = profile();
+  const healthy = [apana({ server: true, tui: true })];
+  const missing = run(["--check"], healthy);
+  assert.equal(missing.code, 1);
+  assert.match(missing.output, /Not installed on disk: no link at/);
+  mkdirSync(join(config, "plugins"), { recursive: true });
+  symlinkSync("/nonexistent", link);
+  const broken = run(["--check"], healthy);
+  assert.equal(broken.code, 1);
+  assert.match(broken.output, /Broken entry: .* does not lead to an Apana checkout/);
+  unlinkSync(link);
+  assert.equal(run(["--migrate"], healthy).code, 0);
+  const ok = run(["--check"], healthy);
+  assert.equal(ok.code, 0, ok.output);
+  assert.doesNotMatch(ok.output, /Broken entry|Not installed on disk/);
+});
+
+it("asks again while the service answers an empty list for a directory it is still opening", () => {
+  const { run } = profile();
+  const healthy = [apana({ server: true, tui: true })];
+  assert.equal(run(["--migrate"], healthy).code, 0);
+  const waited = run(["--check"], healthy, installer, { APANA_TEST_EMPTY: "2", APANA_PLUGIN_STATUS_WAIT_MS: "3000" });
+  assert.equal(waited.code, 0, waited.output);
+  assert.match(waited.output, /Apana active: server=true, tui=true/);
+  const gaveUp = run(["--check"], healthy, installer, { APANA_TEST_EMPTY: "100", APANA_PLUGIN_STATUS_WAIT_MS: "300" });
+  assert.equal(gaveUp.code, 1);
+  assert.match(gaveUp.output, /not active in this directory/);
 });

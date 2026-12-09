@@ -15,7 +15,7 @@ node "${CLAUDE_SKILL_DIR}/scripts/install.mjs" --dry-run
 node "${CLAUDE_SKILL_DIR}/scripts/install.mjs"
 ```
 
-- `--check` reports configured sources, legacy entries and whether the running service loaded both components in the chosen directory. A missing or incomplete component or a remaining legacy entry is a failed check. The check and dry runs do not edit configuration.
+- `--check` reports configured sources, legacy entries and whether the running service loaded both components in the chosen directory. A missing or incomplete component or a remaining legacy entry is a failed check. So is a `plugins/apana` link that is missing (with no Apana entry in the configuration) or does not lead to an Apana checkout: the service keeps a plugin it already loaded, so only the files tell whether OpenCode still finds Apana after a restart. The service answers an empty plugin list while it opens a directory it had not opened before (about 0.5 s), so the check asks again for up to 3 s before it reports Apana absent. The check and dry runs do not edit configuration.
 - The default install preserves existing installations and links. For a new local installation it links the updated marketplace checkout or stable repository containing this script into `plugins/apana` under `$XDG_CONFIG_HOME/opencode` (default `~/.config/opencode`). Use `--source DIR` to select another stable, updated copy.
 
 ## Migrate an existing setup

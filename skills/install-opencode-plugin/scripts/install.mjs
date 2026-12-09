@@ -142,17 +142,29 @@ function configPaths(config, directory) {
   }
 }
 
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// The first query for a directory the service has not opened yet answers an empty list while the
+// directory loads (about 0.5 s, timed once on 2026-12-09; seen on 4 of 4 new directories), so an empty list is asked again for up to this long.
+const LOADING_WAIT_MS = Number(process.env.APANA_PLUGIN_STATUS_WAIT_MS ?? 3000);
+
 function pluginStatus(directory) {
   const run = (args) => spawnSync("opencode", args, { encoding: "utf8", timeout: 8000 });
   if (run(["service", "status"]).status !== 0) return;
   const query = new URLSearchParams({ "location[directory]": directory });
-  const result = run(["api", "get", `/api/plugin?${query}`]);
-  if (result.status !== 0) return;
-  try {
-    const { data } = JSON.parse(result.stdout);
-    if (Array.isArray(data)) return { rows: data.filter(({ id }) => id === "apana") };
-  } catch {
-    // A service that couldn't be queried is not evidence of installation health.
+  const deadline = Date.now() + LOADING_WAIT_MS;
+  for (;;) {
+    const result = run(["api", "get", `/api/plugin?${query}`]);
+    if (result.status !== 0) return;
+    let data;
+    try {
+      ({ data } = JSON.parse(result.stdout));
+    } catch {
+      // A service that couldn't be queried is not evidence of installation health.
+    }
+    if (!Array.isArray(data)) return;
+    if (data.length || Date.now() >= deadline) return { rows: data.filter(({ id }) => id === "apana") };
+    sleep(250);
   }
 }
 
@@ -234,6 +246,11 @@ function run(argv) {
     for (const artifact of artifacts) console.log(`Found ${artifact}: ${file}`);
   }
   if (linkInfo) console.log(`${managed ? "Managed" : "Existing"} entry: ${link}${target ? ` -> ${target}` : ""}`);
+  // The service keeps a plugin it loaded, so only the files tell whether OpenCode still finds Apana after a restart.
+  const linked = linkInfo && isApanaDirectory(canonical(target ? resolve(dirname(link), target) : link));
+  const onDisk = linked || entries.length > 0;
+  if (args.check && linkInfo && !linked) console.log(`Broken entry: ${link} does not lead to an Apana checkout, so OpenCode loses Apana at its next restart.`);
+  else if (args.check && !onDisk) console.log(`Not installed on disk: no link at ${link} and no Apana entry in the configuration, so OpenCode loses Apana at its next restart.`);
 
   const status = pluginStatus(directory);
   const active = status?.rows.find((plugin) => plugin.state?.status === "active");
@@ -246,7 +263,7 @@ function run(argv) {
   if (args.check || (!args.migrate && (linkInfo || entries.length || status?.rows.length || legacy))) {
     if (legacy) console.log("Preview cleanup with --migrate --dry-run before removing legacy entries.");
     if (!healthy && (linkInfo || entries.length || status?.rows.length)) printRecovery();
-    if (args.check && (!healthy || legacy || status.rows.length !== 1)) process.exitCode = 1;
+    if (args.check && (!healthy || !onDisk || legacy || status.rows.length !== 1)) process.exitCode = 1;
     return;
   }
   if (args.migrate && entries.some(({ removable }) => !removable)) {

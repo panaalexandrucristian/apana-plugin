@@ -11,6 +11,8 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.34.4` for `install-opencode-plugin`: `--check` also fails when the `plugins/apana` link is missing or broken, and asks the service again while it answers an empty list for a directory it is still opening (see «opencode-setup»).
+
 `0.34.3` for `opencode-claude-mem`: the 3 best matches with their full narrative instead of 5 index lines (see «opencode-claude-mem»).
 
 `0.34.2` for `opencode-claude-mem`: each prompt gets the 5 observations that best match it, as index lines (`CLAUDE_MEM_SEMANTIC_INJECT`, see «opencode-claude-mem»).
@@ -719,6 +721,8 @@ Verified in the scripts (read 2026-12-06): checks of 2 to 5 exit 1 both for drif
 
 Scripts 2, 3 and 6 link OpenCode to the copy they run from, so `setup.mjs` run from a worktree reported those three as `needs update` on the real config (observed 2026-12-06, n=1, `--check` and `--dry-run` only); SKILL.md says to apply an update only from the installed skill.
 
+
+*Every check verified on a drifted copy (2026-12-09, `0.34.4`).* The owner asked whether each skill's check works. On a copy of the real config in the scratchpad (HOME and XDG paths pointed there), one drift per skill was introduced and the check run: skills 2 to 7 reported `needs update` for every drift (n=11 drifts) and, where the update touches only the copy, the update brought them back to `ok` (skill 5's update loads a launchd job, so only its check was run). Skill 1, `install-opencode-plugin`, had two faults. (1) Its check only asked the running service, which keeps a plugin it already loaded: with `plugins/apana` removed or pointing to `/nonexistent` it still exited 0 (n=2). (2) For a directory the service had not opened, the first answers were an empty plugin list for about 0.5 s (measured, n=1 timed; reproduced on 3 of 3 new directories and once on `~`), which the check read as `Apana is not active` and exit 1. The fix checks that the link leads to an Apana checkout (or that the configuration has an Apana entry) and asks again for up to 3 s (`APANA_PLUGIN_STATUS_WAIT_MS`) while the list is empty. After it, measured on the real service (n=3 new directories): exit 0 in 0.6 to 0.7 s; the drifted copy: link removed and link to `/nonexistent` exit 1 with their own line, `--migrate` restores the link and the check exits 0. A link to another target is still preserved by `--migrate` (exit 2), so `opencode-setup` stops there and the owner decides. `private/opencode/test/install-plugin.test.mjs` gains 2 tests that fail without the fix.
 ## opencode-claude-mem
 
 **`opencode-claude-mem` (`0.34.0`).** The owner asked for claude-mem in OpenCode only, with these choices (asked 2026-12-08): disable it in Claude Code but keep the registration, an OpenAI model for the worker's summaries, telemetry off and its code taken out, the version pinned at 17.3.0, and release plus install through `opencode-setup` without another confirmation once tests and review pass. `scripts/claude-mem.mjs` runs claude-mem's own installer (`npx -y claude-mem@17.3.0 install --ide opencode --provider claude --no-auto-start`, with `DO_NOT_TRACK=1`) when the pinned version is missing, then fixes the settings (including `CLAUDE_MEM_CODEX_PATH`, the absolute path of `codex`, since a worker started by the OpenCode service may lack an nvm PATH) and patches the installed scripts. `opencode-setup` runs it as step 7, with 20 minutes for its update instead of 2.
