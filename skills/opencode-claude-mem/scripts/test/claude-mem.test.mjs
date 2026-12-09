@@ -94,7 +94,7 @@ describe("install", () => {
     const p = paths({}, root);
     assert.deepEqual(json(p.claudeSettings), { model: "opus", enabledPlugins: { "other@x": true } });
     assert.equal(readdirSync(dirname(p.claudeSettings)).filter((f) => f.startsWith("settings.json.bak-claude-mem-")).length, 1);
-    assert.deepEqual(json(p.memSettings), { CLAUDE_MEM_PROVIDER: "claude", CLAUDE_MEM_RUNTIME: "worker", CLAUDE_MEM_MODEL: "haiku", CLAUDE_MEM_WORK_VIEW_CLAUDE_MODEL: "haiku", CLAUDE_MEM_AUTO_UPDATE: "false", CLAUDE_CODE_PATH: CLAUDE });
+    assert.deepEqual(json(p.memSettings), { CLAUDE_MEM_PROVIDER: "claude", CLAUDE_MEM_RUNTIME: "worker", CLAUDE_MEM_MODEL: "haiku", CLAUDE_MEM_WORK_VIEW_CLAUDE_MODEL: "haiku", CLAUDE_MEM_AUTO_UPDATE: "false", CLAUDE_MEM_SEMANTIC_INJECT: "true", CLAUDE_MEM_SEMANTIC_INJECT_LIMIT: "5", CLAUDE_MEM_SEMANTIC_INJECT_FORMAT: "index", CLAUDE_CODE_PATH: CLAUDE });
     assert.equal(json(p.telemetry).enabled, false);
     assert.equal(json(p.telemetry).installId, "i");
     assert.equal(json(p.knownMarketplaces).thedotmack.autoUpdate, false);
@@ -171,6 +171,21 @@ describe("install", () => {
     assert.equal(json(p.memSettings).CLAUDE_MEM_PROVIDER, "claude");
     assert.equal(json(p.memSettings).CLAUDE_MEM_MODEL, "haiku");
     assert.equal(json(p.memSettings).CLAUDE_MEM_WORK_VIEW_CLAUDE_MODEL, "haiku");
+    assert.equal(go(root, ["--check"]).code, 0);
+  });
+
+  it("turns on per-prompt memory, 5 index lines, in a setup made before it", () => {
+    const root = home();
+    go(root, [], { installer: fakeInstaller(root, []) });
+    const p = paths({}, root);
+    const { CLAUDE_MEM_SEMANTIC_INJECT_LIMIT, CLAUDE_MEM_SEMANTIC_INJECT_FORMAT, ...before } = json(p.memSettings);
+    write(p.memSettings, JSON.stringify({ ...before, CLAUDE_MEM_SEMANTIC_INJECT: "false" }));
+    const check = go(root, ["--check"]);
+    assert.equal(check.code, 1);
+    assert.match(check.output, /^warn .*CLAUDE_MEM_SEMANTIC_INJECT is "false", not "true"; CLAUDE_MEM_SEMANTIC_INJECT_LIMIT is null, not "5"; CLAUDE_MEM_SEMANTIC_INJECT_FORMAT is null, not "index"/m);
+    assert.equal(go(root, []).code, 0);
+    const after = json(p.memSettings);
+    assert.deepEqual([after.CLAUDE_MEM_SEMANTIC_INJECT, after.CLAUDE_MEM_SEMANTIC_INJECT_LIMIT, after.CLAUDE_MEM_SEMANTIC_INJECT_FORMAT], ["true", "5", "index"]);
     assert.equal(go(root, ["--check"]).code, 0);
   });
 
