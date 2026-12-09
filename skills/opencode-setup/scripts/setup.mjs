@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Checks and updates, in one command, the seven apana skills that install something into OpenCode, by running their own scripts
 // (found next to this skill, so it works from a checkout, the marketplace clone and the plugin cache). It copies none of their logic and
-// makes no backups: each script makes its own where it makes any. Node stdlib only.
+// makes no backups: each script makes its own where it makes any. An update first updates the apana plugin through Claude Code and then
+// runs the steps from the copy it installed. Node stdlib only.
 import { spawnSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,7 +28,47 @@ const FAIL_LINE = /^fail\s/m;
 const SHELL_REPAIRABLE = /^fail\s+"shell" is .*, which is not an executable bash$/;
 const AUTO_CHANGE = /^ok\s+.*: would (?:be new|be updated|add the PATH block|update the PATH block)$/m;
 
+/** The plugin update that runs before the steps, and the variable that tells the copy it hands over to not to run it again. */
+export const PLUGIN_COMMANDS = Object.freeze([["plugin", "marketplace", "update", "apana-private"], ["plugin", "update", "apana@apana-private"]]);
+export const UPDATED_ENV = "APANA_SETUP_PLUGIN_UPDATED";
+const PLUGIN_KEY = "apana@apana-private";
+const PLUGIN_TIMEOUT_MS = 5 * 60_000;
+const HANDOVER_TIMEOUT_MS = 60 * 60_000;
+
 const scriptPath = (skillsDir, step) => join(skillsDir, step.name, "scripts", step.file);
+
+/** The user-scope install of apana that Claude Code records, or null when there is none to read. */
+function installedPlugin(env) {
+  const config = env.CLAUDE_CONFIG_DIR || join(env.HOME ?? "", ".claude");
+  try {
+    const entries = JSON.parse(readFileSync(join(config, "plugins", "installed_plugins.json"), "utf8")).plugins?.[PLUGIN_KEY] ?? [];
+    const entry = entries.find((e) => e.scope === "user") ?? entries[0];
+    return entry?.installPath ? { version: entry.version ?? "unknown", path: entry.installPath } : null;
+  } catch {
+    return null;
+  }
+}
+
+const samePath = (a, b) => existsSync(a) && existsSync(b) && realpathSync(a) === realpathSync(b);
+
+/** Updates the plugin; returns the lines to print and, when the update installed a copy other than this one, its setup.mjs. */
+function updatePlugin({ env, cwd }, skillsDir) {
+  const before = installedPlugin(env);
+  for (const args of PLUGIN_COMMANDS) {
+    const result = spawnSync("claude", args, { encoding: "utf8", env, cwd, timeout: PLUGIN_TIMEOUT_MS });
+    const launch = result.error ? `could not run it: ${result.error.message}` : result.signal ? `ended by signal ${result.signal}` : null;
+    if (launch || result.status !== 0) {
+      const run = { launch, status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "", command: `claude ${args.join(" ")}` };
+      return { failed: true, summary: `${"failed".padEnd(12)} apana plugin: the plugin update failed, so no step ran`, detail: details("apana plugin update", run) };
+    }
+  }
+  const after = installedPlugin(env);
+  if (!after) return { summary: `${"ok".padEnd(12)} apana plugin: updated; Claude Code records no install of ${PLUGIN_KEY}, so the steps run from this copy` };
+  const change = before?.version === after.version ? `${after.version}, already the newest` : `${before?.version ?? "not installed"} -> ${after.version}`;
+  const next = join(after.path, "skills", "opencode-setup", "scripts", "setup.mjs");
+  if (samePath(join(after.path, "skills"), skillsDir)) return { summary: `${"ok".padEnd(12)} apana plugin: ${change}` };
+  return { summary: `${"ok".padEnd(12)} apana plugin: ${change}; the steps run from ${next}`, next };
+}
 
 /** Runs one script with the caller's cwd and environment; never throws. */
 function exec(skillsDir, step, args, { env, cwd }) {
@@ -96,6 +137,22 @@ export function run(argv, { env = process.env, cwd = process.cwd(), skillsDir = 
   const summary = [];
   const detail = [];
   let failed = false;
+  if (mode === "update" && env[UPDATED_ENV] !== "1") {
+    const plugin = updatePlugin(opts, skillsDir);
+    lines.push(plugin.summary);
+    if (plugin.failed) {
+      for (const step of STEPS) lines.push(`${"not run".padEnd(12)} ${step.name}`);
+      lines.push(plugin.detail);
+      return finish(1);
+    }
+    if (plugin.next) {
+      const child = spawnSync(process.execPath, [plugin.next], { encoding: "utf8", env: { ...env, [UPDATED_ENV]: "1" }, cwd, timeout: HANDOVER_TIMEOUT_MS });
+      const launch = child.error ? `could not run it: ${child.error.message}` : child.signal ? `ended by signal ${child.signal}` : null;
+      if (child.stdout) lines.push(child.stdout.replace(/\n$/, ""));
+      if (launch || child.stderr?.trim()) lines.push(details("the installed copy", { launch, status: child.status, stdout: "", stderr: child.stderr ?? "", command: `node ${plugin.next}` }));
+      return finish(launch ? 1 : child.status ?? 1);
+    }
+  }
   for (const [index, step] of STEPS.entries()) {
     const before = check(step);
     if (before.status === "ok") {

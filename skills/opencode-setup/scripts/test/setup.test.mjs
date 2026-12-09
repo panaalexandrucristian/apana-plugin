@@ -1,14 +1,14 @@
 // Runs the real setup.mjs, copied into a throw-away tree shaped like the plugin cache (with spaces in the path), against fake sibling
 // scripts. The fakes log every call and answer from a JSON file, so no test reaches the real user config, rc file, OpenCode service
-// or scheduler. HOME, XDG_* and ZDOTDIR point into the temporary folder.
+// or scheduler. HOME, XDG_* and ZDOTDIR point into the temporary folder, and a fake `claude` first on PATH stands in for the plugin update.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { STEPS } from "../setup.mjs";
+import { PLUGIN_COMMANDS, STEPS } from "../setup.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SETUP = join(HERE, "..", "setup.mjs");
@@ -52,6 +52,37 @@ sys.stderr.write(r.get("e", ""))
 sys.exit(r.get("s", 0))
 `;
 
+/** Logs each call as "claude"; answers from claude.json (keyed by the arguments) and, for the plugin update, may write the install record. */
+const FAKE_CLAUDE = `#!/usr/bin/env node
+const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const args = process.argv.slice(2).join(" ");
+const dir = process.env.FAKE_DIR;
+appendFileSync(join(dir, "calls.log"), ["claude", args, process.cwd()].join("\\t") + "\\n");
+const cfg = existsSync(join(dir, "claude.json")) ? JSON.parse(readFileSync(join(dir, "claude.json"), "utf8")) : {};
+const r = cfg[args] ?? {};
+if (r.installed) {
+  const file = join(process.env.HOME, ".claude", "plugins", "installed_plugins.json");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(r.installed));
+}
+process.stdout.write(r.o ?? "");
+process.stderr.write(r.e ?? "");
+process.exit(r.s ?? 0);
+`;
+const MARKET = PLUGIN_COMMANDS[0].join(" ");
+const UPDATE = PLUGIN_COMMANDS[1].join(" ");
+const record = (path, version) => ({ version: 2, plugins: { "apana@apana-private": [{ scope: "user", installPath: path, version }] } });
+
+/** A folder holding only the fake `claude`, to put first on PATH. */
+function fakeClaude(root) {
+  const bin = join(root, "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "claude"), FAKE_CLAUDE);
+  chmodSync(join(bin, "claude"), 0o755);
+  return bin;
+}
+
 const roots = [];
 after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
 
@@ -65,33 +96,45 @@ function defaults() {
   }]));
 }
 
-/** A tree like the plugin cache, with a space in two folder names, the real setup.mjs and fake siblings. */
-function tree(overrides = {}) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "setup test ")));
-  roots.push(root);
-  const skills = join(root, "home dir", ".claude", "plugins", "cache", "apana-private", "apana", "9.9.9", "skills");
-  const cwd = join(root, "caller cwd");
-  const fake = join(root, "fake state");
-  for (const folder of [cwd, fake, join(root, "home dir", ".config"), join(root, "home dir", ".local", "state")]) mkdirSync(folder, { recursive: true });
+/** A plugin-cache copy of version `version` under `home`: the real setup.mjs and fake siblings. */
+function cacheCopy(home, version) {
+  const skills = join(home, ".claude", "plugins", "cache", "apana-private", "apana", version, "skills");
   mkdirSync(join(skills, "opencode-setup", "scripts"), { recursive: true });
   copyFileSync(SETUP, join(skills, "opencode-setup", "scripts", "setup.mjs"));
-  const config = defaults();
-  for (const [name, patch] of Object.entries(overrides)) Object.assign(config[name], patch);
   for (const step of STEPS) {
     mkdirSync(join(skills, step.name, "scripts"), { recursive: true });
     writeFileSync(join(skills, step.name, "scripts", step.file), step.file.endsWith(".py") ? FAKE_PY : FAKE_NODE);
-    writeFileSync(join(fake, `${step.name}.json`), JSON.stringify(config[step.name]));
   }
+  return skills;
+}
+
+/** A tree like the plugin cache, with a space in two folder names, the real setup.mjs and fake siblings. */
+function tree(overrides = {}, claude = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "setup test ")));
+  roots.push(root);
+  const home = join(root, "home dir");
+  const skills = cacheCopy(home, "9.9.9");
+  const cwd = join(root, "caller cwd");
+  const fake = join(root, "fake state");
+  for (const folder of [cwd, fake, join(home, ".config"), join(home, ".local", "state")]) mkdirSync(folder, { recursive: true });
+  const config = defaults();
+  for (const [name, patch] of Object.entries(overrides)) Object.assign(config[name], patch);
+  for (const step of STEPS) writeFileSync(join(fake, `${step.name}.json`), JSON.stringify(config[step.name]));
+  writeFileSync(join(fake, "claude.json"), JSON.stringify(claude));
   const env = {
-    PATH: process.env.PATH, HOME: join(root, "home dir"), XDG_CONFIG_HOME: join(root, "home dir", ".config"),
-    XDG_STATE_HOME: join(root, "home dir", ".local", "state"), ZDOTDIR: join(root, "home dir"), FAKE_DIR: fake,
+    PATH: `${fakeClaude(root)}:${process.env.PATH}`, HOME: home, XDG_CONFIG_HOME: join(home, ".config"),
+    XDG_STATE_HOME: join(home, ".local", "state"), ZDOTDIR: home, FAKE_DIR: fake,
   };
   const calls = () => (existsSync(join(fake, "calls.log")) ? readFileSync(join(fake, "calls.log"), "utf8").trim().split("\n").map((line) => line.split("\t")) : []);
   const go = (...args) => {
     const result = spawnSync(process.execPath, [join(skills, "opencode-setup", "scripts", "setup.mjs"), ...args], { cwd, env, encoding: "utf8" });
-    return { code: result.status, out: result.stdout, err: result.stderr, calls: calls().map(([name, a]) => `${name} ${a}`.trim()), cwds: calls().map((c) => c[2]) };
+    const steps = calls().filter(([name]) => name !== "claude");
+    return {
+      code: result.status, out: result.stdout, err: result.stderr, calls: steps.map(([name, a]) => `${name} ${a}`.trim()), cwds: steps.map((c) => c[2]),
+      claude: calls().filter(([name]) => name === "claude").map(([, a, dir]) => ({ args: a, cwd: dir })), all: calls().map(([name]) => name),
+    };
   };
-  return { go, cwd, skills, fake };
+  return { go, cwd, skills, fake, home, env, root };
 }
 
 const summary = (out) => out.split("\n").filter((line) => /^(ok|needs update|failed|not run)\s/.test(line));
@@ -233,6 +276,71 @@ describe("update", () => {
   });
 });
 
+describe("plugin update", () => {
+  it("updates the plugin through claude, in the caller's cwd, before any step, and only when updating", () => {
+    const t = tree();
+    const r = t.go();
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(r.claude, [{ args: MARKET, cwd: t.cwd }, { args: UPDATE, cwd: t.cwd }]);
+    assert.deepEqual(r.all.slice(0, 2), ["claude", "claude"]);
+    assert.equal(r.calls.length, 7);
+    assert.match(r.out.split("\n")[0], /^ok\s+apana plugin: updated; Claude Code records no install/);
+    for (const mode of ["--check", "--dry-run"]) assert.deepEqual(tree().go(mode).claude, [], mode);
+  });
+
+  it("stops before every step when the plugin update fails, and shows claude's output", () => {
+    for (const failing of [MARKET, UPDATE]) {
+      const r = tree({}, { [failing]: { s: 1, e: "network down\n" } }).go();
+      assert.equal(r.code, 1, failing);
+      assert.deepEqual(r.calls, [], failing);
+      assert.equal(r.claude.length, failing === MARKET ? 1 : 2);
+      assert.match(r.out, /^failed\s+apana plugin: the plugin update failed, so no step ran$/m);
+      for (const name of NAMES) assert.match(r.out, new RegExp(`not run\\s+${name}`));
+      assert.match(r.out, /network down/);
+    }
+  });
+
+  it("stops when claude is not on PATH", () => {
+    const t = tree();
+    const r = spawnSync(process.execPath, [join(t.skills, "opencode-setup", "scripts", "setup.mjs")], { cwd: t.cwd, env: { ...t.env, PATH: join(t.root, "empty") }, encoding: "utf8" });
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stdout, /apana plugin update \(claude plugin marketplace update apana-private\): could not run it/);
+    assert.ok(!existsSync(join(t.fake, "calls.log")));
+  });
+
+  it("runs the steps from the copy the update installed, once, and passes on its exit code", () => {
+    const t = tree();
+    const next = cacheCopy(t.home, "9.9.10");
+    writeFileSync(join(t.fake, "claude.json"), JSON.stringify({ [UPDATE]: { installed: record(dirname(next), "9.9.10") } }));
+    mkdirSync(join(t.home, ".claude", "plugins"), { recursive: true });
+    writeFileSync(join(t.home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify(record(dirname(t.skills), "9.9.9")));
+    rmSync(join(t.skills, RULES, "scripts", "claude-rules.mjs"));
+    const r = t.go();
+    assert.equal(r.code, 0, r.out);
+    assert.equal(r.claude.length, 2, "the new copy does not update the plugin again");
+    assert.match(r.out.split("\n")[0], /^ok\s+apana plugin: 9\.9\.9 -> 9\.9\.10; the steps run from .*9\.9\.10\/skills\/opencode-setup\/scripts\/setup\.mjs$/);
+    assert.equal(summary(r.out).filter((l) => /unchanged/.test(l)).length, 7, "the old copy, which lacks a script, did not run the steps");
+
+    rmSync(join(next, SHELL, "scripts", "shell-guard.mjs"));
+    rmSync(join(t.fake, "calls.log"));
+    const failing = t.go();
+    assert.equal(failing.code, 1, failing.out);
+    assert.match(failing.out, new RegExp(`failed\\s+${SHELL}`));
+  });
+
+  it("runs the steps itself when the update left this copy installed", () => {
+    const t = tree();
+    writeFileSync(join(t.fake, "claude.json"), JSON.stringify({ [UPDATE]: { installed: record(dirname(t.skills), "9.9.9") } }));
+    mkdirSync(join(t.home, ".claude", "plugins"), { recursive: true });
+    writeFileSync(join(t.home, ".claude", "plugins", "installed_plugins.json"), JSON.stringify(record(dirname(t.skills), "9.9.8")));
+    const r = t.go();
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out.split("\n")[0], /^ok\s+apana plugin: 9\.9\.8 -> 9\.9\.9$/);
+    assert.equal(r.calls.length, 7);
+    assert.match(t.go().out.split("\n")[0], /^ok\s+apana plugin: 9\.9\.9, already the newest$/);
+  });
+});
+
 describe("dry run", () => {
   it("previews only what the checks say needs an update, with the preview arguments, and writes nothing", () => {
     const { go, fake } = tree({
@@ -323,7 +431,10 @@ function realAutoTree() {
     mkdirSync(dirname(join(repo, part)), { recursive: true });
     writeFileSync(join(repo, part), "");
   }
-  const env = { PATH: process.env.PATH, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_STATE_HOME: join(home, ".local", "state"), ZDOTDIR: home, FAKE_DIR: fake };
+  const env = {
+    PATH: `${fakeClaude(root)}:${process.env.PATH}`, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_STATE_HOME: join(home, ".local", "state"),
+    ZDOTDIR: home, FAKE_DIR: fake,
+  };
   const install = () => spawnSync("python3", ["-I", join(skills, AUTO, "scripts", "install.py")], { cwd: root, env, encoding: "utf8" });
   const go = (...args) => spawnSync(process.execPath, [join(skills, "opencode-setup", "scripts", "setup.mjs"), ...args], { cwd: root, env, encoding: "utf8" });
   const link = join(home, ".config", "opencode", "plugins", "apana-auto");
@@ -372,10 +483,11 @@ describe("the skill itself", () => {
     assert.ok(STEPS.filter((step) => step.name !== MEM).every((step) => step.timeoutMs === undefined));
   });
 
-  it("has a SKILL.md with the name, the plugin update command and the restart note", () => {
+  it("has a SKILL.md with the name, the plugin update the script runs and the restart note", () => {
     const text = readFileSync(join(SKILL_DIR, "SKILL.md"), "utf8");
     assert.match(text, /^---\nname: opencode-setup\ndescription: "/);
-    assert.ok(text.includes("claude plugin marketplace update apana-private && claude plugin update apana@apana-private"));
+    assert.ok(text.includes(PLUGIN_COMMANDS.map((args) => `claude ${args.join(" ")}`).join(" && ")));
+    assert.ok(text.includes("APANA_SETUP_PLUGIN_UPDATED=1"));
     assert.match(text, /restart/i);
     assert.match(text, /Where it runs from decides where the links point/);
     assert.match(text, /never from a checkout or a worktree/);
