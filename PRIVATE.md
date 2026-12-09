@@ -11,6 +11,8 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.34.3` for `opencode-claude-mem`: the 3 best matches with their full narrative instead of 5 index lines (see «opencode-claude-mem»).
+
 `0.34.2` for `opencode-claude-mem`: each prompt gets the 5 observations that best match it, as index lines (`CLAUDE_MEM_SEMANTIC_INJECT`, see «opencode-claude-mem»).
 
 `0.34.1` for `opencode-claude-mem`: the worker summarises with Claude Code's haiku instead of Codex, so it no longer needs the Codex CLI and its login, and the plugin is turned off in Claude Code by removing its `enabledPlugins` entry instead of setting it to `false`, which had kept claude-mem's worker from ever starting (see «opencode-claude-mem»).
@@ -734,3 +736,5 @@ Verified in the 17.3.0 source (read 2026-12-08): the installer registers and ena
 *Measured after the change (2026-12-08, n=1).* Started by `bun-runner.js worker-service.cjs start`, the worker logged `Worker started successfully`, `/api/health` reported `"ai":{"provider":"claude"}`, and its children were two observers `claude … --thinking=disabled --model=haiku` that answered (`skip_summary reason="noise"`, about 15 output tokens a turn) and a scheduled My Work refresh `claude … --model=sonnet`. The refresh takes its model from `CLAUDE_MEM_WORK_VIEW_CLAUDE_MODEL` when set (otherwise `sonnet` for goals, review and story and `haiku` for grouping, titles and focus) and reads `settings.json` at each refresh, so the script also sets it to `haiku`.
 
 **Memory in each prompt (`0.34.2`).** The owner asked on 2026-12-09 for automatic searches: `CLAUDE_MEM_SEMANTIC_INJECT=true` with a limit of 3, and asked what to put in `CLAUDE_MEM_SEMANTIC_INJECT_FORMAT`. Verified in the 17.3.0 source (read 2026-12-09): the format is `narrative` (default, title and full narrative of each match) or `index` (one line with id, title and subtitle, expanded with `get_observations`), `docs/public/configuration.mdx:141`; the OpenCode plugin reads the three settings from `settings.json` at every prompt (`src/integrations/opencode-plugin/core.ts` `primeSemanticContext`), skips prompts under 20 characters and caps the limit at 20 (`shared/semantic-context.ts`). Given the choice, the owner took `index` with a limit of 5. The script adds the three keys to the settings it enforces, so `--check` reports a setup from 0.34.1 as `needs update` and an update writes them.
+
+**3 narratives instead of 5 index lines (`0.34.3`).** Right after 0.34.2 was installed, the owner changed their mind (2026-12-09): `narrative` with a limit of 3. A setup with 0.34.2's values is reported as `needs update` and rewritten.

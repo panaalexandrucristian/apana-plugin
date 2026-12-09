@@ -18,15 +18,15 @@ export const INSTALL_ARGS = Object.freeze(["-y", `claude-mem@${VERSION}`, "insta
 // Off for the installer run itself; claude-mem reads these before telemetry.json.
 export const INSTALL_ENV = Object.freeze({ DO_NOT_TRACK: "1", CLAUDE_MEM_TELEMETRY: "0", CLAUDE_MEM_AUTO_UPDATE: "false", NO_COLOR: "1" });
 // CLAUDE_MEM_MODEL is the observer's model; the My Work refresh has its own, sonnet for three of its six tasks unless this one is set.
-// SEMANTIC_INJECT adds the 5 best-matching observations to each prompt, one index line each (id, title, subtitle).
+// SEMANTIC_INJECT adds the 3 best-matching observations to each prompt, with title and full narrative.
 export const MEM_SETTINGS = Object.freeze({
   CLAUDE_MEM_PROVIDER: "claude",
   CLAUDE_MEM_MODEL: "haiku",
   CLAUDE_MEM_WORK_VIEW_CLAUDE_MODEL: "haiku",
   CLAUDE_MEM_AUTO_UPDATE: "false",
   CLAUDE_MEM_SEMANTIC_INJECT: "true",
-  CLAUDE_MEM_SEMANTIC_INJECT_LIMIT: "5",
-  CLAUDE_MEM_SEMANTIC_INJECT_FORMAT: "index",
+  CLAUDE_MEM_SEMANTIC_INJECT_LIMIT: "3",
+  CLAUDE_MEM_SEMANTIC_INJECT_FORMAT: "narrative",
 });
 
 // The one form of claude-mem's isDoNotTrackSet in the 17.3.0 bundles (9 copies in 9 files, minified names differ).
@@ -162,7 +162,7 @@ function report(p, out, cli, login) {
   else {
     const wrong = Object.entries(wantedSettings(cli)).filter(([key, value]) => mem.value[key] !== value);
     if (wrong.length) out("warn", `${p.memSettings}: ${wrong.map(([key, value]) => `${key} is ${JSON.stringify(mem.value[key] ?? null)}, not "${value}"`).join("; ")}`);
-    else out("ok", `${p.memSettings}: the worker summarises with Claude Code (haiku), each prompt gets its 5 best-matching observations as index lines, and claude-mem never updates`);
+    else out("ok", `${p.memSettings}: the worker summarises with Claude Code (haiku), each prompt gets its 3 best-matching observations in full, and claude-mem never updates`);
   }
 
   const telemetry = readJson(p.telemetry);
