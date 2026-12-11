@@ -119,7 +119,8 @@ it("uses the stable marketplace checkout when started from the Claude Code plugi
   const cached = join(plugins, "cache", "apana-private", "apana", "0.27.0");
   const marketplace = join(plugins, "marketplaces", "apana-private");
   const script = "skills/install-opencode-plugin/scripts/install.mjs";
-  for (const file of [script, "skills/opencode-shell-guard/scripts/rules.mjs", "skills/opencode-shell-guard/scripts/shell-guard.mjs"]) {
+  for (const file of [script, "skills/opencode-shell-guard/scripts/rules.mjs",
+    "skills/opencode-shell-guard/scripts/class-graph-config.mjs", "skills/opencode-shell-guard/scripts/shell-guard.mjs"]) {
     const target = join(cached, file);
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(join(ROOT, file), target);

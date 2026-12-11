@@ -85,10 +85,10 @@ function* shellCommands(command) {
 }
 
 /** Decode a shell word without expanding it; null means it doesn't have a statically known value. */
-function literal(word) {
+function literal(word, { rejectBraces = false } = {}) {
   if (word === undefined) return null;
   let dynamic = false;
-  const value = word.replace(/'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])|[$`~*?\[]/g, (_part, single, double, escaped) => {
+  const value = word.replace(/'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|\\([\s\S])|[$`~*?\[{}]/g, (part, single, double, escaped) => {
     if (single !== undefined) return single;
     if (double !== undefined) {
       return double.replace(/\\(["\\$`\n])|[$`]/g, (part, quoted) => {
@@ -97,10 +97,28 @@ function literal(word) {
       });
     }
     if (escaped !== undefined) return escaped === "\n" ? "" : escaped;
+    if (!rejectBraces && (part === "{" || part === "}")) return part;
     dynamic = true;
     return "";
   });
   return dynamic ? null : value;
+}
+
+/** Decode a complete static command, without the separator and redirect handling used by find. */
+export function directArgs(command) {
+  const args = [];
+  for (let offset = 0; offset < command.length;) {
+    SHELL_TOKEN.lastIndex = offset;
+    const token = SHELL_TOKEN.exec(command);
+    if (!token) return [];
+    offset = SHELL_TOKEN.lastIndex;
+    if (token.groups.space) continue;
+    if (!token.groups.word || hasNestedExpansion(token.groups.word)) return [];
+    const value = literal(token.groups.word, { rejectBraces: true });
+    if (value === null) return [];
+    args.push(value);
+  }
+  return args;
 }
 
 // An unfamiliar option may take the next word as its argument. In that case there is no known command position.

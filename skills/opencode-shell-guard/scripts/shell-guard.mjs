@@ -9,9 +9,10 @@ import {
   accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FD_EXAMPLE, FIND_SAMPLE, RULES, decide } from "./rules.mjs";
+import { canonicalDirectory, configName, readClassGraphConfig } from "./class-graph-config.mjs";
 
 /** Commands the plugin refuses; the check warns when "permissions" refuses one itself, before the plugin can say why. */
 export const SAMPLES = Object.freeze(["grep -n x file", "bash -c 'echo hi | grep hi'", "/usr/bin/grep x file", FIND_SAMPLE]);
@@ -350,18 +351,43 @@ export function run(argv, { env = process.env, platform = process.platform, home
   const out = (level, message) => lines.push(`${level} ${message}`);
   const finish = (code) => ({ code, output: lines.join("\n") + (lines.length ? "\n" : "") });
   const stop = (code, message) => (out("fail", message), finish(code));
-  const args = { check: false, dryRun: false, configDir: null, shell: null };
+  const args = { check: false, dryRun: false, configDir: null, shell: null, classGraphRoots: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--check") args.check = true;
     else if (arg === "--dry-run") args.dryRun = true;
+    else if (arg === "--class-graph-root" && argv[i + 1]) args.classGraphRoots.push(argv[++i]);
     else if ((arg === "--config-dir" || arg === "--shell") && argv[i + 1]) args[arg === "--shell" ? "shell" : "configDir"] = argv[++i];
-    else return stop(2, `usage: shell-guard.mjs [--check | --dry-run] [--config-dir DIR] [--shell PATH]; unknown or incomplete argument ${arg}`);
+    else return stop(2, `usage: shell-guard.mjs [--check | --dry-run] [--config-dir DIR] [--shell PATH] [--class-graph-root DIR]...; unknown or incomplete argument ${arg}`);
   }
   if (args.check && args.dryRun) return stop(2, "usage: --check and --dry-run cannot be used together");
   if (platform === "win32") return stop(1, "Windows is not supported: OpenCode's shell there is not bash by default");
 
   const configDir = args.configDir ?? join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode");
+  const graphFile = join(configDir, configName);
+  let graphText = null;
+  const additions = [];
+  if (args.classGraphRoots.length || args.check) {
+    try {
+      const current = readClassGraphConfig(graphFile);
+      graphText = current.text;
+      const present = new Set(current.roots.map(canonicalDirectory));
+      for (const path of args.classGraphRoots) {
+        const canonical = isAbsolute(path) && canonicalDirectory(path);
+        if (!canonical) throw new Error(`--class-graph-root needs an existing absolute directory: ${path}`);
+        if (present.has(canonical)) continue;
+        present.add(canonical);
+        additions.push(canonical);
+      }
+      if (additions.length) {
+        const roots = [...current.roots, ...additions];
+        const text = graphText ?? "{}\n";
+        graphText = setMember(text, "classGraphRoots", JSON.stringify(roots), []);
+      }
+    } catch (error) {
+      return stop(1, `${graphFile}: ${error.message}; nothing was changed`);
+    }
+  }
   const file = configFile(configDir);
   const exists = existsSync(file);
   const text = exists ? readFileSync(file, "utf8") : null;
@@ -377,6 +403,7 @@ export function run(argv, { env = process.env, platform = process.platform, home
   if (args.check) {
     if (!exists) out("warn", `${file} does not exist`);
     report(config, file, configDir, link, source, out);
+    if (additions.length) out("warn", `${graphFile}: not enrolled: ${additions.join(", ")}`);
     return finish(lines.some((line) => !line.startsWith("ok ")) ? 1 : 0);
   }
 
@@ -410,7 +437,7 @@ export function run(argv, { env = process.env, platform = process.platform, home
   const configChanged = next !== text;
   const noteChanged = agentsNext !== agentsText;
   const linkChanged = state.kind !== "link" || state.target !== source;
-  if (!configChanged && !noteChanged && !linkChanged) {
+  if (!configChanged && !noteChanged && !linkChanged && !additions.length) {
     out("ok", `nothing to change in ${file}, ${agents} and ${link}`);
     report(config, file, configDir, link, source, out);
     return finish(0);
@@ -426,6 +453,7 @@ export function run(argv, { env = process.env, platform = process.platform, home
     const how = agentsText === null ? "a new file with the note" : findNote(agentsText) ? "the note is replaced by the current one" : "the note is added at the end";
     out("info", `${agents}: ${how} (use rg and fd); the rest of the file stays`);
   }
+  for (const root of additions) out("info", `${graphFile}: enroll ${root}`);
   if (args.dryRun) {
     if (noteChanged) for (const line of NOTE.split("\n")) out("info", `| ${line}`);
     out("info", "--dry-run: nothing was written");
@@ -438,6 +466,7 @@ export function run(argv, { env = process.env, platform = process.platform, home
     mkdirSync(configDir, { recursive: true });
     if (noteChanged) replaceFile(agents, agentsText !== null, agentsNext, 0o644, out);
     if (configChanged) replaceFile(file, exists, next, 0o600, out);
+    if (additions.length) replaceFile(graphFile, existsSync(graphFile), graphText, 0o600, out);
   } catch (error) {
     return stop(1, `writing stopped: ${error.message}`);
   }

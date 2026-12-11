@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 export const SOURCE_GLOBS = Object.freeze(["*.kt", "*.java", "*.xml"]);
 
 /** Paths (relative to `root`, NUL-separated by ripgrep) of source files containing any of `words` as a whole word. */
-export function candidateFiles(root, words, { globs = SOURCE_GLOBS } = {}) {
+export function candidateFiles(root, words, { globs = SOURCE_GLOBS, strict = false } = {}) {
   return new Promise((resolve, reject) => {
     const args = [
       "--files-with-matches",
@@ -14,6 +14,7 @@ export function candidateFiles(root, words, { globs = SOURCE_GLOBS } = {}) {
       "--fixed-strings",
       "--no-messages",
       "--no-require-git",
+      ...(strict ? ["--no-config"] : []),
       ...globs.flatMap((glob) => ["--glob", glob]),
       ...words.flatMap((word) => ["-e", word]),
       "--",
@@ -29,7 +30,10 @@ export function candidateFiles(root, words, { globs = SOURCE_GLOBS } = {}) {
       for (const part of parts) files.push(part.replace(/^\.\//, ""));
     });
     child.on("error", (error) => reject(error.code === "ENOENT" ? new Error("ripgrep (rg) is required but was not found on PATH") : error));
-    child.on("close", () => resolve(files));
+    child.on("close", (code) => {
+      if (strict && code !== 0 && code !== 1) reject(new Error("ripgrep did not complete the source search"));
+      else resolve(files);
+    });
   });
 }
 

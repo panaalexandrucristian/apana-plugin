@@ -7,19 +7,42 @@
 // data: URL of their text, which takes changed rules at every reload, in Bun as in Node.
 // A failure must not take OpenCode down: a fixed diagnostic, and nothing left registered.
 import { readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export default {
   id: "opencode-shell-guard",
   async setup(ctx) {
+    const entry = fileURLToPath(import.meta.url);
+    let here, rules, hook;
     try {
-      const here = pathToFileURL(realpathSync(fileURLToPath(import.meta.url)));
-      const rules = readFileSync(new URL("../scripts/rules.mjs", here));
-      const { evaluate } = await import(`data:text/javascript;base64,${rules.toString("base64")}`);
-      const hook = await ctx.permission.hook("evaluate", evaluate);
-      return () => hook.dispose();
+      here = pathToFileURL(realpathSync(entry));
+      const source = readFileSync(new URL("../scripts/rules.mjs", here));
+      rules = await import(`data:text/javascript;base64,${source.toString("base64")}`);
+      hook = await ctx.permission.hook("evaluate", rules.evaluate);
     } catch {
       console.warn("[opencode-shell-guard] the permission hook could not be registered, so grep and find are not refused in shell commands");
+      return;
     }
+    let disposeClassGraph;
+    if (ctx.session?.hook && ctx.tool?.hook) {
+      try {
+        const { registerClassGraph } = await import(new URL("../scripts/class-graph.mjs", here).href);
+        const configDir = process.env.OPENCODE_CONFIG_DIR ||
+          (process.env.OPENCODE_CONFIG ? dirname(resolve(process.env.OPENCODE_CONFIG)) :
+            join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode"));
+        disposeClassGraph = await registerClassGraph(ctx, configDir, rules.directArgs);
+      } catch {
+        console.warn("[opencode-shell-guard] class-graph hooks could not be registered");
+      }
+    }
+    return () => {
+      try {
+        disposeClassGraph?.();
+      } finally {
+        hook.dispose();
+      }
+    };
   },
 };

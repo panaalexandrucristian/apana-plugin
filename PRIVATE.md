@@ -11,6 +11,8 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.37.0` for `opencode-shell-guard`: opt enrolled projects into direct `class-graph` guidance and redirect unambiguous whole-project Kotlin/Java class searches (see «opencode-shell-guard»).
+
 `0.36.2` for `make-plan`: confirm owner answers that conflict with evidence, verify precedents for replacements, and require a fresh review after edits (see «Make plan»).
 
 `0.36.1` for `opencode-rust-read`: verify the installed OpenCode payload and managed build, then exercise native reads and the TypeScript fallback in isolation (see «opencode-rust-read»).
@@ -677,6 +679,10 @@ The shared skill verifies a pinned Harness² installation, runs the local creden
 *Measured on 2026-11-27 (OpenCode 2.4.2, isolated service and local stand-in provider, n=1 replay of 29 captured hook events):* 15 previously allowed resources with `find` were refused, the mixed `find -exec grep` resource gained `fd` advice, and the other 13 results and messages were identical. In the live upgrade (n=1 service, n=1 existing session and n=1 child session), the service reloaded the hook at the same PID. The existing session received the global note as an instruction diff; the child received it in its initial system instructions. Both refused direct and delegated `find` and returned the same case-sensitive `.kt` file set with `fd` as the reference `find`, including a hidden and an ignored file.
 
 **Combined release verification for `0.23.0`** (2026-11-27, measured, n=1 run per command, sequential): `npm test` passed 1,373 of 1,373; `npm run test:claude-auto` passed 115, 15 and 42; `npm run test:opencode-auto` passed 121 Node and 54 Python tests.
+
+**Opt-in class-graph guidance (`0.37.0`).** The profile-local `opencode-shell-guard.json` holds `classGraphRoots`. Add roots with the repeatable `--class-graph-root` flag or edit the list directly; edits apply on the next call. OpenCode's shell description suggests the bundled graph command at the closest enrolled root and in its subdirectories without requiring the skill. The hook refuses only standalone `rg` calls from that root with an explicit Kotlin or Java selector, a whole-word pattern, and an unambiguous declared class. It prints a runnable replacement. Fixed strings, narrow paths, compound commands, pipelines, and native grep keep their text-search behavior.
+
+*Measured on 2026-12-11:* the final code passed the isolated OpenCode 2.4.4 probe (n=21 assertion groups, including executing the replacement from a subdirectory) and the focused shell-guard suite (n=50 tests). Replay of the recorded `dgapp2` shell commands containing `rg` found no strict syntax matches and changed no decisions (n=2,562 commands). Of the graph optimizations tested on `dgapp2`, source-mask reuse reduced the no-cache median from 370.83 to 346.89 ms but increased median peak RSS from 122.88 to 132.56 MiB (n=7 paired runs). Warm-hit and incremental runs showed no clear wall-time gain (n=7 pairs per mode). No speed optimization was retained.
 
 ## opencode-claude-rules
 
