@@ -1,0 +1,4 @@
+#!/bin/sh
+driver=${0%/*}/install.mjs
+binary=$(node "$driver" --resolve) || { printf '%s\n' "$binary" >&2; exit 1; }
+exec "$binary" "$@"

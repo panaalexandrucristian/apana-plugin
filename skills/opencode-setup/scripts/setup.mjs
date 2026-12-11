@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks and updates, in one command, the seven apana skills that install something into OpenCode, by running their own scripts
+// Checks and updates, in one command, the eight apana skills that install something into OpenCode, by running their own scripts
 // (found next to this skill, so it works from a checkout, the marketplace clone and the plugin cache). It copies none of their logic and
 // makes no backups: each script makes its own where it makes any. An update first updates the apana plugin through Claude Code and then
 // runs the steps from the copy it installed. Node stdlib only.
@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const SKILLS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TIMEOUT_MS = 120_000;
 
-/** The seven skills in the order they run. `check`, `update` and `preview` are the arguments of each script; skill 6 has no --check.
+/** The skills in the order they run. `check`, `update` and `preview` are the arguments of each script; skill 6 has no --check.
  * `timeoutMs` replaces the default for a script whose update runs a slow installer. */
 export const STEPS = Object.freeze([
   { name: "install-opencode-plugin", file: "install.mjs", check: ["--check"], update: ["--migrate"], preview: ["--migrate", "--dry-run"] },
@@ -21,6 +21,7 @@ export const STEPS = Object.freeze([
   { name: "opencode-plugin-skills-sync", file: "install.py", check: ["--check"], update: [], preview: ["--dry-run"], warnOnlyPreview: true },
   { name: "install-opencode-auto", file: "install.py", check: ["--dry-run"], update: [], preview: null, probe: true },
   { name: "opencode-claude-mem", file: "claude-mem.mjs", check: ["--check"], update: [], preview: ["--dry-run"], timeoutMs: 20 * 60_000 },
+  { name: "opencode-rust-read", file: "install.mjs", check: ["--check"], update: [], preview: ["--dry-run"], timeoutMs: 30 * 60_000 },
 ]);
 
 const USAGE = "usage: setup.mjs [--check | --dry-run]; with no argument it updates";
