@@ -1,14 +1,30 @@
 #!/usr/bin/env node
 // Checks the files of one make-plan folder against the format the skill fixes, one step at a time or all of them.
-// Usage: node check-plan.mjs <plan-folder> <request|research|approaches|comparison|review|plan|files|all> [--round N] [--rounds N]
+// Usage: node check-plan.mjs <plan-folder> <request|research|approaches|comparison|review|plan|files|snapshot|all> [--round N] [--rounds N] [--verify-reviewed-plan]
 // Exit 0: every check passed. Exit 1: the failures are printed, one per line, each naming the file and what to redo.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 
-const STEPS = ["request", "research", "approaches", "comparison", "review", "plan", "files", "all"];
+const STEPS = ["request", "research", "approaches", "comparison", "review", "plan", "files", "snapshot", "all"];
 const EVIDENCE = /(\S+\.\w+:\d+)|(https?:\/\/\S+)|(\b[0-9a-f]{7,40}\b)/;
 const UNSURE = /\b(probably|presumably|maybe|perhaps|TBD|TODO|I assume|we assume|should work|I believe|I guess|not sure|unsure)\b/i;
 const NO_REPORT = /^Not independently reviewed: .{3,}/;
+const STOP_EARLY = "Stop early: no further rounds";
+const PLAN_DIGEST = "Reviewed plan SHA-256";
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const LEGACY_STOP = /^## Applied edits\s*\n+\s*None\.?[ \t]*\n(?:(?!^## )[^\n]*\n)*\n*^## Stop early: no further rounds\s*$/m;
+
+function reviewFooter(text) {
+  const headings = sections(text, 2);
+  const applied = headings.findIndex(({ title }) => title === "Applied edits");
+  const footer = applied < 0 ? [] : headings.slice(applied + 1);
+  const records = headings.filter(({ title }) => title.startsWith(PLAN_DIGEST));
+  const digest = records.length === 1 && footer[0] === records[0] && records[0].title === PLAN_DIGEST
+    ? records[0].body.trim().match(/^[0-9a-f]{64}$/)?.[0]
+    : undefined;
+  return { headings, applied, footer, records, digest };
+}
 
 const sections = (text, level) => {
   const marker = "#".repeat(level);
@@ -94,16 +110,22 @@ const check = {
   review(folder, fails, { round }) {
     const name = `04-review-round-${round}.md`;
     const text = read(folder, name, fails);
-    if (!text) return;
-    if (NO_REPORT.test(text.trim())) return;
-    if (!/^## Review report\b/m.test(text)) fails.push(`${name}: the reviewer's report must start with its own \`## Review report\` heading. Save the complete text the reviewer returned, word for word, not a summary.`);
+    if (!text) return {};
+    if (NO_REPORT.test(text.trim())) return { fallback: true };
+    const { records, digest } = reviewFooter(text);
+    const appliedAt = text.search(/^## Applied edits[ \t]*\r?$/m);
+    const report = records.length && appliedAt >= 0 ? text.slice(0, appliedAt).trimEnd() : text;
+    const reportOpening = records.length ? /^## Review report[ \t]*\r?$/ : /^## Review report\b/m;
+    if (!reportOpening.test(records.length ? report.split("\n")[0] : report)) fails.push(`${name}: the reviewer's report must start with its own \`## Review report\` heading. Save the complete text the reviewer returned, word for word, not a summary.`);
     for (const heading of ["Proposed plan edits", "Questions for the owner"]) {
-      if (!has(text, heading)) fails.push(`${name}: the reviewer's \`## ${heading}\` is missing. Save the complete report, or start the round again.`);
-      else if (!bodyOf(text, heading)) fails.push(`${name}: the reviewer's \`## ${heading}\` is empty. Save the complete report, or start the round again.`);
+      if (!has(report, heading)) fails.push(`${name}: the reviewer's \`## ${heading}\` is missing. Save the complete report, or start the round again.`);
+      else if (!bodyOf(report, heading)) fails.push(`${name}: the reviewer's \`## ${heading}\` is empty. Save the complete report, or start the round again.`);
     }
-    if (text.length < 400) fails.push(`${name}: only ${text.length} characters, too short for a reviewer's report. Save the full text, or start the round again.`);
+    if (report.length < 400) fails.push(`${name}: only ${report.length} characters, too short for a reviewer's report. Save the full text, or start the round again.`);
+    if (records.length && !digest) fails.push(`${name}: invalid reviewed-plan digest footer. Use the saved snapshot digest.`);
     if (!/^## Applied edits\b/m.test(text)) fails.push(`${name}: missing \`## Applied edits\`. Say which proposed edits you applied to plan.md, or \`None\`.`);
     else if (!bodyOf(text, "Applied edits")) fails.push(`${name}: \`## Applied edits\` is empty. Say which proposed edits you applied to plan.md, or \`None\`.`);
+    return { text };
   },
   plan(folder, fails) {
     const text = read(folder, "plan.md", fails);
@@ -177,31 +199,72 @@ const check = {
   },
 };
 
-export function checkPlan(folder, step, { rounds, round } = {}) {
+function checkRounds(folder, fails, rounds, verifyReviewedPlan) {
+  if (!Number.isInteger(rounds) || rounds < 1 || rounds > 5) {
+    fails.push("all: pass --rounds N, the configured review count from 1 to 5.");
+    return;
+  }
+  const nums = [];
+  for (const file of readdirSync(folder)) {
+    if (!file.startsWith("04-review-round-") || !file.endsWith(".md")) continue;
+    const digits = file.slice("04-review-round-".length, -3);
+    const n = Number(digits);
+    if (!/^[1-9]\d*$/.test(digits) || !Number.isSafeInteger(n)) {
+      fails.push(`${file}: use a canonical positive round number.`);
+      continue;
+    }
+    nums.push(n);
+  }
+  nums.sort((a, b) => a - b);
+
+  const missing = (n) => fails.push(`04-review-round-${n}.md: the file does not exist. Write it.`);
+  const skipped = [];
+  let last = 0;
+  let latest = {};
+  let reportValid = false;
+  for (const round of nums) {
+    if (round > last + 1) missing(last + 1);
+    const before = fails.length;
+    latest = check.review(folder, fails, { round });
+    reportValid = fails.length === before;
+    if (latest.fallback) skipped.push(round);
+    last = round;
+  }
+
+  const { text = "" } = latest;
+  const { headings, applied, footer, records, digest } = reviewFooter(text);
+  const noEdits = applied >= 0 && /^None\.?$/.test(headings[applied].body.trim());
+  const stopIndex = digest ? 1 : 0;
+  const stop = footer[stopIndex];
+  const stopped = reportValid && noEdits && footer.length === stopIndex + 1
+    && stop?.title === STOP_EARLY;
+  let covered = false;
+  if (verifyReviewedPlan) {
+    const planPath = join(folder, "plan.md");
+    if (!reportValid || !digest || !noEdits) {
+      fails.push("plan.md: the latest round must be an independent report with one valid reviewed-plan digest and no applied edits. Start a fresh reviewer.");
+    } else if (existsSync(planPath)) {
+      covered = digest === sha256(readFileSync(planPath));
+      if (!covered) fails.push(`plan.md: bytes differ from round ${last}'s snapshot. Start a fresh reviewer.`);
+    }
+  }
+  const canStop = verifyReviewedPlan ? stopped && covered
+    : records.length ? stopped : LEGACY_STOP.test(text);
+  if (!canStop) {
+    for (let n = last + 1; n <= rounds; n += 1) missing(n);
+  }
+  if (skipped.length) fails.push(`warning: round ${skipped.join(", ")} was not independently reviewed; the final message must say so.`);
+}
+
+export function checkPlan(folder, step, { rounds, round, verifyReviewedPlan = false } = {}) {
   const fails = [];
   if (!existsSync(folder)) return [`${folder}: the folder does not exist.`];
   if (step === "review") {
-    if (!Number.isInteger(round)) return ["review: pass --round N."];
+    if (!Number.isSafeInteger(round) || round < 1) return ["review: pass --round N, a positive whole number."];
     check.review(folder, fails, { round });
   } else if (step === "all") {
     for (const name of ["request", "research", "approaches", "comparison", "plan", "files"]) check[name](folder, fails);
-    const files = readdirSync(folder).filter((f) => /^04-review-round-\d+\.md$/.test(f));
-    if (!Number.isInteger(rounds)) fails.push("all: pass --rounds N, the number of review rounds that was chosen.");
-    else {
-      const nums = files.map((f) => Number(f.match(/round-(\d+)/)[1])).sort((a, b) => a - b);
-      const last = nums.length ? nums[nums.length - 1] : 0;
-      const lastText = last > 0 ? readFileSync(join(folder, `04-review-round-${last}.md`), "utf8") : "";
-      const stopped = /^## Applied edits\s*\n+\s*None\.?[ \t]*\n(?:(?!^## )[^\n]*\n)*\n*^## Stop early: no further rounds\s*$/m.test(lastText);
-      for (let n = 1; n <= rounds; n += 1) {
-        if (existsSync(join(folder, `04-review-round-${n}.md`))) check.review(folder, fails, { round: n });
-        else if (n > last && stopped) continue;
-        else fails.push(`04-review-round-${n}.md: the file does not exist. Write it.${n <= last ? "" : " A round that changes nothing stops early: mark the last round's file with `## Stop early: no further rounds`."}`);
-      }
-      const extra = files.filter((f) => Number(f.match(/round-(\d+)/)[1]) > rounds);
-      if (extra.length) fails.push(`${extra.join(", ")}: more review files than the ${rounds} rounds chosen.`);
-      const skipped = Array.from({ length: rounds }, (_, i) => i + 1).filter((n) => existsSync(join(folder, `04-review-round-${n}.md`)) && NO_REPORT.test(readFileSync(join(folder, `04-review-round-${n}.md`), "utf8").trim()));
-      if (skipped.length) fails.push(`warning: round ${skipped.join(", ")} was not independently reviewed; the final message must say so.`);
-    }
+    checkRounds(folder, fails, rounds, verifyReviewedPlan);
     const chosen = existsSync(join(folder, "plan.md")) ? readFileSync(join(folder, "plan.md"), "utf8").match(/^Approach chosen: ([A-Z])\b/m)?.[1] : undefined;
     const comparison = existsSync(join(folder, "03-comparison.md")) ? readFileSync(join(folder, "03-comparison.md"), "utf8").match(/Chosen: Approach ([A-Z])\b/)?.[1] : undefined;
     const lettersIn = (name) => (existsSync(join(folder, name)) ? approachesOf(readFileSync(join(folder, name), "utf8")).map(({ title }) => title[9]) : []);
@@ -223,10 +286,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     return at >= 0 ? Number(rest[at + 1]) : undefined;
   };
   if (!folder || !STEPS.includes(step)) {
-    console.error(`usage: check-plan.mjs <plan-folder> <${STEPS.join("|")}> [--round N] [--rounds N]`);
+    console.error(`usage: check-plan.mjs <plan-folder> <${STEPS.join("|")}> [--round N] [--rounds N] [--verify-reviewed-plan]`);
     process.exit(2);
   }
-  const unknown = rest.filter((arg) => arg.startsWith("--") && !["--round", "--rounds"].includes(arg));
+  const unknown = rest.filter((arg) => arg.startsWith("--") && !["--round", "--rounds", "--verify-reviewed-plan"].includes(arg));
   if (unknown.length) {
     console.error(`unknown flag ${unknown.join(", ")}; use --round N or --rounds N.`);
     process.exit(2);
@@ -242,9 +305,29 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.error("usage: --rounds takes a whole number from 1 to 5.");
     process.exit(2);
   }
-  const fails = checkPlan(folder, step, { rounds, round: flag("--round") });
-  const errors = fails.filter((f) => !f.startsWith("warning:"));
-  for (const line of fails) console.log(line);
-  console.log(errors.length ? `FAIL: ${errors.length} problem(s) in step ${step}. Redo that step and run this check again.` : `OK: step ${step}`);
-  process.exit(errors.length ? 1 : 0);
+  const verifyReviewedPlan = rest.includes("--verify-reviewed-plan");
+  if (verifyReviewedPlan && step !== "all") {
+    console.error("usage: --verify-reviewed-plan applies only to all.");
+    process.exit(2);
+  }
+  if (step === "snapshot") {
+    try {
+      const bytes = readFileSync(join(folder, "plan.md"));
+      const plan = bytes.toString("utf8");
+      if (!Buffer.from(plan).equals(bytes) || !plan.trim()) throw new Error();
+      console.log(JSON.stringify({ sha256: sha256(bytes), plan }));
+    } catch {
+      console.error("plan.md: snapshot requires a readable, nonempty UTF-8 plan.");
+      process.exitCode = 1;
+    }
+  } else {
+    const fails = checkPlan(folder, step, { rounds, round: flag("--round"), verifyReviewedPlan });
+    if (step === "all" && !verifyReviewedPlan) {
+      fails.push("warning: structural validation only; final plan bytes were not verified against a review.");
+    }
+    const errors = fails.filter((f) => !f.startsWith("warning:"));
+    for (const line of fails) console.log(line);
+    console.log(errors.length ? `FAIL: ${errors.length} problem(s) in step ${step}. Redo that step and run this check again.` : `OK: step ${step}`);
+    process.exit(errors.length ? 1 : 0);
+  }
 }

@@ -31,9 +31,9 @@ describe("make-plan skill", () => {
   it("asks only functional questions, in plain words and one batch, and answers technical ones itself", () => {
     const text = section("## Part 1: the request and the functional questions");
     assert.match(text, /Technical questions.*are never asked/);
-    assert.match(text, /Ask all of them once, in one message, before Part 2 starts/);
+    assert.match(text, /Ask the initial questions once, in one message, before Part 2 starts/);
     assert.match(text, /plain words a person who has not read the code can answer/);
-    assert.match(text, /a recommended one marked/);
+    assert.match(text, /what each changes in the plan, and one recommended answer with evidence/);
     assert.match(text, /If the request is already clear functionally, ask nothing/);
     assert.match(text, /contains no question and no assumption/);
     assert.match(text, /`Decision needed from the user`/);
@@ -116,7 +116,7 @@ describe("make-plan skill", () => {
 
   it("reviews in rounds with a fresh reviewer, the chosen model and review-plan's own review text", () => {
     const text = section("## Part 5: review rounds");
-    assert.match(text, /as many rounds as `rounds` says \(2 without a setting\)/);
+    assert.match(text, /at least as many rounds as `rounds` says \(2 without a setting\)/);
     assert.match(text, /fresh reviewer subagent, never a fork and never a resumed child/);
     assert.match(text, /Do not give it the conversation, your reasoning, the rejected approaches or an earlier reviewer's report/);
     for (const part of ["Each pass", "Part A", "Part B", "Part C", "Where fixes go"]) {
@@ -134,7 +134,8 @@ describe("make-plan skill", () => {
   it("allows an early stop only after a round whose Applied edits is None, with the marker after it", () => {
     const text = read("make-plan");
     assert.match(text, /`## Applied edits` says `None`/);
-    assert.match(text, /`## Stop early: no further rounds` after it/);
+    assert.match(text, /its independent report covers the final bytes/);
+    assert.match(text, /`## Stop early: no further rounds` after the digest/);
   });
 
   it("saves each reviewer report in full, not as a summary", () => {

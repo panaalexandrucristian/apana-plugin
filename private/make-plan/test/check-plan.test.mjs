@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -84,8 +85,114 @@ describe("make-plan check-plan.mjs", () => {
     assert.ok(out.some((line) => line.startsWith("warning:")));
   });
 
-  it("catches more review files than rounds", () => {
-    assert.ok(fails({ "04-review-round-3.md": REPORT }).some((line) => line.includes("more review files")));
+  it("checks extra review files and rejects gaps and noncanonical names", () => {
+    assert.deepEqual(fails({ "04-review-round-3.md": REPORT }), []);
+    assert.ok(fails({ "04-review-round-3.md": "short\n" }).some((line) => line.startsWith("04-review-round-3.md:")));
+    assert.ok(fails({ "04-review-round-4.md": REPORT }).some((line) => line.startsWith("04-review-round-3.md:")));
+    assert.ok(fails({ "04-review-round-02.md": REPORT }).some((line) => line.includes("canonical")));
+  });
+
+  it("keeps explanatory legacy stops structural only", () => {
+    const dir = folder({
+      "04-review-round-1.md": `${REPORT}No changes were needed.\n\n## Stop early: no further rounds\n`,
+      "04-review-round-2.md": null,
+    });
+    try {
+      const args = [SCRIPT, dir, "all", "--rounds", "2"];
+      const structural = spawnSync(process.execPath, args, { encoding: "utf8" });
+      assert.equal(structural.status, 0);
+      assert.match(structural.stdout, /warning: structural validation only; final plan bytes were not verified/);
+      const strict = spawnSync(process.execPath, [...args, "--verify-reviewed-plan"], { encoding: "utf8" });
+      assert.equal(strict.status, 1);
+      assert.match(strict.stdout, /valid reviewed-plan digest/);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+
+  it("validates bound reviewer text without counting the coordinator footer", () => {
+    const digest = createHash("sha256").update(FILES["plan.md"]).digest("hex");
+    const suffix = `\n## Applied edits\nNone.\n\n## Reviewed plan SHA-256\n${digest}\n`;
+    const template = "## Review report\nBODY\n\n## Proposed plan edits\nNone.\n\n## Questions for the owner\nNone.";
+    const reportOfLength = (length) => template.replace("BODY", "x".repeat(length - template.length + "BODY".length));
+    const dir = folder();
+    try {
+      const review = join(dir, "04-review-round-2.md");
+      const verify = () => checkPlan(dir, "all", { rounds: 2, verifyReviewedPlan: true });
+      writeFileSync(review, reportOfLength(399) + suffix);
+      assert.match(checkPlan(dir, "review", { round: 2 }).join("\n"), /only 399 characters/);
+      assert.match(verify().join("\n"), /only 399 characters/);
+      writeFileSync(review, reportOfLength(400) + suffix);
+      assert.deepEqual(checkPlan(dir, "review", { round: 2 }), []);
+      assert.deepEqual(verify(), []);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+
+  it("checks final coverage across review kind, digest and round sequence", () => {
+    const snapshotDigest = createHash("sha256").update(FILES["plan.md"]).digest("hex");
+    const fallback = "Not independently reviewed: delegation unavailable.\n";
+    const digests = {
+      same: `\n## Reviewed plan SHA-256\n${snapshotDigest}\n`,
+      stale: `\n## Reviewed plan SHA-256\n${"0".repeat(64)}\n`,
+      invalid: "\n## Reviewed plan SHA-256\ninvalid\n",
+      missing: "",
+    };
+    for (const [sequence, last] of [["early", 1], ["configured", 2], ["extra", 3]]) {
+      for (const [kind, report] of [["independent", REPORT], ["fallback", fallback], ["absent", null]]) {
+        for (const [state, record] of Object.entries(digests)) {
+          if (kind === "absent" && state !== "missing") continue;
+          const stop = sequence === "early" ? "\n## Stop early: no further rounds\n" : "";
+          const dir = folder({
+            "04-review-round-2.md": sequence === "early" ? null : REPORT,
+            [`04-review-round-${last}.md`]: report === null ? null : report + record + stop,
+          });
+          try {
+            const result = checkPlan(dir, "all", { rounds: 2, verifyReviewedPlan: true });
+            const passed = result.every((line) => line.startsWith("warning:"));
+            assert.equal(passed, kind === "independent" && state === "same", `${sequence}/${kind}/${state}`);
+          } finally {
+            rmSync(dir, { recursive: true });
+          }
+        }
+      }
+    }
+  });
+
+  it("snapshots exact bytes and requires a fresh review after edits in configured and extra rounds", () => {
+    const dir = folder();
+    const plan = join(dir, "plan.md");
+    const roundFile = (n) => join(dir, `04-review-round-${n}.md`);
+    const verify = () => spawnSync(process.execPath, [SCRIPT, dir, "all", "--rounds", "5", "--verify-reviewed-plan"], { encoding: "utf8" });
+    const snapshot = () => JSON.parse(execFileSync(process.execPath, [SCRIPT, dir, "snapshot"], { encoding: "utf8" }));
+    const record = ({ sha256 }, report = REPORT) => `${report}\n## Reviewed plan SHA-256\n${sha256}\n`;
+    try {
+      writeFileSync(plan, FILES["plan.md"].replace("# Plan\n", "# Plan — café\r\n"));
+      const first = snapshot();
+      assert.deepEqual(Buffer.from(first.plan), readFileSync(plan));
+      assert.equal(first.sha256, createHash("sha256").update(readFileSync(plan)).digest("hex"));
+      for (let n = 3; n < 5; n += 1) writeFileSync(roundFile(n), REPORT);
+      writeFileSync(roundFile(5), record(first));
+      assert.equal(verify().status, 0);
+      utimesSync(plan, new Date(0), new Date(0));
+      assert.equal(verify().status, 0);
+
+      writeFileSync(plan, first.plan.replace("café", "edited"));
+      assert.match(verify().stdout, /bytes differ from round 5/);
+      const next = snapshot();
+      const editedReport = REPORT.replace("## Applied edits\nNone.", "## Applied edits\nEdited the plan.");
+      writeFileSync(roundFile(6), record(next, editedReport));
+      assert.match(execFileSync(process.execPath, [SCRIPT, dir, "review", "--round", "6"], { encoding: "utf8" }), /OK: step review/);
+      assert.equal(verify().status, 1, "applied edits require another pass even if bytes still match");
+      writeFileSync(plan, next.plan.replace("edited", "edited again"));
+      writeFileSync(roundFile(7), record(snapshot()));
+      assert.equal(verify().status, 0);
+      writeFileSync(roundFile(7), record(snapshot()) + record(snapshot(), ""));
+      assert.equal(verify().status, 1, "duplicate digest is not valid coverage");
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
   });
 
   it("requires two approaches unless one is justified, and test-first phases", () => {
