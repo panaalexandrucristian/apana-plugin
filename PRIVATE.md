@@ -11,6 +11,8 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.36.1` for `opencode-rust-read`: verify the installed OpenCode payload and managed build, then exercise native reads and the TypeScript fallback in isolation (see «opencode-rust-read»).
+
 `0.36.0` for `opencode-rust-read`: a managed OpenCode build with in-process Rust reads and a TypeScript fallback, integrated into `opencode-setup` (see «opencode-rust-read»).
 
 `0.34.4` for `install-opencode-plugin`: `--check` also fails when the `plugins/apana` link is missing or broken, and asks the service again while it answers an empty list for a directory it is still opening (see «opencode-setup»).
@@ -735,6 +737,10 @@ Scripts 2, 3 and 6 link OpenCode to the copy they run from, so `setup.mjs` run f
 The skill builds the pinned npm OpenCode 2.4.4 release for macOS ARM64 and installs a separate launcher. Rust drives the regular file-read sequence, formats numbered text and scans LF bytes in the OpenCode process. The original TypeScript services handle authorization, routing, file access and paging policy. TypeScript is also the automatic fallback when the native library cannot load. The installer leaves the npm executable in place; the managed launcher takes over the shared service only on an explicit restart, and restarting through the npm executable restores stock behavior.
 
 *Measured on 2026-12-11:* A real install in an isolated npm layout published and reused the managed build (n=1 installation and retry). The installed launcher and the stock CLI returned identical results in the shared-service smoke test (n=6 read cases per configuration: Rust, forced TypeScript, unavailable native library, stock, and after activation). Native dispatch was confirmed, and the stock client in a separate project used the managed service after restart. Restarting from stock rolled it back (n=1 activation and rollback).
+
+*Installed-build verification (`0.36.1`).* The installer checks the official stock payload hash and the selected managed build's integrity. `--check` reports the on-disk result; `--verify` compares model-visible `read` results and checks native call traces in disposable loopback-only servers, then rechecks the binary and probe identities. Verification is specific to those binaries and leaves shared-service activation unverified. The launcher falls back to stock when the installed payload changes or the managed artifact fails its integrity checks.
+
+*Measured on 2026-12-11:* The installed npm OpenCode 2.4.4 binary on macOS ARM64 and the matching managed build passed `--verify` (n=6 read cases per configuration: stock, automatic Rust, forced TypeScript, and automatic fallback with the native library unavailable). A substituted executable with the same package version was rejected by `--verify` and caused the launcher to select stock (n=1 substitution).
 
 ## opencode-claude-mem
 

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const release = "2.4.4";
 const commit = "5b84793faccfc258d866080ae3d9bdc3586c6ae9";
+const officialStockHash = "851e507346b7c90b3ec50b3b7034bef03f70980f3f52dc38db3a9561856013c5";
 const here = dirname(fileURLToPath(import.meta.url));
 const patch = join(here, "../assets/v2.4.4.patch");
 const digest = (value) => createHash("sha256").update(value).digest("hex");
@@ -41,16 +42,45 @@ function hashFile(file) {
   }
 }
 
-function baseline(stock) {
+function baseline(stock, expectedHash, print = () => {}) {
   const target = realpathSync(stock);
   const manifest = join(dirname(target), "../package.json");
-  const pkg = JSON.parse(readFileSync(manifest, "utf8"));
+  const metadata = readFileSync(manifest);
+  const pkg = JSON.parse(metadata);
+  const stockHash = hashFile(target);
+  print(`stock: ${target}; package ${pkg.name} ${pkg.version}; sha256 ${stockHash}`);
   if (pkg.name !== "@opencode/cli" || pkg.version !== release ||
       target !== resolve(dirname(manifest), "bin/opencode.exe") ||
       !target.endsWith("/node_modules/@opencode/cli/bin/opencode.exe")) {
     throw new Error(`unsupported OpenCode installation at ${target}; expected npm-global @opencode/cli ${release}`);
   }
-  return { target, stockHash: hashFile(target) };
+  if (stockHash !== expectedHash) throw new Error("stock OpenCode changed: unsupported npm payload SHA-256");
+  return { target, stockHash, manifestHash: digest(metadata) };
+}
+
+function selectedBuild(root, id, record) {
+  if (record.target !== id.target || record.stockHash !== id.stockHash) throw new Error("stock OpenCode changed");
+  if (!/^[a-f0-9]{64}$/.test(record.key)) throw new Error("invalid managed build key");
+  const binary = join(root, "builds", record.key, "opencode");
+  if (!executable(binary) || realpathSync(binary) !== join(realpathSync(root), "builds", record.key, "opencode")) {
+    throw new Error("managed artifact is missing or redirected");
+  }
+  if (hashFile(binary) !== record.artifactHash ||
+      readFileSync(join(dirname(binary), "sha256"), "utf8") !== record.artifactHash) {
+    throw new Error("managed artifact checksum mismatch");
+  }
+  return binary;
+}
+
+function probe(script, stock, binary) {
+  // Fail closed if the host cannot enforce loopback-only networking.
+  const profile = '(version 1) (allow default) (deny network*) ' +
+    '(allow network-inbound (local ip "localhost:*")) ' +
+    '(allow network-outbound (remote ip "localhost:*")) (allow network-bind (local ip "localhost:*"))';
+  return command("/usr/bin/sandbox-exec", ["-p", profile, process.execPath, script, "--verify", binary, stock, release], {
+    cwd: "/", timeout: 15 * 60 * 1000,
+    env: { PATH: "/usr/bin:/bin", TMPDIR: process.env.TMPDIR || "/tmp" },
+  });
 }
 
 function command(file, args, options = {}) {
@@ -98,7 +128,7 @@ function build(stage, { bun, env }) {
 
 export function run(args, {
   env = process.env, platform = process.platform, arch = process.arch, builder = build,
-  print = console.log,
+  print = console.log, expectedStockHash = officialStockHash, verifier = probe,
 } = {}) {
   const home = env.HOME || homedir();
   const launching = args.length === 1 && args[0] === "--resolve";
@@ -111,11 +141,7 @@ export function run(args, {
     let binary = stock;
     try {
       const record = JSON.parse(readFileSync(selection, "utf8"));
-      const id = baseline(stock);
-      if (record.target !== id.target || record.stockHash !== id.stockHash ||
-          !/^[a-f0-9]{64}$/.test(record.key)) throw new Error("stock OpenCode changed");
-      binary = join(root, "builds", record.key, "opencode");
-      if (!executable(binary)) throw new Error("managed artifact is missing");
+      binary = selectedBuild(root, baseline(stock, expectedStockHash), record);
     } catch (error) {
       binary = stock;
       if (error.code !== "ENOENT") process.stderr.write(`Apana Rust read: ${error.message}; using stock OpenCode\n`);
@@ -123,33 +149,58 @@ export function run(args, {
     print(binary);
     return 0;
   }
-  if (args.length > 1 || (args.length === 1 && !["--check", "--dry-run"].includes(args[0]))) {
-    throw new Error("usage: install.mjs [--check | --dry-run]");
+  if (args.length > 1 || (args.length === 1 && !["--check", "--dry-run", "--verify"].includes(args[0]))) {
+    throw new Error("usage: install.mjs [--check | --dry-run | --verify]");
+  }
+  if (args.length) {
+    print("shared service activation: unverified");
+    if (args[0] !== "--verify") print("built-in read dispatch: unverified; run --verify for isolated evidence");
   }
   if (platform !== "darwin" || arch !== "arm64") throw new Error(`unsupported platform ${platform}/${arch}`);
-  const id = baseline(stock);
+  const id = baseline(stock, expectedStockHash, print);
+  print("stock compatibility: supported npm payload");
   const patchHash = digest(readFileSync(patch));
   const runtime = join(root, "bin/install.mjs");
   const driver = readFileSync(fileURLToPath(import.meta.url));
   const launchScript = readFileSync(join(here, "opencode"));
-  const current = () => {
+  const smoke = join(here, "smoke.mjs");
+  const current = (identity, expectedPatch) => {
     try {
-      const record = JSON.parse(readFileSync(selection, "utf8"));
-      if (record.target !== id.target || record.stockHash !== id.stockHash || record.patchHash !== patchHash ||
-          !/^[a-f0-9]{64}$/.test(record.key)) return false;
-      const binary = join(root, "builds", record.key, "opencode");
-      return executable(binary) && hashFile(binary) === record.artifactHash &&
-        readFileSync(launcher).equals(launchScript) && readFileSync(runtime).equals(driver);
+      const selected = readFileSync(selection);
+      const record = JSON.parse(selected);
+      if (record.patchHash !== expectedPatch) throw new Error("stale managed patch");
+      const binary = selectedBuild(root, identity, record);
+      if (!executable(launcher)) throw new Error("missing or non-executable launcher");
+      if (!readFileSync(launcher).equals(launchScript) || !readFileSync(runtime).equals(driver)) {
+        throw new Error("stale launcher or installer");
+      }
+      return { binary, record, selectedHash: digest(selected) };
     } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-      return false;
+      return { reason: error.code === "ENOENT" ? "managed files absent" : error.message };
     }
   };
-  if (current()) {
-    print(`ok managed build on disk; activation requires ${launcher} service restart`);
+  const managed = current(id, patchHash);
+  if (managed.binary) {
+    print(`managed files intact: ${managed.binary}; sha256 ${managed.record.artifactHash}; patch sha256 ${patchHash}`);
+    if (args[0] === "--verify") {
+      const probeHash = hashFile(smoke);
+      print("built-in read dispatch: unverified until the isolated probe passes");
+      const evidence = verifier(smoke, id.target, managed.binary);
+      const latest = baseline(stockCommand(env.PATH ?? "", launcher), expectedStockHash);
+      const latestPatch = hashFile(patch);
+      if (JSON.stringify(latest) !== JSON.stringify(id) || latestPatch !== patchHash ||
+          current(latest, latestPatch).selectedHash !== managed.selectedHash ||
+          hashFile(smoke) !== probeHash || hashFile(fileURLToPath(import.meta.url)) !== digest(driver) ||
+          hashFile(join(here, "opencode")) !== digest(launchScript)) {
+        throw new Error("verification identities changed during the isolated probe");
+      }
+      print(evidence);
+      print(`isolated verification passed; probe sha256 ${probeHash}; rerun after any identity change`);
+    }
     return 0;
   }
-  if (args[0] === "--check") {
+  print(`managed files unverified: ${managed.reason}`);
+  if (args[0] === "--check" || args[0] === "--verify") {
     print(`needs update: managed release ${release} at ${launcher}`);
     return 1;
   }
@@ -193,13 +244,14 @@ export function run(args, {
         if (!["EEXIST", "ENOTEMPTY"].includes(error.code) || !valid(artifact)) throw error;
       }
     }
-    const latest = baseline(stockCommand(env.PATH ?? "", launcher));
-    if (latest.target !== id.target || latest.stockHash !== id.stockHash) throw new Error("stock OpenCode changed during the build; retry");
+    const latest = baseline(stockCommand(env.PATH ?? "", launcher), expectedStockHash);
+    if (JSON.stringify(latest) !== JSON.stringify(id)) throw new Error("stock OpenCode changed during the build; retry");
     mkdirSync(dirname(launcher), { recursive: true });
     publish(runtime, driver, 0o644);
     publish(launcher, launchScript, 0o755);
     publish(selection, JSON.stringify({
-      ...id, patchHash, key: basename(artifact), artifactHash: readFileSync(join(artifact, "sha256"), "utf8"),
+      target: id.target, stockHash: id.stockHash, patchHash,
+      key: basename(artifact), artifactHash: readFileSync(join(artifact, "sha256"), "utf8"),
     }), 0o600);
     print(`ok installed ${launcher}; after active sessions finish, run it with service restart`);
     print(`rollback: run ${stock} service restart and remove ${dirname(launcher)} from PATH`);

@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const [binaryArg, stockArg = binaryArg, ...extra] = process.argv.slice(2);
-assert.ok(binaryArg && extra.length === 0, "usage: node smoke.mjs <managed CLI> [stock CLI]");
+const verify = process.argv[2] === "--verify";
+const [binaryArg, stockArg = binaryArg, version, ...extra] = process.argv.slice(verify ? 3 : 2);
+assert.ok(binaryArg && extra.length === 0 && (verify ? version : !version),
+  "usage: node smoke.mjs <managed CLI> [stock CLI]");
 const binary = resolve(binaryArg);
 const stock = resolve(stockArg);
 const root = await realpath(await mkdtemp(join(tmpdir(), "opencode-rust-smoke-")));
@@ -18,6 +21,7 @@ const bind = (server) => new Promise((done, fail) => {
 const close = (server) => new Promise((done) => server.close(done));
 let observed;
 let input;
+let beforeRead;
 const model = createServer(async (request, response) => {
   try {
     assert.equal(request.url, "/v1/chat/completions");
@@ -26,7 +30,13 @@ const model = createServer(async (request, response) => {
     const body = JSON.parse(Buffer.concat(chunks));
     assert.equal(body.model, "fixture");
     const result = body.messages.findLast((message) => message.role === "tool");
-    if (result) observed = result.content;
+    if (result) {
+      assert.equal(result.tool_call_id, "call_read");
+      observed = result.content;
+    } else {
+      assert.ok(body.tools?.some((tool) => tool.function?.name === "read"), "built-in read was not advertised");
+      beforeRead?.();
+    }
     const delta = result ? { content: "fixture complete" } : {
       role: "assistant",
       tool_calls: [{ index: 0, id: "call_read", type: "function", function: { name: "read", arguments: JSON.stringify(input) } }],
@@ -47,7 +57,7 @@ const model = createServer(async (request, response) => {
 });
 
 function launch(file, args, { env, cwd, timeout }) {
-  const child = spawn(file, args, { env, cwd, stdio: ["ignore", "pipe", "pipe"], timeout });
+  const child = spawn(file, args, { env, cwd, stdio: ["ignore", "pipe", "pipe"], timeout, killSignal: "SIGKILL" });
   let output = "";
   child.stdout.on("data", (chunk) => { output += chunk; });
   child.stderr.on("data", (chunk) => { output += chunk; });
@@ -93,14 +103,21 @@ async function trial(label, daemon, mode, unavailable, modelPort, restart = fals
     XDG_STATE_HOME: join(home, "state"), XDG_CACHE_HOME: cache,
     OPENCODE_CONFIG_DIR: config, OPENCODE_CONFIG: join(config, "opencode.json"),
     OPENCODE_DB: join(home, "db"), OPENCODE_MODELS_PATH: join(home, "models.json"),
-    OPENCODE_DISABLE_AUTOUPDATE: "true", OPENCODE_FLAGS: "-full_codemode",
+    OPENCODE_DISABLE_AUTOUPDATE: "true", OPENCODE_DISABLE_MODELS_FETCH: "true", OPENCODE_FLAGS: "-full_codemode",
     OPENCODE_READ_BACKEND: mode, OPENCODE_READ_BACKEND_TRACE: "1",
   };
   const reservation = createServer();
   const servicePort = await bind(reservation);
   await close(reservation);
-  await writeFile(join(config, "service.json"), JSON.stringify({ hostname: "127.0.0.1", port: servicePort }));
+  const password = randomBytes(32).toString("base64url");
+  await writeFile(join(config, "service.json"), JSON.stringify({ hostname: "127.0.0.1", port: servicePort, password }));
+  if (verify) {
+    const cli = await launch(daemon, ["--version"], { env, cwd: home, timeout: 10000 }).done;
+    assert.equal(cli.code, 0, cli.output);
+    assert.equal(cli.output.trim(), `opencode v${version}`);
+  }
   const server = launch(restart ? stock : daemon, ["serve", "--service", "--hostname", "127.0.0.1", "--port", String(servicePort)], { env, cwd: home });
+  const traces = () => server.output().split(/\r?\n/).filter((line) => line.startsWith("opencode read: "));
   const serviceCommand = (file, action) => launch(file, ["service", action], { env, cwd: home, timeout: 15000 }).done;
   try {
     const registration = join(env.XDG_STATE_HOME, "opencode/service.json");
@@ -115,6 +132,11 @@ async function trial(label, daemon, mode, unavailable, modelPort, restart = fals
       }
     }
     assert.ok(service, `service did not register: ${server.output()}`);
+    assert.equal(service.pid, server.child.pid, "unexpected isolated service PID");
+    beforeRead = () => {
+      assert.deepEqual(traces(), [], `${label}: native trace before the first read`);
+      beforeRead = undefined;
+    };
     if (restart) {
       const activated = await serviceCommand(daemon, "restart");
       assert.equal(activated.code, 0, activated.output);
@@ -131,14 +153,18 @@ async function trial(label, daemon, mode, unavailable, modelPort, restart = fals
     ]) {
       input = request;
       observed = undefined;
-      const client = await launch(stock, ["run", "--model", "fixture/fixture", "Read the fixture"], { env, cwd: project, timeout: 30000 }).done;
+      const target = verify ? ["--server", `http://127.0.0.1:${servicePort}`] : [];
+      const client = await launch(stock, ["run", ...target, "--model", "fixture/fixture", "Read the fixture"], {
+        env: verify ? { ...env, OPENCODE_PASSWORD: password } : env, cwd: project, timeout: 30000,
+      }).done;
       assert.equal(client.code, 0, client.output);
+      assert.ok(observed !== undefined, `fixture did not receive a read result: ${client.output}\n${server.output()}`);
       const content = JSON.stringify(observed);
       assert.match(content ?? client.output, expected);
       assert.doesNotMatch(content, /must not be returned/);
       results.push(content.replaceAll(project, "<project>"));
     }
-    const native = mode === "rust";
+    const native = mode === "rust" || (daemon !== stock && !unavailable && mode !== "ts");
     if (restart) {
       assert.equal((await readdir(join(cache, "opencode/bin/opencode-read-native"))).length, 1);
       const patchedPid = JSON.parse(await readFile(registration, "utf8")).pid;
@@ -147,29 +173,38 @@ async function trial(label, daemon, mode, unavailable, modelPort, restart = fals
       assert.notEqual(JSON.parse(await readFile(registration, "utf8")).pid, patchedPid);
       console.log("activation: stock daemon replaced by managed daemon; stock restart rolled back");
     } else {
-      for (const symbol of ["read_count_newlines", "read_nth_newline", "read_step", "read_model_content"]) {
-        assert.equal(server.output().includes(symbol), native, `${label}: ${server.output()}`);
-      }
+      const symbols = ["read_count_newlines", "read_model_content", "read_nth_newline", "read_step"];
+      assert.deepEqual(traces().sort(), native ? symbols.map((symbol) => `opencode read: ${symbol}`) : [],
+        `${label}: unexpected native dispatch evidence`);
+      if (unavailable) assert.equal(await readFile(join(cache, "opencode/bin/opencode-read-native"), "utf8"), "");
       console.log(`${label}: ${native ? "native state machine, formatter, count and nth calls" : "no native calls"}; ${results.length} read outcomes`);
     }
     return results;
   } finally {
+    beforeRead = undefined;
     if (restart) await serviceCommand(stock, "stop");
     server.child.kill();
-    await server.done;
+    const forceStop = setTimeout(() => server.child.kill("SIGKILL"), 3000);
+    try {
+      await server.done;
+    } finally {
+      clearTimeout(forceStop);
+    }
   }
 }
 
 try {
   const port = await bind(model);
-  const native = await trial("native", binary, "rust", false, port);
-  assert.deepEqual(await trial("typescript", binary, "ts", false, port), native);
-  assert.deepEqual(await trial("unavailable", binary, "auto", true, port), native);
-  if (stock !== binary) {
-    assert.deepEqual(await trial("stock", stock, "auto", false, port), native);
-    assert.deepEqual(await trial("activation", binary, "rust", false, port, true), native);
+  const baseline = stock !== binary ? await trial("stock", stock, "auto", false, port) : undefined;
+  const native = await trial("native", binary, verify ? "auto" : "rust", false, port);
+  if (baseline) assert.deepEqual(native, baseline);
+  assert.deepEqual(await trial("typescript", binary, "ts", false, port), baseline ?? native);
+  assert.deepEqual(await trial("unavailable", binary, "auto", true, port), baseline ?? native);
+  if (!verify && stock !== binary) {
+    assert.deepEqual(await trial("activation", binary, "rust", false, port, true), baseline);
   }
 } finally {
+  model.closeAllConnections();
   await close(model);
   await rm(root, { recursive: true, force: true });
 }

@@ -22,6 +22,8 @@ One wrapper, `scripts/setup.mjs`, over eight scripts. It finds them next to this
 | 7 | `opencode-claude-mem` | `claude-mem.mjs --check` | `claude-mem.mjs` | `claude-mem.mjs --dry-run` |
 | 8 | `opencode-rust-read` | `install.mjs --check` | `install.mjs` | `install.mjs --dry-run` |
 
+The Rust read check reports stock compatibility and managed files on disk. For isolated proof of native dispatch and TypeScript fallback, run the Rust read skill's `install.mjs --verify` separately. Neither check confirms the active backend of the shared service.
+
 For 1, a plain run with an existing install only prints status; `--migrate` is its write path. For 6, a change that the dry run would make (a line `ok ...: would be new`, `would be updated`, `would add the PATH block` or `would update the PATH block`) means `needs update`; any other text, including a warning that merely contains "would", does not.
 
 ## Modes
