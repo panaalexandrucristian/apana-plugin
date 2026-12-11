@@ -56,11 +56,11 @@ One setting in OpenCode's global config, a plugin linked beside it and a note, a
 
 5. Report in a few lines what changed and where the backups are. On OpenCode 2.4.2 the running service picked up `"shell"` without a restart (verified by hand, before this script existed) and loaded a newly linked plugin without one too (a command 15 s after the link was refused by it, n=1). Do not restart OpenCode or its service yourself.
 
-## Opt in to class-graph guidance
+## Class-graph guidance in Git checkouts
 
-In the OpenCode profile folder beside `plugins/`, create `opencode-shell-guard.json` with `{"classGraphRoots": ["/absolute/path/to/checkout"]}`, or pass `--class-graph-root /absolute/path/to/checkout` to `shell-guard.mjs`. Repeat the flag to add several existing directories; it keeps current entries and adds each canonical root once. `--dry-run` previews additions and `--check` writes nothing. Omitting the flag leaves the file untouched. Remove roots by editing the list. Edits take effect on the next model request or shell call.
+Shell-guard starts at the session directory and walks up to the nearest `.git` directory or file. Each worktree or nested checkout uses its own root. No project configuration is needed. Profiles upgrading from the previous version no longer use the old `opencode-shell-guard.json` file.
 
-The shell tool description suggests the bundled class-graph command in enrolled roots and their subdirectories, without loading the skill. For overlapping roots it uses the closest enrolled ancestor. Refusal applies only when the shell runs at that same root. It covers a standalone `rg` command for one unambiguous declared class, with `-w` or paired `\b` boundaries and an explicit Kotlin/Java type or whole-source glob. For example, `rg -nw -g '*.kt' SampleClass .` can get a runnable replacement. Fixed strings, narrow paths, ambiguous selectors, compound commands, all pipelines, and native `grep` keep their text-search behavior. Missing or invalid enrollment disables class-graph guidance and refusal; unavailable directories are skipped.
+The shell description suggests the bundled class-graph command at the checkout root and in its subdirectories. The guard redirects only shell calls that run at that root: a standalone `rg` for one unambiguous declared class, with `-w` or paired `\b` boundaries and an explicit Kotlin/Java type or whole-source glob. For example, `rg -nw -g '*.kt' SampleClass .` can get a runnable replacement. Fixed strings, narrow paths, ambiguous selectors, compound commands, pipelines, and native `grep` keep their text-search behavior. Outside a Git checkout, shell-guard applies only its standard `grep` and `find` rules.
 
 ## Limits
 

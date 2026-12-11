@@ -7,8 +7,6 @@
 // data: URL of their text, which takes changed rules at every reload, in Bun as in Node.
 // A failure must not take OpenCode down: a fixed diagnostic, and nothing left registered.
 import { readFileSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export default {
@@ -28,11 +26,9 @@ export default {
     let disposeClassGraph;
     if (ctx.session?.hook && ctx.tool?.hook) {
       try {
-        const { registerClassGraph } = await import(new URL("../scripts/class-graph.mjs", here).href);
-        const configDir = process.env.OPENCODE_CONFIG_DIR ||
-          (process.env.OPENCODE_CONFIG ? dirname(resolve(process.env.OPENCODE_CONFIG)) :
-            join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode"));
-        disposeClassGraph = await registerClassGraph(ctx, configDir, rules.directArgs);
+        // A running Bun service can still hold the old enrollment module by its previous path.
+        const { registerClassGraph } = await import(new URL("../scripts/class-graph-hooks.mjs", here).href);
+        disposeClassGraph = await registerClassGraph(ctx, rules.directArgs);
       } catch {
         console.warn("[opencode-shell-guard] class-graph hooks could not be registered");
       }

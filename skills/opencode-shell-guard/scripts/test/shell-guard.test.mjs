@@ -191,18 +191,19 @@ describe("the plugin", () => {
     assert.match(warned[0], /^\[opencode-shell-guard\] .*grep and find are not refused/);
   });
 
-  it("registers the hook when loaded through the link with the link's path in import.meta.url, as OpenCode 2.4.2 loads it", () => {
+  it("registers the shell and class-graph hooks when import.meta.url uses the linked plugin path", () => {
     const link = linkOf(temp());
     mkdirSync(dirname(link), { recursive: true });
     symlinkSync(PLUGIN, link);
     // --preserve-symlinks keeps the link's path in import.meta.url, as OpenCode's loader did; plain node resolves it to the real path.
     const probe = `const { default: plugin } = await import(${JSON.stringify(pathToFileURL(join(link, "server.js")).href)});
       const names = []; console.warn = (message) => names.push("warn: " + message);
-      await plugin.setup({ permission: { hook: async (name) => (names.push(name), { dispose() {} }) } });
+      const domain = { hook: async (name) => (names.push(name), { dispose() {} }) };
+      await plugin.setup({ permission: domain, session: domain, tool: domain });
       console.log(JSON.stringify(names));`;
     const ran = spawnSync(process.execPath, ["--preserve-symlinks", "--input-type=module", "-e", probe], { encoding: "utf8" });
     assert.equal(ran.status, 0, ran.stderr);
-    assert.deepEqual(JSON.parse(ran.stdout), ["evaluate"]);
+    assert.deepEqual(JSON.parse(ran.stdout), ["evaluate", "context", "execute.before", "execute.after", "evaluate"]);
   });
 
   // OpenCode 2.4.2 runs in Bun, whose module cache is not Node's: a `?v=` query in the URL brought back the old module in Bun and a new
@@ -469,6 +470,19 @@ describe("shell-guard.mjs", { skip: !BASH && "no bash on this machine" }, () => 
     const done = run(["--config-dir", dir, "--check"]);
     assert.equal(done.code, 0, done.output);
     assert.ok(done.output.split("\n").filter(Boolean).every((line) => line.startsWith("ok ")), done.output);
+  });
+
+  it("ignores and preserves an old profile file and rejects the obsolete enrollment flag", () => {
+    const dir = temp();
+    assert.equal(guard(dir).code, 0);
+    const expected = guard(dir, "--check");
+    const legacy = write(dir, "{ invalid JSON\n", "opencode-shell-guard.json");
+    assert.deepEqual(guard(dir, "--check"), expected);
+    assert.equal(guard(dir).code, 0);
+    const obsolete = guard(dir, "--class-graph-root", dir);
+    assert.equal(obsolete.code, 2);
+    assert.match(obsolete.output, /unknown or incomplete argument --class-graph-root/);
+    assert.equal(readFileSync(legacy, "utf8"), "{ invalid JSON\n");
   });
 
   it("keeps a grep rule of the user's own and warns that it refuses before the plugin", () => {

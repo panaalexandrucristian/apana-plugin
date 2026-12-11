@@ -1,13 +1,13 @@
-import { existsSync } from "node:fs";
+// OpenCode hooks for guiding class lookups to the bundled class-graph command.
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { GRAPH_LIMITS } from "../../class-graph/scripts/graph.mjs";
 import { blankNoise } from "../../class-graph/scripts/lex.mjs";
 import { parseJavaClasses, parseKotlin } from "../../class-graph/scripts/kotlin-symbols.mjs";
 import { candidateFiles, forEachPooled } from "../../class-graph/scripts/scan.mjs";
-import { canonicalDirectory, enrolledRoot } from "./class-graph-config.mjs";
 
 const script = fileURLToPath(new URL("../../class-graph/scripts/class-graph.mjs", import.meta.url));
 const sourceGlobs = ["*.kt", "*.java"];
@@ -93,8 +93,25 @@ const commandFor = (root, name) => `node ${quote(script)} ${name} --root ${quote
 const directions = "Use `--up 1` for direct users or `--down 1` for dependencies.";
 const callKey = (sessionID, id) => JSON.stringify([sessionID, id]);
 
-export async function registerClassGraph(ctx, configDir, directArgs) {
-  if (!configDir || !ctx.session?.hook || !ctx.tool?.hook || !existsSync(script)) return () => {};
+function canonicalDirectory(path) {
+  try {
+    const canonical = realpathSync(path);
+    return statSync(canonical).isDirectory() ? canonical : null;
+  } catch {
+    return null;
+  }
+}
+
+function checkoutRoot(directory) {
+  // Like the graph CLI, use the nearest .git marker, including a worktree or submodule's .git file.
+  for (let root = directory; ; root = dirname(root)) {
+    if (existsSync(join(root, ".git"))) return root;
+    if (dirname(root) === root) return null;
+  }
+}
+
+export async function registerClassGraph(ctx, directArgs) {
+  if (!ctx.session?.hook || !ctx.tool?.hook || !existsSync(script)) return () => {};
   const calls = new Map();
   const hooks = [];
   const dispose = () => {
@@ -106,9 +123,10 @@ export async function registerClassGraph(ctx, configDir, directArgs) {
     try {
       const session = await ctx.session.get({ sessionID });
       const path = session?.location?.directory;
-      if (typeof path !== "string") return null;
+      if (typeof path !== "string" || !isAbsolute(path)) return null;
       const directory = canonicalDirectory(path);
-      const root = directory && enrolledRoot(configDir, directory);
+      if (!directory) return null;
+      const root = checkoutRoot(directory);
       return root ? { root, path, directory } : null;
     } catch {
       return null;
@@ -125,7 +143,6 @@ export async function registerClassGraph(ctx, configDir, directArgs) {
       const guidance = located.directory === located.root ? command : `(cd ${quote(located.root)} && ${command})`;
       shell.description += `\nFor Kotlin/Java class relationships in this project, run \`${guidance}\` directly without loading the skill. ` +
         `Replace ClassName with the class name. ${directions} ` +
-        "This guidance also applies in subdirectories; the guard only refuses qualifying searches run from the enrolled root. " +
         "Use text search for literal matches and known files or directories.";
     }));
     hooks.push(await ctx.tool.hook("execute.before", async (event) => {

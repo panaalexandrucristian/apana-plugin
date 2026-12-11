@@ -11,6 +11,8 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.38.0` for `opencode-shell-guard`: detect each session's Git checkout automatically for class-graph guidance (see «opencode-shell-guard»).
+
 `0.37.0` for `opencode-shell-guard`: opt enrolled projects into direct `class-graph` guidance and redirect unambiguous whole-project Kotlin/Java class searches (see «opencode-shell-guard»).
 
 `0.36.2` for `make-plan`: confirm owner answers that conflict with evidence, verify precedents for replacements, and require a fresh review after edits (see «Make plan»).
@@ -683,6 +685,12 @@ The shared skill verifies a pinned Harness² installation, runs the local creden
 **Opt-in class-graph guidance (`0.37.0`).** The profile-local `opencode-shell-guard.json` holds `classGraphRoots`. Add roots with the repeatable `--class-graph-root` flag or edit the list directly; edits apply on the next call. OpenCode's shell description suggests the bundled graph command at the closest enrolled root and in its subdirectories without requiring the skill. The hook refuses only standalone `rg` calls from that root with an explicit Kotlin or Java selector, a whole-word pattern, and an unambiguous declared class. It prints a runnable replacement. Fixed strings, narrow paths, compound commands, pipelines, and native grep keep their text-search behavior.
 
 *Measured on 2026-12-11:* the final code passed the isolated OpenCode 2.4.4 probe (n=21 assertion groups, including executing the replacement from a subdirectory) and the focused shell-guard suite (n=50 tests). Replay of the recorded `dgapp2` shell commands containing `rg` found no strict syntax matches and changed no decisions (n=2,562 commands). Of the graph optimizations tested on `dgapp2`, source-mask reuse reduced the no-cache median from 370.83 to 346.89 ms but increased median peak RSS from 122.88 to 132.56 MiB (n=7 paired runs). Warm-hit and incremental runs showed no clear wall-time gain (n=7 pairs per mode). No speed optimization was retained.
+
+**Automatic checkout discovery (`0.38.0`).** Shell-guard uses the nearest `.git` marker above or at the session directory. A worktree or submodule uses its own root. Guidance is available throughout that checkout; the refusal still requires the effective shell workdir to equal its root. The installer and plugin ignore the old profile file and the installer no longer accepts the enrollment flag.
+
+*Measured on 2026-12-11 in isolated OpenCode 2.4.4:* the previous version failed the first no-config case (n=1 baseline run). The updated plugin passed the live probe (n=22 cases), including running the suggested command in a real linked worktree, guidance from a subdirectory, an invalid legacy config, and a non-Git directory listed in that config.
+
+*Update in a running service (measured, n=1 run per variant):* replacing the files at the existing plugin path and reloading the configuration kept Bun's old class-graph hook module. Moving the new hook to `class-graph-hooks.mjs` gave Bun a new import path. The same service picked up automatic discovery after the reload and passed the probe (n=1 pre-update case and n=22 post-update cases).
 
 ## opencode-claude-rules
 

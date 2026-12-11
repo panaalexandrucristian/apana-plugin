@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
-import { declaresClass, registerClassGraph, symbolOf } from "../class-graph.mjs";
+import { declaresClass, registerClassGraph, symbolOf } from "../class-graph-hooks.mjs";
 import { directArgs } from "../rules.mjs";
-import { run } from "../shell-guard.mjs";
 
 const strict = "rg -nw -g '*.kt' SampleClass";
 const hasRg = spawnSync("rg", ["--version"]).status === 0;
@@ -17,13 +16,14 @@ function fixture(t) {
   const root = join(home, "project's root");
   const other = `${root}-other`;
   const child = join(root, "nested");
-  const config = join(home, "opencode-shell-guard.json");
   for (const dir of [child, other]) mkdirSync(dir, { recursive: true });
+  mkdirSync(join(root, ".git"));
   writeFileSync(join(root, "SampleClass.kt"), "class SampleClass\nclass User(val item: SampleClass)\n");
   writeFileSync(join(child, "SampleClass.java"), "class SampleClass {}\n");
+  writeFileSync(join(other, "SampleClass.kt"), "class SampleClass\n");
   // Keep the nested declaration out of the parent's graph, as in a separately ignored checkout.
   writeFileSync(join(root, ".ignore"), "nested/\n");
-  return { home, root, other, child, config };
+  return { home, root, other, child };
 }
 
 it("recognizes only complete, static whole-word Kotlin/Java shell searches", () => {
@@ -47,30 +47,6 @@ it("recognizes only complete, static whole-word Kotlin/Java shell searches", () 
   ]) assert.equal(symbolOf(directArgs(command)), null, command);
 });
 
-it("enrolls canonical roots additively, with read-only check and dry run", (t) => {
-  const { home, root, other, config } = fixture(t);
-  const alias = join(home, "alias");
-  symlinkSync(root, alias);
-  const install = (...args) => run(["--config-dir", home, ...args]);
-  writeFileSync(config, '{"classGraphRoots": [], "ownerField": {"value": true}}\n');
-  const before = readFileSync(config, "utf8");
-  assert.match(install("--dry-run", "--class-graph-root", alias).output, /enroll/);
-  assert.match(install("--check", "--class-graph-root", alias).output, /not enrolled/);
-  assert.equal(readFileSync(config, "utf8"), before);
-  assert.equal(existsSync(join(home, "plugins")), false);
-  assert.equal(install("--class-graph-root", alias, "--class-graph-root", root, "--class-graph-root", other).code, 0);
-  const enrolled = readFileSync(config, "utf8");
-  assert.deepEqual(JSON.parse(enrolled), { classGraphRoots: [root, other], ownerField: { value: true } });
-  assert.match(install("--class-graph-root", alias).output, /nothing to change/);
-  install();
-  assert.equal(readFileSync(config, "utf8"), enrolled);
-  assert.equal(install("--class-graph-root", ".").code, 1);
-  assert.equal(readFileSync(config, "utf8"), enrolled);
-  writeFileSync(config, '{"classGraphRoots": [true]}\n');
-  assert.match(install("--class-graph-root", other).output, /nothing was changed/);
-  assert.equal(readFileSync(config, "utf8"), '{"classGraphRoots": [true]}\n');
-});
-
 it("requires a declaration the graph CLI can resolve uniquely", { skip: !hasRg }, async (t) => {
   const { root, child } = fixture(t);
   assert.equal(await declaresClass(root, "SampleClass"), true);
@@ -81,13 +57,15 @@ it("requires a declaration the graph CLI can resolve uniquely", { skip: !hasRg }
   assert.equal(await declaresClass(root, "SampleClass"), false);
 });
 
-it("intersects session, workdir and full command; applies profile edits to both hooks", { skip: !hasRg }, async (t) => {
-  const { home, root, other, child, config } = fixture(t);
+it("discovers the session's checkout without a profile and guards only eligible commands at its root", { skip: !hasRg }, async (t) => {
+  const { home, root, other, child } = fixture(t);
   const shadow = join(child, "shadow");
+  const alias = join(home, "alias");
+  symlinkSync(root, alias);
   mkdirSync(shadow);
   writeFileSync(join(shadow, "SampleClass"), "text, not a source file\n");
   writeFileSync(join(shadow, "Local.kt"), "class Local(val sample: SampleClass)\n");
-  const sessions = { root, other, child };
+  const sessions = { root, other, child, shadow, alias };
   const hooks = new Map();
   const hook = async (name, cb) => {
     hooks.set(name, cb);
@@ -97,7 +75,7 @@ it("intersects session, workdir and full command; applies profile edits to both 
     session: { hook, get: async ({ sessionID }) => ({ location: { directory: sessions[sessionID] } }) },
     tool: { hook },
     permission: { hook },
-  }, home, directArgs);
+  }, directArgs);
   t.after(dispose);
   const description = async (sessionID) => {
     const tools = { shell: { description: "Shell" }, grep: { description: "Native grep" } };
@@ -113,12 +91,12 @@ it("intersects session, workdir and full command; applies profile edits to both 
     await hooks.get("execute.after")({ sessionID, id, tool });
     return event;
   };
-  assert.equal(await description("root"), "Shell");
-  writeFileSync(config, JSON.stringify({ classGraphRoots: [join(home, "unavailable"), root] }));
-  sessions.shadow = shadow;
+  assert.match(await description("root"), /For Kotlin\/Java class relationships/);
+  assert.equal(await description("alias"), await description("root"));
+  assert.equal(await description("missing"), "Shell");
   const childDescription = await description("shadow");
-  assert.match(childDescription, /This guidance also applies in subdirectories/);
   const childCommand = /run `([^`]+)`/.exec(childDescription)[1].replace("ClassName", "SampleClass");
+  assert.match(childCommand, /^\(cd /);
   const execute = (command, cwd) => spawnSync("/bin/bash", ["-c", command], {
     cwd, encoding: "utf8", env: { ...process.env, FIND_USAGES_CACHE_DIR: join(home, "graph-cache") },
   });
@@ -141,6 +119,8 @@ it("intersects session, workdir and full command; applies profile edits to both 
   }
   assert.equal((await attempt("child", undefined, strict)).effect, "allow");
   assert.equal((await attempt("child", "..", strict)).effect, "deny");
+  assert.equal((await attempt("alias", undefined, strict)).effect, "deny");
+  assert.equal((await attempt("other", undefined, strict)).effect, "allow");
   assert.equal((await attempt("root", root, strict, "grep")).effect, "allow");
   const refused = await attempt("root", undefined, strict);
   assert.match(refused.message, /--up 2 --down 0/);
@@ -149,17 +129,17 @@ it("intersects session, workdir and full command; applies profile edits to both 
   assert.equal(executed.status, 0, executed.stderr);
   assert.match(executed.stdout, /User/);
 
-  await Promise.all(Object.keys(sessions).map((sessionID) =>
+  await Promise.all(["other", "root", "child"].map((sessionID) =>
     hooks.get("execute.before")({ sessionID, id: "same", tool: "shell", input: { workdir: root, command: strict } })));
   for (const sessionID of ["other", "root", "child"]) {
     const event = { sessionID, action: "shell", effect: "allow", source: { id: "same", type: "tool" } };
     await hooks.get("evaluate")(event);
     assert.equal(event.effect, sessionID === "other" ? "allow" : "deny");
   }
-  writeFileSync(config, JSON.stringify({ classGraphRoots: [root, child] }));
+  // A nested checkout has its own root, even when .git is a file pointing elsewhere.
+  writeFileSync(join(child, ".git"), `gitdir: ${join(root, ".git", "worktrees", "nested")}\n`);
+  assert.doesNotMatch(await description("child"), /\(cd /);
   assert.equal((await attempt("child", "..", strict)).effect, "allow");
   assert.equal((await attempt("child", undefined, "rg -w -t java SampleClass")).effect, "deny");
-  writeFileSync(config, "{");
-  assert.equal(await description("root"), "Shell");
-  assert.equal((await attempt("root", undefined, strict)).effect, "allow");
+  assert.equal((await attempt("root", child, "rg -w -t java SampleClass")).effect, "allow");
 });
