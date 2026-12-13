@@ -11,6 +11,8 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.39.0` for the OpenCode `/connect-openrouter` and `/disconnect-openrouter` commands and the `openrouter-connector` skill (see «OpenCode»).
+
 `0.38.0` for `opencode-shell-guard`: detect each session's Git checkout automatically for class-graph guidance (see «opencode-shell-guard»).
 
 `0.37.0` for `opencode-shell-guard`: opt enrolled projects into direct `class-graph` guidance and redirect unambiguous whole-project Kotlin/Java class searches (see «opencode-shell-guard»).
@@ -557,6 +559,8 @@ Tests: `private/make-plan/test/skill.test.mjs` (9), `private/opencode/test/make-
 **Measured on 2026-12-11.** On the ratified change, the focused suites passed all 111 tests and `npm test` passed all 1,581 tests (n=1 run each). In a comparison on historical plan folders (n=56), legacy diagnostics were identical for 48; for the other 8, the first missing review round was reported at a different position. None of those folders passed strict review verification. The Nova example was walked through from the skill instructions; no live model run exercised the changed owner exchange.
 
 ## OpenCode
+
+**Connect OpenRouter (0.39.0, 2026-12-13).** `/connect-openrouter` (TUI part, `private/opencode/connect-openrouter-tui.mjs`) asks for a name, a model (searched in the public OpenRouter models list), an upstream provider (public endpoints list with prices, or none) and a key, and the server part (`connect-openrouter-server.mjs`) writes one provider `or-<slug>` with one model into the global OpenCode config, so `/models` does not list the OpenRouter catalog. The key goes to OpenCode's credential store as integration `or-<slug>`, not to the config; the key prompt shows what is typed, as `/connect` does. `/disconnect-openrouter` removes the entry and the credential. The skill `openrouter-connector` is the manual path. Verified by the building council (isolated OpenCode 2.4.4, fake key, n=1 run each): 26 unit tests of the new module; `npm test` 1611 of 1611; the dialog flow under a pty, the resulting entry, `models` listing one `or-<slug>` line and no `openrouter/` line, and disconnect leaving no entry and no credential. After the file-mode fix only the unit tests and `npm test` were re-run, not the pty. NOT verified: a real chat through the connector with the stored key, that OpenRouter honours `body.provider`, that ids with `:nitro` or `:floor` pass through, how the dialogs look in a real session.
 
 `0.15.0` (2026-11-16) puts the skills and modes that Claude Code and OpenCode share on OpenCode **2.3.0** (the V2 plugin API; V1 and other versions are not covered). Owner decisions: what manages Claude Code itself stays in Claude Code (`claude-copilot`, `claude-openai`, `improve-skill`, `install-claude-auto`, the four `uninstall-claude-*` and `update-sessions`: none is registered on OpenCode, and a test fails until every new `skills/` directory is classified in `private/opencode/catalog.mjs`); scope and Jev are separate modes (the second is refused, nothing changes); the version was bumped at implementation, and the owner authorized release on 2026-11-17.
 

@@ -13,5 +13,11 @@ export default {
     } catch {
       console.warn("[apana] the Make plan command is unavailable in this terminal");
     }
+    try {
+      const { setupConnectOpenRouterTui } = await import("./private/opencode/connect-openrouter-tui.mjs");
+      setupConnectOpenRouterTui(context);
+    } catch {
+      console.warn("[apana] the Connect OpenRouter commands are unavailable in this terminal");
+    }
   },
 };

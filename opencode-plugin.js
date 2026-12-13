@@ -33,10 +33,18 @@ export default {
     } catch {
       console.warn("[apana] Make plan is unavailable");
     }
+    let connectOpenRouter;
+    try {
+      const { setupConnectOpenRouter } = await import("./private/opencode/connect-openrouter-server.mjs");
+      connectOpenRouter = await setupConnectOpenRouter(ctx, process.env);
+    } catch {
+      console.warn("[apana] Connect OpenRouter is unavailable");
+    }
     return async () => {
       apana.dispose();
       await advisor?.dispose();
       await makePlan?.dispose();
+      await connectOpenRouter?.dispose();
     };
   },
 };

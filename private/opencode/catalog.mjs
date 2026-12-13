@@ -11,7 +11,7 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const OPENCODE_SKILLS = Object.freeze([
   "android-emulator-tuning", "android-navigate", "android-ui-step", "class-graph", "compact-handoff", "compact-session",
   "explica-clar", "install-opencode-auto", "install-opencode-plugin", "jev-decision-loop", "logic-test-debug", "make-plan", "opencode-claude-mem", "opencode-claude-rules", "opencode-plugin-skills-sync", "opencode-rust-read", "opencode-setup", "opencode-shell-guard", "opencode-tool-mask",
-  "pr-convention-check", "review-diff", "review-plan", "uninstall-opencode-auto", "variant-check",
+  "openrouter-connector", "pr-convention-check", "review-diff", "review-plan", "uninstall-opencode-auto", "variant-check",
 ]);
 
 /** Skills that manage Claude Code itself (launchers, wrappers, its transcripts and sessions). They are never registered here. */
