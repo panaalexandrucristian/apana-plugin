@@ -371,7 +371,7 @@ function newFileState() {
 /** One bounded content search. Returns { states, failure } where states maps absolute path to its provisional state. */
 async function searchBatch(run, batch, input) {
   const states = new Map(batch.map((entry) => [entry.absolute, newFileState()]));
-  const args = ["--no-config", "--json", "--no-follow", "-j", "1", ...(input.literal ? ["--fixed-strings"] : []), ...(input.caseSensitive === false ? ["--ignore-case"] : []), "--", input.pattern, ...batch.map((entry) => entry.absolute)];
+  const args = ["--no-config", "--json", "--no-follow", "--no-mmap", "-j", "1", ...(input.literal ? ["--fixed-strings"] : []), ...(input.caseSensitive === false ? ["--ignore-case"] : []), "--", input.pattern, ...batch.map((entry) => entry.absolute)];
   let pending = [];
   let size = 0;
   let summary = false;

@@ -342,8 +342,8 @@ describe("what reaches ripgrep", () => {
     assert.equal(f.discovery()[0].cwd, f.root);
     const [content] = f.content();
     assert.equal(content.cwd, join(f.root, "src"));
-    assert.deepEqual(content.args.slice(0, 9), ["--no-config", "--json", "--no-follow", "-j", "1", "--fixed-strings", "--ignore-case", "--", "firstMatch"]);
-    assert.ok(content.args.slice(9).every((p) => p.startsWith(f.root)));
+    assert.deepEqual(content.args.slice(0, 10), ["--no-config", "--json", "--no-follow", "--no-mmap", "-j", "1", "--fixed-strings", "--ignore-case", "--", "firstMatch"]);
+    assert.ok(content.args.slice(10).every((p) => p.startsWith(f.root)));
   });
   it("runs a second discovery with the include glob placed before the .git glob, and intersects", async () => {
     const f = await build({ files: FILES });
@@ -388,7 +388,7 @@ describe("binary and malformed streams", () => {
   const late = `${"needle\n".repeat(40_000)}\0tail\n`;
   it("never returns a late-NUL binary file even with many early matches, and the text file still wins", async () => {
     const f = await build({ files: { "a-late.bin": late, "b.txt": "needle\n" } });
-    const direct = spawnSync(REAL_RG, ["--no-config", "--json", "-j", "1", "--", "needle", join(f.root, "a-late.bin")], { encoding: "utf8", maxBuffer: 1 << 28 });
+    const direct = spawnSync(REAL_RG, ["--no-config", "--json", "--no-mmap", "-j", "1", "--", "needle", join(f.root, "a-late.bin")], { encoding: "utf8", maxBuffer: 1 << 28 });
     const endRecord = direct.stdout.split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((r) => r.type === "end");
     assert.ok(Number.isInteger(endRecord.data.binary_offset), "the fixture really is classified binary late");
     const result = await f.run({ pattern: "needle", limit: 1, context: 0 });
