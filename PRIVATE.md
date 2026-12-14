@@ -11,7 +11,7 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
-`0.39.0` for the OpenCode `/connect-openrouter` and `/disconnect-openrouter` commands and the `openrouter-connector` skill (see «OpenCode»).
+`0.39.0` for the OpenCode `/connect-openrouter` and `/disconnect-openrouter` commands and the `openrouter-connector` skill (see «OpenCode»). `0.40.0` for `limit.context` written by `/connect-openrouter` (see «OpenCode»). `0.41.0` for the opt-in `search_read` tool (see «OpenCode»).
 
 `0.38.0` for `opencode-shell-guard`: detect each session's Git checkout automatically for class-graph guidance (see «opencode-shell-guard»).
 
@@ -617,6 +617,10 @@ The shared skill verifies a pinned Harness² installation, runs the local creden
 **Measured on 2026-11-22:** on one public bookkeeping task (n=1), GPT‑6.2 Sol generated and graded the deliverables through the installed OpenCode, while Gemini 4 Hydrogen through GitHub Copilot proposed changes at medium effort. The first judging attempt was interrupted and resumed from saved rubric results. The final and baseline scores both measured 34/88 weighted points; the final passed 24/35 criteria, the baseline 23/35. This verifies the workflow, not a quality improvement. The bundled patch applied to a clean upstream checkout (n=1); its setup preview omitted OpenCode and Bun, and the local JobBench adapter tests passed (measured, n=20 tests).
 
 **Release verification** (measured, n=1 run per suite): `npm test` passed all 1,291 tests; the OpenCode runtime suite passed all 18 and the Harness² installer suite passed all 8. The launcher suite passed. The OpenAI integration suite reported 21 tests with one skipped.
+
+**Connect OpenRouter writes the context window (0.40.0, 2026-12-14).** `/connect-openrouter` writes `limit.context` on the model: the `context_length` of the pinned upstream endpoint, or the largest `context_length` among the model's endpoints without a pin; nothing is written when OpenRouter gives none, and the confirmation dialog says «not set (unknown)». The upstream list and the summary show the context. Tests: `connect-openrouter.test.mjs` 28 passed (measured, n=1).
+
+**`search_read` (0.41.0, 2026-12-14).** An opt-in tool, off unless `APANA_SEARCH_READ=1` and `OPENCODE_FLAGS=-machines` (without the flag it does not register and says nothing in the server log; found by running it, n=1). It is a bounded `rg` search that returns numbered excerpts in one call, built from the specification a council agreed (names and budgets are estimates, not measured optima). Files come from `rg --files` (ignore rules, `.git` and `.env*` except `.env.example` excluded) and are searched in small batches; a match counts only after the file's `end` record shows it is not binary. It registers through `ctx.tool.transform` with `permission: "grep"`, asks the `read` permission before opening a file, and refuses to register when it cannot show it runs locally in one project. Residual risk: a local race on replacing an ancestor directory, because Node has no `openat`. Checked on OpenCode 2.4.4 (measured, n=1 each): the tool is absent by default, offered when enabled, returns a project file and never `.env`; with `permission.grep: deny` neither it nor the built-in `grep` is offered. Not checked live: the case with `grep` allowed and `read` denied (covered only by tests with a fake context), the A/B benchmark (the patch for `run-ab.mjs` is not applied). Tests: `search-read.test.mjs` 57 passed; `npm test` run alone 1,668 passed before the second commit and 1,670 after it, 0 failed, 0 skipped (measured, n=1 each).
 
 ## opencode-auto
 

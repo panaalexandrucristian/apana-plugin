@@ -40,11 +40,23 @@ export default {
     } catch {
       console.warn("[apana] Connect OpenRouter is unavailable");
     }
+    // search_read is opt-in (APANA_SEARCH_READ=1) and stands apart from setupApana: its failure undoes only itself.
+    let searchRead;
+    try {
+      const { setupSearchRead } = await import("./private/opencode/search-read.mjs");
+      searchRead = await setupSearchRead(ctx, process.env);
+    } catch {
+      console.warn("[apana] search_read is unavailable");
+    }
     return async () => {
-      apana.dispose();
-      await advisor?.dispose();
-      await makePlan?.dispose();
-      await connectOpenRouter?.dispose();
+      try {
+        apana.dispose();
+        await advisor?.dispose();
+        await makePlan?.dispose();
+        await connectOpenRouter?.dispose();
+      } finally {
+        await searchRead?.dispose();
+      }
     };
   },
 };

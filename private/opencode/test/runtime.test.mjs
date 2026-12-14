@@ -374,6 +374,39 @@ describe("on a real OpenCode 2.4.x", { skip: reason, timeout: 600000 }, () => {
     assert.match(results[4], /"name": "apana-plugin"/);
   });
 
+  it("search_read: absent by default; with APANA_SEARCH_READ=1 it finds a project file, never .env", { timeout: 180000 }, async () => {
+    const toolNames = (request) => request.body.tools.map(({ function: tool }) => tool.name);
+    const off = await start({});
+    await off.prompt(await off.session(), "SEARCH_READ_OFF");
+    await settle(off, 1);
+    assert.ok(!toolNames(off.mainRequests()[0]).includes("search_read"));
+
+    const rt = await start({ env: { APANA_SEARCH_READ: "1", OPENCODE_FLAGS: "-machines" }, script: [{ name: "search_read", args: { pattern: "needle_value", context: 0 } }] });
+    writeFileSync(join(rt.ws, "visible.txt"), "a needle_value here\n");
+    writeFileSync(join(rt.ws, ".env"), "SECRET=needle_value\n");
+    await rt.prompt(await rt.session(), "SEARCH_READ_ON");
+    await settle(rt, 2);
+    const [first, second] = rt.mainRequests();
+    assert.ok(toolNames(first).includes("search_read"), "the tool is offered");
+    const result = toolResults(second).at(-1) ?? "";
+    assert.match(result, /visible\.txt/);
+    assert.doesNotMatch(result, /SECRET|\.env/);
+  });
+
+  it("search_read: a denied grep permission withholds the tool from the model, as for the built-in grep", { timeout: 180000 }, async () => {
+    const rt = await start({ env: { APANA_SEARCH_READ: "1", OPENCODE_FLAGS: "-machines" }, script: [{ name: "search_read", args: { pattern: "needle_value", context: 0 } }] });
+    const file = join(rt.dir, "config/opencode/opencode.jsonc");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), permission: { grep: "deny" } }, null, 2));
+    await rt.restart();
+    await rt.ready();
+    writeFileSync(join(rt.ws, "visible.txt"), "a needle_value here\n");
+    await rt.prompt(await rt.session(), "SEARCH_READ_DENIED");
+    await settle(rt, 2);
+    const names = rt.mainRequests()[0].body.tools.map(({ function: tool }) => tool.name);
+    assert.ok(!names.includes("search_read") && !names.includes("grep"), names.join(","));
+    assert.doesNotMatch(toolResults(rt.mainRequests()[1]).at(-1) ?? "", /visible\.txt/);
+  });
+
   it("Jev decision loop: checks the end of a turn once", { timeout: 120000 }, async () => {
     const rt = await start({});
     const session = await rt.session();

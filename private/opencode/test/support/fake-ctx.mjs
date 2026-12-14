@@ -15,7 +15,7 @@ export const tempDir = (prefix = "apana-oc-") => {
   return dir;
 };
 
-export function fakeCtx({ directory = tempDir("apana-ws-"), directories = {}, skills = [], failAt = null, missing = [], storage = new Map(), sessions: initialSessions = {}, models = [] } = {}) {
+export function fakeCtx({ directory = tempDir("apana-ws-"), project, directories = {}, skills = [], failAt = null, missing = [], storage = new Map(), sessions: initialSessions = {}, models = [] } = {}) {
   const hooks = new Map();
   const disposed = [];
   const registry = new Map(skills.map((skill) => [skill.id, { ...skill }]));
@@ -26,6 +26,9 @@ export function fakeCtx({ directory = tempDir("apana-ws-"), directories = {}, sk
   const state = { context: [], compactError: null, contextError: null, createError: null, updateError: null, promptError: null, interruptResult: { interrupted: true }, interruptEvent: true };
   const sessions = new Map(Object.entries(initialSessions).map(([id, session]) => [id, { id, ...structuredClone(session) }]));
   const subscribers = new Set();
+  // Tools registered through tool.transform, by name; `permission` records every assert and lets a test answer it (throw to deny).
+  const tools = new Map();
+  const permission = { calls: [], handler: async () => {} };
   let created = 0;
   /** Delivers an OpenCode event to every subscription that asked for its type. */
   const emit = (event) => {
@@ -139,7 +142,22 @@ export function fakeCtx({ directory = tempDir("apana-ws-"), directories = {}, sk
       },
     },
     tool: {
-      transform: async () => registration("tool.transform"),
+      transform: async (callback) => {
+        guard("tool.transform");
+        const added = [];
+        callback?.({
+          list: () => [...tools.values()],
+          get: (name) => tools.get(name),
+          add: (tool) => {
+            tools.set(tool.name, tool);
+            added.push(tool.name);
+          },
+          update: () => {},
+          remove: (name) => tools.delete(name),
+          namespace: () => {},
+        });
+        return registration("tool.transform", () => added.forEach((name) => tools.delete(name)));
+      },
       hook: async (name, callback) => {
         guard(`tool.hook:${name}`);
         const key = `tool.${name}`;
@@ -148,7 +166,14 @@ export function fakeCtx({ directory = tempDir("apana-ws-"), directories = {}, sk
         return registration(`tool.hook:${name}`, () => hooks.set(key, hooks.get(key).filter((f) => f !== callback)));
       },
     },
-    location: { directory },
+    location: { directory, project: { id: "prj_test", directory: project ?? directory } },
+    permission: {
+      assert: async (input) => {
+        guard("permission.assert");
+        permission.calls.push(structuredClone(input));
+        await permission.handler(input, permission.calls.length);
+      },
+    },
     model: {
       list: async () => {
         guard("model.list");
@@ -194,7 +219,7 @@ export function fakeCtx({ directory = tempDir("apana-ws-"), directories = {}, sk
     for (const callback of hooks.get(name) ?? []) await callback(event);
     return event;
   };
-  return { ctx, storage, registry, commands, disposed, order, calls, state, directory, hooks, fire, sessions, emit, subscribers };
+  return { ctx, tools, permission, storage, registry, commands, disposed, order, calls, state, directory, hooks, fire, sessions, emit, subscribers };
 }
 
 /** A user message as the context hook sees it. */
