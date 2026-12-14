@@ -64,12 +64,12 @@ export function createConnector({ dir, now = () => new Date() }) {
     }
   }
 
-  async function save({ slug, name, modelID, tag, allowFallbacks }) {
+  async function save({ slug, name, modelID, tag, allowFallbacks, contextWindow }) {
     try {
       const pin = tag === undefined ? undefined : { tag, allowFallbacks: allowFallbacks === true };
       if (!validateSlug(slug)) return { ok: false, existed: false, message: "That name is not a valid slug." };
       const id = providerId(slug);
-      const entry = buildEntry({ slug, name, modelID, pin });
+      const entry = buildEntry({ slug, name, modelID, pin, contextWindow });
       const file = await choose(id);
       const existed = file.text !== "" && listProviders(file.text).some((p) => p.slug === slug);
       await write(file, upsertProvider(file.text, id, entry), id, entry);

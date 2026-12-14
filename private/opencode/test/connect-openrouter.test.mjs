@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  JsoncError, buildEntry, formatPrice, listProviders, onlyProviderChanged, parseEndpoints, parseModels, removeProvider, slugify, upsertProvider, validateSlug,
+  JsoncError, buildEntry, formatPrice, listProviders, onlyProviderChanged, parseEndpoints, parseModels, recommendedContext, removeProvider, slugify, upsertProvider, validateSlug,
 } from "../connect-openrouter.mjs";
 import { configDir, createConnector } from "../connect-openrouter-server.mjs";
 import { setupConnectOpenRouterTui } from "../connect-openrouter-tui.mjs";
@@ -28,6 +28,11 @@ describe("slugs and entries", () => {
     assert.equal(slugify("---"), "");
     assert.equal(slugify("x".repeat(40)), "x".repeat(31));
     assert.equal(slugify(undefined), "");
+  });
+  it("writes limit.context only for a valid known context window", () => {
+    assert.deepEqual(buildEntry({ slug: "g", name: "G", modelID: "a/b", contextWindow: 400000 }).models.g.limit, { context: 400000 });
+    assert.equal("limit" in buildEntry({ slug: "g", name: "G", modelID: "a/b" }).models.g, false);
+    for (const bad of [0, -1, 1.5, "400000", null, NaN]) assert.throws(() => buildEntry({ slug: "g", modelID: "a/b", contextWindow: bad }), String(bad));
   });
   it("builds one model entry, with a pin only when asked, and never a key, env or apiKey", () => {
     const plain = buildEntry({ slug: "g", name: "GLM", modelID: "z-ai/glm-4.6" });
@@ -61,6 +66,17 @@ describe("public API parsing", () => {
     assert.equal(rows[0].quantization, "fp4");
     assert.equal(formatPrice(rows[0].input), "0.400");
     assert.throws(() => parseEndpoints({ data: {} }));
+  });
+  it("recommends the context window of the pinned endpoint, else the largest one, else nothing", () => {
+    const rows = parseEndpoints(ENDPOINTS);
+    assert.equal(rows.find((r) => r.tag === "z-ai/fp4").context, 65536);
+    assert.equal(rows.find((r) => r.tag === "NoPrice")?.context ?? null, null);
+    assert.equal(recommendedContext(rows, "z-ai/fp4"), 65536);
+    assert.equal(recommendedContext(rows, "deepinfra/fp4"), 131072);
+    assert.equal(recommendedContext(rows, null), 131072);
+    assert.equal(recommendedContext(rows, "NoPrice"), undefined);
+    assert.equal(recommendedContext(rows, "unknown-tag"), undefined);
+    assert.equal(recommendedContext([], null), undefined);
   });
   it("matches skills/openrouter-connector/scripts/endpoints.py on the same fixture", () => {
     const script = join(here, "..", "..", "..", "skills", "openrouter-connector", "scripts");
@@ -158,13 +174,14 @@ describe("server part", () => {
       writeFileSync(join(dir, "opencode.jsonc"), jsonc);
       writeFileSync(join(dir, "opencode.json"), json);
       const connector = createConnector({ dir, now: clock });
-      const result = await connector.save({ slug: "g", name: "GLM", modelID: "z-ai/glm-4.6", tag: "deepinfra/fp4", allowFallbacks: false });
+      const result = await connector.save({ slug: "g", name: "GLM", modelID: "z-ai/glm-4.6", tag: "deepinfra/fp4", allowFallbacks: false, contextWindow: 131072 });
       assert.equal(result.existed, true);
       assert.equal(readFileSync(join(dir, "opencode.jsonc"), "utf8"), jsonc);
       assert.equal(readFileSync(join(dir, "opencode.json.bak-openrouter-connector-20261213T102030"), "utf8"), json);
       const saved = JSON.parse(readFileSync(join(dir, "opencode.json"), "utf8"));
       assert.deepEqual(Object.keys(saved.providers), ["or-g"]);
       assert.deepEqual(saved.providers["or-g"].models.g.body.provider, { only: ["deepinfra/fp4"], allow_fallbacks: false });
+      assert.deepEqual(saved.providers["or-g"].models.g.limit, { context: 131072 });
       assert.deepEqual((await connector.list()).providers.map((p) => p.slug), ["g"]);
       assert.equal((await connector.remove({ slug: "g" })).ok, true);
       assert.deepEqual((await connector.list()).providers, []);
@@ -257,7 +274,7 @@ describe("tui part", () => {
   it("runs the pinned flow, stores the key only through connect.key and leaks it nowhere", async () => {
     const { connect, seen } = terminal({ prompts: ["GLM Flash", CANARY], selects: HAPPY });
     await connect.run();
-    assert.deepEqual(seen.rpc, [["save", { slug: "glm-flash", name: "GLM Flash", modelID: "z-ai/glm-4.6", tag: "deepinfra/fp4", allowFallbacks: false }]]);
+    assert.deepEqual(seen.rpc, [["save", { slug: "glm-flash", name: "GLM Flash", modelID: "z-ai/glm-4.6", tag: "deepinfra/fp4", allowFallbacks: false, contextWindow: 131072 }]]);
     assert.deepEqual(seen.keys, [{ integrationID: "or-glm-flash", location: { directory: "/p" }, key: CANARY, label: "or-glm-flash" }]);
     assert.equal(seen.reloads, 1);
     assert.equal(everywhere(seen).includes(CANARY), false);
@@ -268,13 +285,13 @@ describe("tui part", () => {
     assert.match(fallbacks.options[1].description, /another provider/);
     const upstream = seen.dialogs.find((d) => d.title === "Upstream provider");
     assert.equal(upstream.options[0].title, "Any provider (no pin)");
-    assert.match(upstream.options[1].description, /fp4 · in 0\.400 · out 1\.600 · cache-read 0\.080 \$\/M tokens/);
+    assert.match(upstream.options[1].description, /fp4 · in 0\.400 · out 1\.600 · cache-read 0\.080 \$\/M tokens · context 131072/);
   });
   it("runs the unpinned flow without a fallbacks question, and falls back to credential.create", async () => {
     const { connect, seen } = terminal({ prompts: ["g", CANARY], selects: { ...HAPPY, "Upstream provider": null }, keyless: true });
     await connect.run();
     assert.equal(seen.dialogs.some((d) => d.title.startsWith("Allow fallbacks")), false);
-    assert.deepEqual(seen.rpc, [["save", { slug: "g", name: "g", modelID: "z-ai/glm-4.6" }]]);
+    assert.deepEqual(seen.rpc, [["save", { slug: "g", name: "g", modelID: "z-ai/glm-4.6", contextWindow: 131072 }]]);
     assert.deepEqual(seen.keys, [{ integrationID: "or-g", label: "or-g", value: { type: "key", key: CANARY } }]);
   });
   it("searches models by id and name, capped", async () => {

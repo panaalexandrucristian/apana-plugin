@@ -10,7 +10,7 @@ export const connectOpenRouterRPC = {
       output: object({ providers: { type: "array", items: object({ slug: text, name: text, modelID: text }) } }),
     },
     save: {
-      input: object({ slug: text, name: text, modelID: text, tag: text, allowFallbacks: { type: "boolean" } }, ["slug", "name", "modelID"]),
+      input: object({ slug: text, name: text, modelID: text, tag: text, allowFallbacks: { type: "boolean" }, contextWindow: { type: "integer" } }, ["slug", "name", "modelID"]),
       output: object({ ok: { type: "boolean" }, message: text, existed: { type: "boolean" } }),
     },
     remove: {

@@ -40,9 +40,11 @@ The plugin's TUI part adds `/connect-openrouter` and `/disconnect-openrouter`: a
   "env": ["OPENROUTER_KEY_<SLUG>"],
   "package": "@opencode/ai/providers/openrouter",
   "settings": { "apiKey": "{env:OPENROUTER_KEY_<SLUG>}" },
-  "models": { "<slug>": { "modelID": "<openrouter id>" } }
+  "models": { "<slug>": { "modelID": "<openrouter id>", "limit": { "context": <context window> } } }
 }
 ```
+
+   `limit.context` is the context window of the model. OpenCode uses a default (200000 seen for a connector without it), so set it from `https://openrouter.ai/api/v1/models/<id>/endpoints`: `context_length` of the pinned endpoint, or the largest one of the endpoints when there is no pin. If the API gives none, leave `limit` out and say so. `/connect-openrouter` does this by itself.
 
    Show the exact text or diff and get the user's confirmation before writing. After writing, re-read the file, diff it against the backup, and check that only that entry changed and braces and commas look valid. Report that; do not say OpenCode accepted it.
 

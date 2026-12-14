@@ -13,7 +13,8 @@
      "completion": "0.0000016",
      "input_cache_read": "0.00000008",
      "discount": 0
-    }
+    },
+    "context_length": 131072
    },
    {
     "name": "DeepInfra | z-ai/glm-4.6",
@@ -25,7 +26,8 @@
      "completion": "0.000002",
      "input_cache_read": "0.0000001",
      "discount": 0
-    }
+    },
+    "context_length": 131072
    },
    {
     "name": "Z.AI | z-ai/glm-4.6",
@@ -37,12 +39,14 @@
      "completion": "0.0000022",
      "input_cache_read": "0.00000011",
      "discount": 0
-    }
+    },
+    "context_length": 65536
    },
    {
     "provider_name": "NoPrice",
     "quantization": null,
-    "pricing": {}
+    "pricing": {},
+    "context_length": null
    }
   ]
  }

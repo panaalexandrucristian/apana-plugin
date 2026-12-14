@@ -1,5 +1,5 @@
 import { connectOpenRouterRPC } from "./connect-openrouter-rpc.mjs";
-import { formatPrice, parseEndpoints, parseModels, slugify } from "./connect-openrouter.mjs";
+import { formatPrice, parseEndpoints, parseModels, recommendedContext, slugify } from "./connect-openrouter.mjs";
 
 const API = "https://openrouter.ai/api/v1/models";
 const MAX_RESULTS = 80;
@@ -98,7 +98,7 @@ export function setupConnectOpenRouterTui(context, { fetch: fetchJson = globalTh
           { title: "Any provider (no pin)", value: null, description: "OpenRouter chooses the upstream provider per request" },
           ...rows.map((r) => ({
             title: r.tag, value: r.tag,
-            description: `${r.quantization} · in ${formatPrice(r.input)} · out ${formatPrice(r.output)} · cache-read ${formatPrice(r.cacheRead)} $/M tokens`,
+            description: `${r.quantization} · in ${formatPrice(r.input)} · out ${formatPrice(r.output)} · cache-read ${formatPrice(r.cacheRead)} $/M tokens · context ${r.context === null ? "-" : r.context}`,
           })),
         ],
       });
@@ -114,10 +114,11 @@ export function setupConnectOpenRouterTui(context, { fetch: fetchJson = globalTh
         });
         if (allowFallbacks === undefined) return;
       }
-      const summary = `or-${slug}/${slug} -> ${modelID}, ${tag === null ? "any upstream provider" : `only ${tag}, fallbacks ${allowFallbacks ? "allowed" : "not allowed"}`}`;
+      const contextWindow = recommendedContext(rows, tag);
+      const summary = `or-${slug}/${slug} -> ${modelID}, context ${contextWindow === undefined ? "not set (unknown)" : contextWindow}, ${tag === null ? "any upstream provider" : `only ${tag}, fallbacks ${allowFallbacks ? "allowed" : "not allowed"}`}`;
       if (!(await context.ui.dialog.confirm({ title: "Write the config entry?", message: summary, label: { confirm: "Write", cancel: "Cancel" } }))) return;
 
-      const saved = await rpc("save", { slug, name: typed.trim(), modelID, ...(tag === null ? {} : { tag, allowFallbacks }) });
+      const saved = await rpc("save", { slug, name: typed.trim(), modelID, ...(tag === null ? {} : { tag, allowFallbacks }), ...(contextWindow === undefined ? {} : { contextWindow }) });
       if (!saved.ok) return notify(saved.message, "error");
       const seen = await reload();
 

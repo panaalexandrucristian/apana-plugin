@@ -16,11 +16,15 @@ export function slugify(name) {
   return validateSlug(slug) ? slug : "";
 }
 
-/** The provider entry: one model, the pin only when a tag is given. No key, no env, no settings.apiKey. */
-export function buildEntry({ slug, name, modelID, pin }) {
+/** The provider entry: one model, the pin only when a tag is given, `limit.context` only when the context window is known. No key, no env, no settings.apiKey. */
+export function buildEntry({ slug, name, modelID, pin, contextWindow }) {
   if (!validateSlug(slug)) throw new Error("invalid slug");
   if (typeof modelID !== "string" || !MODEL_ID_PATTERN.test(modelID)) throw new Error("invalid model id");
   const model = { modelID };
+  if (contextWindow !== undefined) {
+    if (!Number.isSafeInteger(contextWindow) || contextWindow < 1) throw new Error("invalid context window");
+    model.limit = { context: contextWindow };
+  }
   if (pin !== undefined) {
     if (typeof pin?.tag !== "string" || !TAG_PATTERN.test(pin.tag) || typeof pin.allowFallbacks !== "boolean") throw new Error("invalid pin");
     model.body = { provider: { only: [pin.tag], allow_fallbacks: pin.allowFallbacks } };
@@ -38,6 +42,11 @@ const perMillion = (value) => {
   const number = typeof value === "string" || typeof value === "number" ? Number(value) : NaN;
   return value === "" || value === null || !Number.isFinite(number) ? null : number * 1e6;
 };
+/** The context window to write: that of the pinned endpoint, or, without a pin, the largest of the model's endpoints (OpenRouter routes a long prompt only to an endpoint that fits it). undefined when unknown. */
+export function recommendedContext(rows, tag) {
+  const known = (tag === null || tag === undefined ? rows : rows.filter((r) => r.tag === tag)).map((r) => r.context).filter((c) => c !== null);
+  return known.length ? Math.max(...known) : undefined;
+}
 export const formatPrice = (value) => (value === null ? "-" : value.toFixed(3));
 
 /** Endpoints of one model as skills/openrouter-connector/scripts/endpoints.py prints them: cheapest input first, `-` for a missing field. */
@@ -52,6 +61,7 @@ export function parseEndpoints(json) {
       input: perMillion(pricing.prompt),
       output: perMillion(pricing.completion),
       cacheRead: perMillion(pricing.input_cache_read),
+      context: Number.isSafeInteger(e.context_length) && e.context_length > 0 ? e.context_length : null,
     };
   });
   return rows.sort((a, b) => (a.input === null) - (b.input === null) || (a.input ?? 0) - (b.input ?? 0));
