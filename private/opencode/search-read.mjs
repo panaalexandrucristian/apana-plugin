@@ -1,5 +1,6 @@
 // search_read for OpenCode 2.4.x: one bounded call that searches file contents with ripgrep and returns the matching lines with nearby
-// context. Opt-in (APANA_SEARCH_READ=1), local project only, registered on its own (not through setupApana).
+// context. On unless APANA_SEARCH_READ=0, local files only, registered on its own (not through setupApana). A path outside the project
+// is searched too, after the native external_directory approval; inside the project the search runs from the project root.
 // Safety rules that every part below keeps: a match counts only when ripgrep reports a clean end (binary_offset null) for that file;
 // excluded names (.git, .env*) never reach the content search; no excerpt is opened before the native read approval.
 // The caps and timeouts are unmeasured estimates (n=0).
@@ -10,7 +11,8 @@ import path from "node:path";
 
 const TOOL = "search_read";
 const DESCRIPTION = "Search file contents and return matching lines with nearby context. Use grep for matches alone; read a single known file directly.";
-const LOCAL_ERROR = "search_read is limited to this local project. Use built-in grep/read for other paths.";
+const LOCAL_ERROR = "search_read searches local files only. Use built-in grep/read for other resources.";
+const UNSUPPORTED_ERROR = "search_read: the path is not a regular file or a directory";
 const MISSING_ERROR = "search_read: search path does not exist";
 const STOPPED_ERROR = "search_read was stopped.";
 const TIMEOUT_ERROR = "search_read: search timed out";
@@ -28,7 +30,7 @@ export const INPUT_SCHEMA = {
   type: "object", additionalProperties: false, required: ["pattern"],
   properties: {
     pattern: { type: "string", minLength: 1, maxLength: 1024, description: "Ripgrep regular expression or literal text." },
-    path: { type: "string", minLength: 1, maxLength: 4096, description: "Local project file or directory; defaults to the working directory." },
+    path: { type: "string", minLength: 1, maxLength: 4096, description: "Local file or directory; defaults to the working directory. A path outside the project asks the external_directory approval." },
     include: { type: "string", minLength: 1, maxLength: 512, description: "File glob, e.g. *.kt or *.{kt,java}." },
     literal: { type: "boolean", default: false },
     caseSensitive: { type: "boolean", default: true },
@@ -55,8 +57,8 @@ const isInside = (root, target) => {
 };
 const posix = (value) => value.split(path.sep).join("/");
 
-/** OPENCODE_FLAGS resolves `machines` to false only when the last mention is `-machines` and no positive `all` follows it. */
-export function machinesExplicitlyOff(flags) {
+/** OPENCODE_FLAGS may turn `machines` on: the last mention is positive, or a positive `all` is not followed by `-machines`. Unset, machines are off. */
+export function machinesEnabled(flags) {
   if (typeof flags !== "string") return false;
   let machines;
   let allAfter = false;
@@ -70,7 +72,7 @@ export function machinesExplicitlyOff(flags) {
       allAfter = false;
     } else if (name === "all" && !negative) allAfter = true;
   }
-  return machines === false && !allAfter;
+  return machines === true || allAfter;
 }
 
 /** Case-folded exclusions: any `.git` component, and any `.env` or `.env.*` basename except `.env.example`. */
@@ -89,6 +91,7 @@ function childEnvironment(env) {
   return copy;
 }
 
+/** `projectRoot` is undefined when the project is a filesystem root: nothing is then inside it. */
 function findRipgrep(env, projectRoot, childEnv) {
   for (const entry of String(env?.PATH ?? "").split(path.delimiter)) {
     if (!entry || !path.isAbsolute(entry)) continue;
@@ -98,7 +101,7 @@ function findRipgrep(env, projectRoot, childEnv) {
     } catch {
       continue;
     }
-    if (isInside(projectRoot, directory)) continue;
+    if (projectRoot !== undefined && isInside(projectRoot, directory)) continue;
     for (const name of ["rg", "rg.exe"]) {
       const candidate = path.join(entry, name);
       try {
@@ -108,7 +111,7 @@ function findRipgrep(env, projectRoot, childEnv) {
       }
       // The first rg on PATH is the one a shell would run: if it is not acceptable, setup fails (no fallback).
       const real = realpathSync(candidate);
-      if (isInside(projectRoot, real) || !statSync(real).isFile()) throw new Error("untrusted ripgrep");
+      if ((projectRoot !== undefined && isInside(projectRoot, real)) || !statSync(real).isFile()) throw new Error("untrusted ripgrep");
       accessSync(real, constants.X_OK);
       const probe = spawnSync(real, ["--version"], { timeout: 5000, encoding: "utf8", shell: false, env: childEnv });
       const match = /^ripgrep (\d+)\./.exec(String(probe.stdout ?? "").split("\n")[0]);
@@ -125,22 +128,21 @@ async function requireSupportedProfile(ctx, env, internals = {}) {
   const projectDirectory = location?.project?.directory;
   if (!location || location.workspaceID !== undefined) throw new Error("nonlocal location");
   if (typeof directory !== "string" || typeof projectDirectory !== "string" || !path.isAbsolute(directory) || !path.isAbsolute(projectDirectory)) throw new Error("relative location");
-  const base = realpathSync(directory);
-  const projectRoot = realpathSync(projectDirectory);
-  if (path.parse(projectRoot).root === projectRoot) throw new Error("project is a filesystem root");
-  if (!isInside(projectRoot, base)) throw new Error("directory outside project");
-  if (!machinesExplicitlyOff(env?.OPENCODE_FLAGS)) throw new Error("machines are not explicitly off");
+  realpathSync(directory);
+  const resolvedProject = realpathSync(projectDirectory);
+  const projectRoot = path.parse(resolvedProject).root === resolvedProject ? undefined : resolvedProject;
+  if (machinesEnabled(env?.OPENCODE_FLAGS)) throw new Error("machines may be enabled");
   if (typeof ctx.permission?.assert !== "function" || typeof ctx.tool?.transform !== "function") throw new Error("missing plugin API");
   const openFlags = internals.constants ?? constants;
   if (!openFlags.O_NOFOLLOW || !openFlags.O_NONBLOCK) throw new Error("missing open flags");
-  const probe = lstatSync(projectRoot, { bigint: true });
+  const probe = lstatSync(resolvedProject, { bigint: true });
   if (typeof probe.dev !== "bigint" || typeof probe.ino !== "bigint" || typeof probe.size !== "bigint" || typeof probe.mtimeNs !== "bigint") throw new Error("missing bigint stat");
   const childEnv = childEnvironment(env);
   return { projectRoot, rg: findRipgrep(env, projectRoot, childEnv), env: childEnv, budgetMs: internals.scanBudgetMs ?? CAPS.budgetMs };
 }
 
 export async function setupSearchRead(ctx, env = process.env, internals = {}) {
-  if (env?.APANA_SEARCH_READ !== "1") return undefined;
+  if (env?.APANA_SEARCH_READ === "0") return undefined;
   const config = await requireSupportedProfile(ctx, env, internals);
   const lifetime = new AbortController();
   const registrations = [];
@@ -304,9 +306,9 @@ function runChild(run, args, cwd, onData) {
   });
 }
 
-/** Names of the files rg would search from the project root (hidden included, Git ignores applied), as project-relative strings. */
+/** Names of the files rg would search from the search root (hidden included, Git ignores applied), as root-relative strings. A single file outside the project lists only its folder's own entries. */
 async function discover(run, extraGlob) {
-  const args = ["--no-config", "--files", "--hidden", "--no-follow", "--null", ...(extraGlob === undefined ? [] : [`--glob=${extraGlob}`]), "--glob=!**/.git/**", "--", "."];
+  const args = ["--no-config", "--files", "--hidden", "--no-follow", "--null", ...(run.target.shallow ? ["--max-depth", "1"] : []), ...(extraGlob === undefined ? [] : [`--glob=${extraGlob}`]), "--glob=!**/.git/**", "--", "."];
   const names = new Set();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const targetPrefix = run.target.relative === "" ? "" : `${run.target.relative}/`;
@@ -674,21 +676,44 @@ async function run_(ctx, config, rawArgs, call, signal, holder) {
   };
   check();
   const base = await realpath(ctx.location.directory).catch(() => undefined);
-  if (base === undefined || !isInside(config.projectRoot, base)) throw safe(LOCAL_ERROR);
+  if (base === undefined) throw safe(LOCAL_ERROR);
   if (input.path !== undefined && reservedResource(input.path)) throw safe(LOCAL_ERROR);
-  const absolute = path.resolve(base, input.path ?? ".");
-  if (!isInside(config.projectRoot, absolute)) throw safe(LOCAL_ERROR);
+  // The path is judged by where it really is: a symlink to a place inside the project is searched as that place, one to a place outside as outside.
+  let resolved;
+  try {
+    resolved = await realpath(path.resolve(base, input.path ?? "."));
+  } catch (error) {
+    throw safe(error?.code === "ENOENT" || error?.code === "ENOTDIR" ? MISSING_ERROR : LOCAL_ERROR);
+  }
+  const inProject = config.projectRoot !== undefined && isInside(config.projectRoot, resolved);
+  let root = config.projectRoot;
+  if (!inProject) {
+    try {
+      const probe = await lstat(resolved);
+      root = probe.isDirectory() ? resolved : path.dirname(resolved);
+    } catch {
+      throw safe(MISSING_ERROR);
+    }
+  }
   let stat;
   try {
-    stat = await walkIdentity(config.projectRoot, absolute, "any");
+    stat = await walkIdentity(root, resolved, "any");
   } catch (error) {
-    if (error instanceof FileProblem) throw safe(error.reason === "missing" ? MISSING_ERROR : LOCAL_ERROR);
+    if (error instanceof FileProblem) throw safe(error.reason === "missing" ? MISSING_ERROR : UNSUPPORTED_ERROR);
     throw error;
   }
-  const target = { absolute, relative: posix(path.relative(config.projectRoot, absolute)), isDirectory: stat.isDirectory() };
+  config = { ...config, projectRoot: root };
+  const target = { absolute: resolved, relative: posix(path.relative(root, resolved)), isDirectory: stat.isDirectory(), shallow: !inProject && !stat.isDirectory() };
   check();
   const invocation = { sessionID: call.sessionID, agent: call.agent, source: { type: "tool", messageID: call.messageID, id: call.id } };
+  // Nothing under a .git folder is searched, wherever the search root is.
+  if (resolved.split(path.sep).some((part) => part.toLowerCase() === ".git")) return finish(render([], input, new Set()));
   try {
+    if (!inProject) {
+      const folder = stat.isDirectory() ? resolved : root;
+      const resource = posix(path.join(folder, "*"));
+      await ctx.permission.assert({ ...invocation, action: "external_directory", resources: [resource], save: [resource], metadata: { filepath: resolved, parentDir: folder } });
+    }
     await ctx.permission.assert({ ...invocation, action: "grep", resources: [input.pattern], save: ["*"], metadata: { root: ".", path: input.path ?? ".", include: input.include ?? "" } });
   } catch (error) {
     holder.denied = { error };
@@ -700,7 +725,7 @@ async function run_(ctx, config, rawArgs, call, signal, holder) {
   const reasons = new Set();
   const timedOut = () => safe(TIMEOUT_ERROR);
 
-  // Eligibility: discovery from the project root, never from the target.
+  // Eligibility: discovery from the search root (the project root inside the project), never from the target.
   const first = await discover(state, undefined);
   if (first.timedOut) throw timedOut();
   if (first.incomplete) return finish(render([], input, ["scan-budget"]));
@@ -717,7 +742,7 @@ async function run_(ctx, config, rawArgs, call, signal, holder) {
   const entries = [];
   for (const name of names) {
     const absolute = path.join(config.projectRoot, ...name.split("/"));
-    const relative = posix(path.relative(base, absolute));
+    const relative = inProject ? posix(path.relative(base, absolute)) : posix(absolute);
     if (reservedResource(relative)) {
       reasons.add("unreadable");
       continue;

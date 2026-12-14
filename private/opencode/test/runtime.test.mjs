@@ -374,14 +374,14 @@ describe("on a real OpenCode 2.4.x", { skip: reason, timeout: 600000 }, () => {
     assert.match(results[4], /"name": "apana-plugin"/);
   });
 
-  it("search_read: absent by default; with APANA_SEARCH_READ=1 it finds a project file, never .env", { timeout: 180000 }, async () => {
+  it("search_read: on with no setting, finds a project file, never .env; APANA_SEARCH_READ=0 turns it off", { timeout: 180000 }, async () => {
     const toolNames = (request) => request.body.tools.map(({ function: tool }) => tool.name);
-    const off = await start({});
+    const off = await start({ env: { APANA_SEARCH_READ: "0" } });
     await off.prompt(await off.session(), "SEARCH_READ_OFF");
     await settle(off, 1);
     assert.ok(!toolNames(off.mainRequests()[0]).includes("search_read"));
 
-    const rt = await start({ env: { APANA_SEARCH_READ: "1", OPENCODE_FLAGS: "-machines" }, script: [{ name: "search_read", args: { pattern: "needle_value", context: 0 } }] });
+    const rt = await start({ script: [{ name: "search_read", args: { pattern: "needle_value", context: 0 } }] });
     writeFileSync(join(rt.ws, "visible.txt"), "a needle_value here\n");
     writeFileSync(join(rt.ws, ".env"), "SECRET=needle_value\n");
     await rt.prompt(await rt.session(), "SEARCH_READ_ON");
@@ -394,7 +394,7 @@ describe("on a real OpenCode 2.4.x", { skip: reason, timeout: 600000 }, () => {
   });
 
   it("search_read: a denied grep permission withholds the tool from the model, as for the built-in grep", { timeout: 180000 }, async () => {
-    const rt = await start({ env: { APANA_SEARCH_READ: "1", OPENCODE_FLAGS: "-machines" }, script: [{ name: "search_read", args: { pattern: "needle_value", context: 0 } }] });
+    const rt = await start({ script: [{ name: "search_read", args: { pattern: "needle_value", context: 0 } }] });
     const file = join(rt.dir, "config/opencode/opencode.jsonc");
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), permission: { grep: "deny" } }, null, 2));
     await rt.restart();
@@ -405,6 +405,26 @@ describe("on a real OpenCode 2.4.x", { skip: reason, timeout: 600000 }, () => {
     const names = rt.mainRequests()[0].body.tools.map(({ function: tool }) => tool.name);
     assert.ok(!names.includes("search_read") && !names.includes("grep"), names.join(","));
     assert.doesNotMatch(toolResults(rt.mainRequests()[1]).at(-1) ?? "", /visible\.txt/);
+  });
+
+  it("search_read: a path outside the project follows the native external_directory permission (allow finds it, deny refuses it)", { timeout: 240000 }, async () => {
+    for (const mode of ["allow", "deny"]) {
+      const outside = realpathSync(tempDir("apana-sr-live-"));
+      writeFileSync(join(outside, "far.txt"), "a needle_value far away\n");
+      const rt = await start({ script: [{ name: "search_read", args: { pattern: "needle_value", path: outside, context: 0 } }] });
+      const file = join(rt.dir, "config/opencode/opencode.jsonc");
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), permission: { external_directory: mode } }, null, 2));
+      await rt.restart();
+      await rt.ready();
+      await rt.prompt(await rt.session(), `SEARCH_READ_OUTSIDE_${mode}`);
+      await settle(rt, 2);
+      const result = toolResults(rt.mainRequests()[1]).at(-1) ?? "";
+      if (mode === "allow") assert.match(result, /far\.txt/);
+      else {
+        assert.match(result, /Permission denied: external_directory/);
+        assert.doesNotMatch(result, /far\.txt|needle_value far/);
+      }
+    }
   });
 
   it("Jev decision loop: checks the end of a turn once", { timeout: 120000 }, async () => {

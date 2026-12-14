@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
-import { INPUT_SCHEMA, excludedName, machinesExplicitlyOff, setupSearchRead } from "../search-read.mjs";
+import { INPUT_SCHEMA, excludedName, machinesEnabled, setupSearchRead } from "../search-read.mjs";
 import { fakeCtx, tempDir } from "./support/fake-ctx.mjs";
 
 const REAL_RG = process.env.PATH.split(":").map((dir) => join(dir, "rg")).find((candidate) => existsSync(candidate));
@@ -62,7 +62,7 @@ async function build({ files = {}, links = {}, outside = {}, base = "", env = {}
   writeFileSync(log, "");
   const fakePlan = join(parent, "fake.json");
   const setupEnv = {
-    APANA_SEARCH_READ: "1", OPENCODE_FLAGS: "-machines", PATH: `${binDir}:/usr/bin:/bin`, SR_LOG: log, SR_REAL_RG: REAL_RG, SR_FAKE_PLAN: fakePlan, ...env,
+    PATH: `${binDir}:/usr/bin:/bin`, SR_LOG: log, SR_REAL_RG: REAL_RG, SR_FAKE_PLAN: fakePlan, ...env,
   };
   if (env.SR_FAKE === true) setupEnv.SR_FAKE = fakePlan;
   if (env.SR_FAKE_FILES === true) setupEnv.SR_FAKE_FILES = join(parent, "files.bin");
@@ -88,12 +88,15 @@ const match = (path, number, start = 0) => ({ type: "match", data: { path: { tex
 const end = (path, binary) => ({ type: "end", data: { path: { text: path }, ...(binary === undefined ? {} : { binary_offset: binary }), stats: {} } });
 
 describe("registration and setup", () => {
-  it("does nothing unless APANA_SEARCH_READ is exactly 1", async () => {
-    for (const value of [undefined, "", "0", "true", "yes", " 1"]) {
-      const fake = fakeCtx();
-      assert.equal(await setupSearchRead(fake.ctx, value === undefined ? {} : { APANA_SEARCH_READ: value }), undefined);
-      assert.equal(fake.tools.size, 0);
+  it("is on with no environment setting, and off only when APANA_SEARCH_READ is exactly 0", async () => {
+    for (const value of [undefined, "", "1", "true", "yes", " 0", "off"]) {
+      const f = await build({ files: { "a.kt": "x\n" }, env: { APANA_SEARCH_READ: value } });
+      assert.ok(f.tool, `registered with ${JSON.stringify(value)}`);
+      await f.registration.dispose();
     }
+    const off = await build({ env: { APANA_SEARCH_READ: "0" } });
+    assert.equal(off.registration, undefined);
+    assert.equal(off.fake.tools.size, 0);
   });
   it("registers one tool with the plain JSON schema, no codemode and a grep permission, and dispose removes it", async () => {
     const f = await build({ files: { "a.kt": "x\n" } });
@@ -109,19 +112,16 @@ describe("registration and setup", () => {
   });
   it("refuses each unsupported profile and leaves nothing registered", async () => {
     const refusals = {
-      "no flags": { env: { OPENCODE_FLAGS: undefined } },
       "machines on": { env: { OPENCODE_FLAGS: "machines" } },
       "positive machines last": { env: { OPENCODE_FLAGS: "-machines,machines" } },
       "all after -machines": { env: { OPENCODE_FLAGS: "-machines,all" } },
-      "machines not mentioned": { env: { OPENCODE_FLAGS: "todo" } },
+      "all": { env: { OPENCODE_FLAGS: "all" } },
       "no ripgrep": { env: { PATH: "/nonexistent" } },
       "relative PATH entry only": { env: { PATH: "bin" } },
       "workspace": { ctxOptions: { mutate: (ctx) => (ctx.location.workspaceID = "wrk_1") } },
       "no permission.assert": { ctxOptions: { missing: ["permission.assert"] } },
       "no tool.transform": { ctxOptions: { missing: ["tool.transform"] } },
       "relative directory": { ctxOptions: { mutate: (ctx) => (ctx.location.directory = "rel") } },
-      "project is a root": { ctxOptions: { mutate: (ctx) => (ctx.location.project.directory = "/") } },
-      "directory outside project": { ctxOptions: { mutate: (ctx) => (ctx.location.directory = tempDir("apana-out-")) } },
       "failing registration": { ctxOptions: { failAt: "tool.transform" } },
     };
     for (const [name, { env, ctxOptions = {} }] of Object.entries(refusals)) {
@@ -129,7 +129,7 @@ describe("registration and setup", () => {
       const parent = realpathSync(tempDir("apana-sr-"));
       const fake = fakeCtx({ directory: parent, project: parent, ...options });
       mutate?.(fake.ctx);
-      const full = { APANA_SEARCH_READ: "1", OPENCODE_FLAGS: "-machines", PATH: `${binDir}:/usr/bin:/bin`, SR_LOG: join(parent, "log"), SR_REAL_RG: REAL_RG, ...env };
+      const full = { PATH: `${binDir}:/usr/bin:/bin`, SR_LOG: join(parent, "log"), SR_REAL_RG: REAL_RG, ...env };
       for (const key of Object.keys(full)) if (full[key] === undefined) delete full[key];
       await assert.rejects(setupSearchRead(fake.ctx, full), undefined, name);
       assert.equal(fake.tools.size, 0, name);
@@ -143,10 +143,10 @@ describe("registration and setup", () => {
     writeFileSync(join(parent, "bin", "rg"), WRAPPER);
     chmodSync(join(parent, "bin", "rg"), 0o755);
     const fake = fakeCtx({ directory: parent, project: parent });
-    await assert.rejects(setupSearchRead(fake.ctx, { APANA_SEARCH_READ: "1", OPENCODE_FLAGS: "-machines", PATH: join(parent, "bin"), SR_REAL_RG: REAL_RG, SR_LOG: join(parent, "l") }));
+    await assert.rejects(setupSearchRead(fake.ctx, { PATH: join(parent, "bin"), SR_REAL_RG: REAL_RG, SR_LOG: join(parent, "l") }));
     for (const missing of ["O_NOFOLLOW", "O_NONBLOCK"]) {
       const bare = fakeCtx({ directory: parent, project: parent });
-      const env = { APANA_SEARCH_READ: "1", OPENCODE_FLAGS: "-machines", PATH: `${binDir}:/usr/bin:/bin`, SR_REAL_RG: REAL_RG, SR_LOG: join(parent, "l") };
+      const env = { PATH: `${binDir}:/usr/bin:/bin`, SR_REAL_RG: REAL_RG, SR_LOG: join(parent, "l") };
       await assert.rejects(setupSearchRead(bare.ctx, env, { constants: { ...constants, [missing]: 0 } }), missing);
       assert.equal(bare.tools.size, 0);
       await (await setupSearchRead(bare.ctx, env)).dispose();
@@ -154,15 +154,26 @@ describe("registration and setup", () => {
   });
   it("refuses a duplicate registration", async () => {
     const f = await build({ files: { "a.kt": "x\n" } });
-    const env = { APANA_SEARCH_READ: "1", OPENCODE_FLAGS: "-machines", PATH: `${binDir}:/usr/bin:/bin`, SR_LOG: f.log, SR_REAL_RG: REAL_RG };
+    const env = { PATH: `${binDir}:/usr/bin:/bin`, SR_LOG: f.log, SR_REAL_RG: REAL_RG };
     await assert.rejects(setupSearchRead(f.fake.ctx, env), /already registered/);
     assert.ok(f.fake.tools.has("search_read"), "the first registration stays");
   });
-  it("reads OPENCODE_FLAGS with the last mention winning and -machines needed", () => {
+  it("reads OPENCODE_FLAGS with the last mention winning, and machines are off unless a flag may turn them on", () => {
     for (const [flags, expected] of [
-      ["-machines", true], [" -machines ", true], ["todo,-machines", true], ["all,-machines", true], ["machines,-machines", true], ["-machines,todo", true],
-      ["-machines,all", false], ["-machines,machines", false], ["machines", false], ["", false], [undefined, false], ["all", false], ["-all", false],
-    ]) assert.equal(machinesExplicitlyOff(flags), expected, String(flags));
+      ["-machines", false], [" -machines ", false], ["todo,-machines", false], ["all,-machines", false], ["machines,-machines", false], ["-machines,todo", false],
+      ["", false], [undefined, false], ["-all", false], ["todo", false],
+      ["-machines,all", true], ["-machines,machines", true], ["machines", true], ["all", true], ["machines,all", true], ["all,machines", true],
+    ]) assert.equal(machinesEnabled(flags), expected, String(flags));
+  });
+  it("registers on a project that is a filesystem root and on a directory outside the project", async () => {
+    for (const mutate of [(ctx) => (ctx.location.project.directory = "/"), (ctx) => (ctx.location.directory = tempDir("apana-out-"))]) {
+      const parent = realpathSync(tempDir("apana-sr-"));
+      const fake = fakeCtx({ directory: parent, project: parent });
+      mutate(fake.ctx);
+      const registration = await setupSearchRead(fake.ctx, { PATH: `${binDir}:/usr/bin:/bin`, SR_LOG: join(parent, "log"), SR_REAL_RG: REAL_RG });
+      assert.ok(fake.tools.has("search_read"));
+      await registration.dispose();
+    }
   });
   it("folds case when excluding .git components and .env names", () => {
     for (const name of [".git/config", "a/.GIT/config", ".Git/x", ".env", "a/.ENV", ".Env", ".env.local", ".ENV.LOCAL", ".env.production"]) assert.equal(excludedName(name), true, name);
@@ -501,20 +512,104 @@ describe("binary and malformed streams", () => {
 });
 
 describe("containment", () => {
-  const LOCAL = /limited to this local project/;
-  it("refuses outside paths, symlinks, symlinked ancestors and sibling-prefix escapes before any child", async () => {
+  const LOCAL = /local files only/;
+  const names = (result) => bodyOf(result).filter((row) => row.startsWith('"'));
+  const actions = (f) => f.fake.permission.calls.map((call) => call.action);
+  it("refuses a path that names another resource before any approval or child", async () => {
+    const f = await build({ files: { "a.kt": "hit\n" } });
+    for (const path of ["local:foo", "wrk_1:x", "local"]) await assert.rejects(f.run({ pattern: "hit", path }), LOCAL, path);
+    assert.deepEqual(f.entries(), []);
+    assert.deepEqual(f.fake.permission.calls, []);
+  });
+  it("searches a path that resolves inside the project from the project root, however it is reached, with no external approval", async () => {
     const f = await build({
-      files: { "src/a.kt": "hit\n", "real/inside.kt": "hit\n" }, outside: { "secret.kt": "hit\n" }, links: { "link.kt": "src/a.kt", "dirlink": "real", "out": "../outside", "src/up": "../real" },
+      files: { "src/a.kt": "hit\n", "real/inside.kt": "hit\n" }, links: { "link.kt": "src/a.kt", "dirlink": "real", "src/up": "real" },
     });
+    const cases = [
+      ["src", ['"src/a.kt"']], [join(f.root, "src"), ['"src/a.kt"']], ["src/a.kt", ['"src/a.kt"']], ["link.kt", ['"src/a.kt"']],
+      ["dirlink", ['"real/inside.kt"']], ["dirlink/inside.kt", ['"real/inside.kt"']], ["src/up/inside.kt", ['"real/inside.kt"']],
+      ["src/../real", ['"real/inside.kt"']], [".", ['"real/inside.kt"', '"src/a.kt"']],
+    ];
+    for (const [path, expected] of cases) {
+      assert.deepEqual(names(await f.run({ pattern: "hit", path, context: 0 })), expected, path);
+    }
+    assert.ok(!actions(f).includes("external_directory"));
+  });
+  it("reports a missing path as missing, also outside the project, and asks nothing", async () => {
+    const f = await build({ files: { "a.kt": "hit\n" } });
+    for (const path of ["nope/missing.kt", "a.kt/x", join(f.parent, "nowhere"), join(f.parent, "nowhere", "x.kt")]) {
+      await assert.rejects(f.run({ pattern: "hit", path }), /search path does not exist/, path);
+    }
+    assert.deepEqual(f.fake.permission.calls, []);
+    assert.deepEqual(f.entries(), []);
+  });
+  it("asks external_directory, then grep, before any child for a directory outside the project, and searches only that directory", async () => {
+    const f = await build({ files: { "a.kt": "hit\n" }, outside: { "secret.kt": "hit\n", "sub/deep.kt": "hit\n" } });
+    const outside = join(f.parent, "outside");
+    symlinkSync(join(f.root, "a.kt"), join(outside, "link.kt"));
+    f.fake.permission.handler = async (input) => {
+      if (input.action !== "read") assert.deepEqual(f.entries(), [], `no child before the ${input.action} approval`);
+    };
+    const result = await f.run({ pattern: "hit", path: outside, context: 0 });
+    assert.deepEqual(actions(f), ["external_directory", "grep", "read"]);
+    const [external, grep, read] = f.fake.permission.calls;
+    assert.deepEqual(external, {
+      sessionID: "ses_1", agent: "build", source: { type: "tool", messageID: "msg_1", id: "call_1" }, action: "external_directory", resources: [`${outside}/*`],
+      save: [`${outside}/*`], metadata: { filepath: outside, parentDir: outside },
+    });
+    assert.deepEqual(grep.metadata, { root: ".", path: outside, include: "" });
+    assert.deepEqual(read.resources, [`${outside}/secret.kt`, `${outside}/sub/deep.kt`]);
+    assert.deepEqual(names(result), [`"${outside}/secret.kt"`, `"${outside}/sub/deep.kt"`]);
+    assert.ok(!result.content.includes("a.kt"), "neither the project nor a symlink out of the folder is searched");
+    assert.ok(f.discovery().every((entry) => entry.cwd === outside), "discovery runs from the outside folder");
+  });
+  it("judges a symlink or a sibling-prefix folder by where it really is: outside", async () => {
+    const f = await build({ files: { "a.kt": "hit\n" }, links: { out: "../outside" }, outside: { "secret.kt": "hit\n" } });
     mkdirSync(join(f.parent, "proj-evil"));
     writeFileSync(join(f.parent, "proj-evil", "x.kt"), "hit\n");
-    for (const path of ["..", "../outside", "../outside/secret.kt", "../proj-evil", "../proj-evil/x.kt", join(f.parent, "outside"), "/", "/etc/passwd", "link.kt", "dirlink", "dirlink/inside.kt", "out", "out/secret.kt", "src/up/inside.kt", "src/../dirlink/inside.kt", "local:foo", "wrk_1:x"]) {
-      await assert.rejects(f.run({ pattern: "hit", path }), LOCAL, path);
+    const outside = join(f.parent, "outside");
+    const evil = join(f.parent, "proj-evil");
+    for (const [path, folder, expected] of [
+      ["out", outside, [`"${outside}/secret.kt"`]], ["out/secret.kt", outside, [`"${outside}/secret.kt"`]], ["../outside", outside, [`"${outside}/secret.kt"`]],
+      ["../proj-evil", evil, [`"${evil}/x.kt"`]], ["../proj-evil/x.kt", evil, [`"${evil}/x.kt"`]],
+    ]) {
+      f.fake.permission.calls.length = 0;
+      assert.deepEqual(names(await f.run({ pattern: "hit", path, context: 0 })), expected, path);
+      assert.deepEqual(f.fake.permission.calls[0].resources, [`${folder}/*`], path);
+      assert.equal(f.fake.permission.calls[0].action, "external_directory", path);
     }
-    await assert.rejects(f.run({ pattern: "hit", path: "nope/missing.kt" }), /search path does not exist/);
+  });
+  it("searches only the named file when it is outside the project, not its neighbours", async () => {
+    const f = await build({ files: { "a.kt": "hit\n" }, outside: { "one.kt": "hit\n", "two.kt": "hit\n", "sub/three.kt": "hit\n" } });
+    const outside = join(f.parent, "outside");
+    const result = await f.run({ pattern: "hit", path: join(outside, "one.kt"), context: 0 });
+    assert.deepEqual(names(result), [`"${outside}/one.kt"`]);
+    assert.deepEqual(f.fake.permission.calls[0].metadata, { filepath: join(outside, "one.kt"), parentDir: outside });
+    assert.ok(f.content().flatMap((entry) => entry.args).every((arg) => !/two\.kt|three\.kt/.test(arg)));
+    assert.ok(f.discovery().every((entry) => entry.args.includes("--max-depth")), "a single file lists only its own folder");
+  });
+  it("propagates an external_directory denial unchanged, with no child and no output", async () => {
+    const f = await build({ files: { "a.kt": "hit\n" }, outside: { "secret.kt": "hit\n" } });
+    const denial = new Error("denied: external_directory");
+    f.fake.permission.handler = async (input) => {
+      if (input.action === "external_directory") throw denial;
+    };
+    await assert.rejects(f.run({ pattern: "hit", path: join(f.parent, "outside") }), (error) => error === denial);
+    assert.deepEqual(actions(f), ["external_directory"]);
     assert.deepEqual(f.entries(), []);
-    const ok = await f.run({ pattern: "hit", path: join(f.root, "src"), context: 0 });
-    assert.deepEqual(bodyOf(ok).filter((row) => row.startsWith('"')), ['"src/a.kt"']);
+  });
+  it("never searches .git, and never returns a .env file, in a folder outside the project", async () => {
+    const f = await build({ files: { "a.kt": "hit\n" }, outside: { ".git/config": "hit\n", ".env": "hit\n", "ok.kt": "hit\n" } });
+    const outside = join(f.parent, "outside");
+    const all = await f.run({ pattern: "hit", path: outside, context: 0 });
+    assert.deepEqual(names(all), [`"${outside}/ok.kt"`]);
+    f.fake.permission.calls.length = 0;
+    const before = f.entries().length;
+    for (const path of [join(outside, ".git"), join(outside, ".git", "config"), join(f.root, ".git")]) {
+      assert.equal((await f.run({ pattern: "hit", path, context: 0 })).metadata.matches, 0, path);
+    }
+    assert.equal((await f.run({ pattern: "hit", path: join(outside, ".env"), context: 0 })).metadata.matches, 0);
+    assert.deepEqual(f.entries().slice(before).filter((entry) => entry.args.includes("--json")), [], "no content search for .git or .env");
   });
   it("never searches or returns a symlinked file or the content behind it", async () => {
     const f = await build({ files: { "a.kt": "hit\n" }, outside: { "secret.kt": "hit secret\n" }, links: { "l.kt": "a.kt", "o.kt": join("..", "outside", "secret.kt") } });
@@ -656,7 +751,7 @@ describe("cancellation, timeout and lifecycle", () => {
   it("the plugin entry registers search_read when enabled and its teardown removes it", async () => {
     const f = await build({ files: { "a.kt": "hit\n" } });
     const saved = { ...process.env };
-    Object.assign(process.env, { APANA_SEARCH_READ: "1", OPENCODE_FLAGS: "-machines", PATH: `${binDir}:${process.env.PATH}`, SR_LOG: f.log, SR_REAL_RG: REAL_RG });
+    Object.assign(process.env, { PATH: `${binDir}:${process.env.PATH}`, SR_LOG: f.log, SR_REAL_RG: REAL_RG });
     const [info, warn] = [console.info, console.warn];
     console.info = () => {};
     const warnings = [];
@@ -679,7 +774,7 @@ describe("cancellation, timeout and lifecycle", () => {
   it("the plugin entry removes search_read at teardown even when another integration throws", async () => {
     const f = await build({ files: { "a.kt": "hit\n" } });
     const saved = { ...process.env };
-    Object.assign(process.env, { APANA_SEARCH_READ: "1", OPENCODE_FLAGS: "-machines", PATH: `${binDir}:${process.env.PATH}`, SR_LOG: f.log, SR_REAL_RG: REAL_RG });
+    Object.assign(process.env, { PATH: `${binDir}:${process.env.PATH}`, SR_LOG: f.log, SR_REAL_RG: REAL_RG });
     const [info, warn] = [console.info, console.warn];
     console.info = () => {};
     const warnings = [];
