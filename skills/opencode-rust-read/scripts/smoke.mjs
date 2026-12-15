@@ -196,8 +196,10 @@ async function trial(label, daemon, mode, unavailable, modelPort, restart = fals
 try {
   const port = await bind(model);
   const baseline = stock !== binary ? await trial("stock", stock, "auto", false, port) : undefined;
+  if (verify) assert.notEqual(await realpath(binary), await realpath(stock), "managed and stock executables must differ");
   const native = await trial("native", binary, verify ? "auto" : "rust", false, port);
   if (baseline) assert.deepEqual(native, baseline);
+  if (verify) assert.deepEqual(await trial("rust", binary, "rust", false, port), baseline ?? native);
   assert.deepEqual(await trial("typescript", binary, "ts", false, port), baseline ?? native);
   assert.deepEqual(await trial("unavailable", binary, "auto", true, port), baseline ?? native);
   if (!verify && stock !== binary) {
