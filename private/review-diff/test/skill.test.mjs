@@ -259,7 +259,9 @@ describe("review-diff skill", () => {
     assert.match(report, /Put any disagreement of the main agent in a separate note/);
     assert.match(report, /under `## Requirement given to the reviewer`/);
     assert.match(report, /Give the worktree path and ask what to do with the fixes/);
-    assert.match(report, /^\| `a\.kt:30` \| no reason \| no \| n\/a \| n\/a \| n\/a \| propose reverting \|$/m);
+    const rows = report.split("\n");
+    assert.ok(rows.includes("| `a.kt:12 change old 12,1 new 12,1` | login fix | yes | yes, like `b.kt:40` | yes | yes | none |"));
+    assert.ok(rows.includes("| `a.kt:30 add new 30,1` | no reason | no | n/a | n/a | n/a | propose reverting |"));
     assert.doesNotMatch(report, /\| reverted \|/);
   });
 
@@ -290,5 +292,51 @@ describe("review-diff skill", () => {
     assert.match(section("## Stop"), /Stopping is not approval: a Part C blocker that is still open is reported as open, and the review is not called clean/);
     assert.match(source(), /^\| behavior \| entry point → observable result \| test that would fail \| category \| action \|$/m);
     assert.match(source(), /^description: ".*then every changed behavior from its entry point/m);
+  });
+
+  it("reports each hunk and each eligible test separately against the real contract", () => {
+    const partA = section("### Part A: every changed hunk");
+    assert.match(partA, /one row per hunk.*full label/);
+    assert.match(partA, /one reachability row per changed or added test.*whose contract is in the diff.*mock, fake or stub/);
+    assert.match(partA, /whole sequence of simulated values, stream completion and errors.*real implementation.*under the test's input and conditions/);
+    assert.match(partA, /unverified contract/);
+    assert.match(partA, /unnecessary.*remove or rewrite.*inside the hunks.*blocker/);
+    assert.match(section("## Report"), /^\| test \(file:line\) \| hunk labels \| reachability \| contract evidence \| action \|$/m);
+  });
+
+  it("searches for contradictory tests on every changed behavior and audits doubles on restriction", () => {
+    assert.match(section("### Part B: every new class"), /if there are none, say so and continue to Part C/);
+    const partC = section("### Part C: changed behavior");
+    assert.match(partC, /^For each changed behavior, search.*same input and conditions but an expected result that contradicts the requirement\..*even outside the diff\.\n\nOnly when the producer's contract narrows.*test doubles.*inside and outside the diff/m);
+    assert.ok(partC.includes("Check each double's whole sequence of values, stream completion and errors against the new contract under that test's input and conditions"));
+    assert.match(partC, /^For a commit or PR, search and read tests in the tree at `new` from the snapshot for each applicable check above, including the contradictory-expectations search when the producer's contract did not narrow\.$/m);
+    assert.match(partC, /`unreachable test`.*real producer cannot/);
+    assert.match(partC, /separately as `defect`/);
+    assert.match(partC, /blocker.*names the test.*no edit JSON/);
+  });
+
+  it("rejects incomplete coverage on the same snapshot before expect or closure, including inline", () => {
+    const acceptance = section("### Accept the report");
+    assert.match(acceptance, /one-to-one.*hunk rows.*snapshot inventory/);
+    assert.match(acceptance, /grouped, missing, duplicate or out-of-inventory/);
+    assert.match(acceptance, /Parts B and C.*nothing applies/);
+    assert.match(acceptance, /Independently.*patch.*untracked.*shared setup/);
+    assert.match(acceptance, /`verify` before and after.*same snapshot/);
+    assert.match(acceptance, /If either check fails.*snapshot blocker.*without retrying/);
+    assert.match(acceptance, /`new`/);
+    assert.match(acceptance, /one reachability row per eligible test/);
+    assert.match(acceptance, /each reachability row to that test's own hunk labels.*every relevant label and no others/);
+    assert.match(acceptance, /targeted confirmation.*affected inventory/);
+    assert.match(acceptance, /no `expect`, edits or closure/);
+    assert.match(acceptance, /For a delegated result, follow "Inline fallback"/);
+    assert.match(acceptance, /If the inline result still fails coverage.*without starting another reviewer/);
+    assert.match(acceptance, /If an accepted report proposes no edits, skip `expect` and follow "Stop"/);
+    assert.ok(acceptance.includes("do not call the review clean while any blocker is open"));
+    assert.ok(acceptance.includes("With no Node, prepare a manual file and hunk inventory before launching the reviewer"));
+    assert.ok(acceptance.includes("check contract eligibility against the full snapshot comparison"));
+    const partA = section("### Part A: every changed hunk");
+    assert.ok(partA.includes("With no Node, use the manual inventory"));
+    assert.ok(partA.includes("look for the collaborator's contract in the full snapshot comparison"));
+    assert.match(section("### Inline fallback"), /fails the coverage check/);
   });
 });

@@ -89,19 +89,28 @@ The reviewer returns Markdown in its final message with these fixed headings, in
 
 Wait for the reviewer's final result from the Agent tool or the OpenCode `<subagent>` report, which may arrive later.
 
+### Accept the report
+
+Before accepting proposals or closing a pass, the main agent checks coverage of the final result, including an inline result. Require a one-to-one match between the Part A hunk rows and the full labels in the snapshot inventory. Reject grouped, missing, duplicate or out-of-inventory hunk rows. Test rows and mentions of files without hunks are separate. Require Parts B and C, each with its results or an explicit statement that nothing applies. With no Node, prepare a manual file and hunk inventory before launching the reviewer, from the comparison recorded under "The snapshot", including its untracked files. Use the same full label format, one label per changed run of lines. Give the reviewer that inventory in the brief and use it to check the full report.
+
+Independently identify eligible tests using the snapshot's files and hunks: read the patch and the test definitions, including inventoried untracked files for `uncommitted` and `ref`, and shared setup when it installs a double. For commit and PR targets, read the tests and setup from the tree at `new`. For `uncommitted` and `ref`, run `verify` before and after the main agent's reads against the same snapshot; without Node compare both manual records against the baseline. If either check fails, report a snapshot blocker and stop without retrying as an incomplete report. Require one reachability row per eligible test (see Part A). Match each reachability row to that test's own hunk labels in the inventory for this pass, including every relevant label and no others. Check coverage without filling in or changing the reviewer's verdicts.
+
+For a targeted confirmation, use the affected inventory in the brief to select and match rows, and check contract eligibility against the full snapshot comparison. An explicit prerequisite blocker still follows its existing route. Any other report failing this check is unusable: no `expect`, edits or closure. For a delegated result, follow "Inline fallback". If the inline result still fails coverage, report what is missing and leave the review open without starting another reviewer. If an accepted report proposes no edits, skip `expect` and follow "Stop". Report unresolved blockers in any part and do not call the review clean while any blocker is open.
+
 ### Part A: every changed hunk
 
-1. Take every changed hunk, with its `file:line`, from the `hunks` list of the script; do not rebuild the list. In a targeted confirmation, take the hunks and changes the brief names as affected. For a file without hunks (binary, pure rename, mode change) say in one line what changed.
+1. With Node, take every changed hunk, with its `file:line`, from the `hunks` list of the script; do not rebuild the list. With no Node, use the manual inventory from "Accept the report" supplied in the brief. Report one row per hunk with its full label, including the change type and displayed ranges. In a targeted confirmation, take the hunks and changes the brief names as affected. For a file without hunks (binary, pure rename, mode change) say in one line what changed.
 2. For each hunk, answer five questions with evidence, not with a bare yes or no:
    - **Why** do we make this change? Name the requirement it serves, from the requirement given in the brief (see "The requirement"). If no requirement was given, return a blocker question instead of marking every hunk "no reason". If you cannot name one for a single hunk, the answer is "no reason".
    - **Is it strictly necessary?** Would the goal still be met if the hunk were removed or smaller? Unrelated, cosmetic or speculative edits fail.
    - **Is it aligned with the project standard?** Compare with the neighbouring code in the same module (naming, layer, patterns, tests) and with `CLAUDE.md` or `docs/` if they exist. Cite the `file:line` you compared against.
    - **Is it the most optimal solution?** Name at least one alternative you considered (an existing helper or class, a platform or library API already in the project, a shorter or simpler shape) and say why the hunk is better or worse than it. If the alternative is better, the answer is "not optimal".
    - **Is it in the right place?** Does the code belong here or somewhere else (another file, class, module, layer)? Compare with where the project puts similar code and cite the `file:line`. If it belongs elsewhere, say where and why in two plain sentences. Do not move anything without the user's agreement.
+3. Give one reachability row per changed or added test that replaces a collaborator whose contract is in the diff with a mock, fake or stub. In a targeted confirmation, look for the collaborator's contract in the full snapshot comparison, even if its hunk is outside the affected inventory. Name the test and link all its relevant hunk labels from the inventory for this pass in that row. Cite the real implementation with `file:line` and compare the whole sequence of simulated values, stream completion and errors with what the real implementation can produce under the test's input and conditions. Record `reachable`, `unreachable test`, or `unverified contract` if the evidence cannot establish reachability; name what is missing. Mark a test of a proven impossible scenario as unnecessary: propose to remove or rewrite it only if all changed lines of that edit are inside the hunks; otherwise return a blocker that names the test, with no edit JSON for it.
 
 ### Part B: every new class
 
-Run this part after Part A, on the same snapshot, also when Part A found something to fix. A new class is any class, object, interface, enum, sealed type, composable or file the diff adds. The files marked `A` in the script's `files` list (untracked ones too) are the first place to look. List the classes with `file:line`; if there are none, say so and finish the pass.
+Run this part after Part A, on the same snapshot, also when Part A found something to fix. A new class is any class, object, interface, enum, sealed type, composable or file the diff adds. The files marked `A` in the script's `files` list (untracked ones too) are the first place to look. List the classes with `file:line`; if there are none, say so and continue to Part C.
 
 For each new class, answer with evidence:
 - **Is it correct?** Read it whole: behaviour for its callers, edge cases (null, empty, error, cancellation), lifecycle and threading, and whether its tests cover what it does.
@@ -122,6 +131,14 @@ For each changed behavior, trace the real entry point to the observable result, 
 - `unverified contract`: the behavior depends on an external contract the repository does not show; name the source needed.
 - `preserved by the requirement`: existing behavior the requirement keeps as it is.
 - `ok`: right, and a test would fail if it broke.
+
+For each changed behavior, search the tests along the real trace for the same input and conditions but an expected result that contradicts the requirement. Cite the test and its expected result even outside the diff.
+
+Only when the producer's contract narrows, also inventory that producer's test doubles in consumer tests inside and outside the diff. Check each double's whole sequence of values, stream completion and errors against the new contract under that test's input and conditions, even if the assertion does not directly show the mismatch.
+
+For a commit or PR, search and read tests in the tree at `new` from the snapshot for each applicable check above, including the contradictory-expectations search when the producer's contract did not narrow.
+
+Alongside the behavior verdict, report `unreachable test` when the real producer cannot produce the simulated outcome. Name the test and cite the evidence even when a valid test covers the same branch. Reuse an existing Part A finding and its action if present; otherwise follow the same remove-or-rewrite rule. Outside the hunks, return a blocker that names the test, with no edit JSON for it. If production can reach a result that contradicts the requirement, classify that behavior separately as `defect`.
 
 A fix inside the hunks of the diff is proposed as an edit, as in Part A. A fix outside the hunks of the diff is not an edit: `expect` refuses it. Report the finding and add a blocker question under `## Questions for the owner` that names the file and the fix.
 
@@ -154,7 +171,7 @@ The main agent keeps the earlier findings and the checks still open apart from t
 
 ### Inline fallback
 
-If delegation is absent or denied, run each remaining pass in the main agent under the same evidence and permission rules. If a reviewer returns an unusable result (no final result, or one without the headings, verdicts or tables), start one fresh reviewer once more with identical inputs; never apply edits from an unusable result. An explicit prerequisite blocker with its owner question is usable. If the retry also fails, run the pass inline. In every fallback, whether delegation is absent or denied or a retry failed, reuse a Briefing answer that still applies and research an open Briefing question inline only if it has no answer yet. Do not use the fallback to bypass any other permission.
+If delegation is absent or denied, run each remaining pass in the main agent under the same evidence and permission rules. If a reviewer returns an unusable result (no final result, one without the headings, verdicts or tables, or one that fails the coverage check), start one fresh reviewer once more with identical inputs; never apply edits from an unusable result. An explicit prerequisite blocker with its owner question is usable. If the retry also fails, run the pass inline. In every fallback, whether delegation is absent or denied or a retry failed, reuse a Briefing answer that still applies and research an open Briefing question inline only if it has no answer yet. Do not use the fallback to bypass any other permission.
 
 ## Place questions
 
@@ -174,12 +191,17 @@ If any verdict pass ran inline, start the report with `Not independently reviewe
 
 For each pass, relay the reviewer's report verbatim, labelled with its pass number and whether it was a full pass or a targeted confirmation, then, apart from it: which edits were applied or not and why, which checks actually ran and their result, the questions, and what is still open. Put any disagreement of the main agent in a separate note. If the requirement came from the conversation, show the exact text given to the reviewer under `## Requirement given to the reviewer`.
 
-The reviewer's report has one table per part, one row per hunk or class, each answer in a few words with its `file:line` (the class table has a `correct` column after `optimal`):
+The reviewer's hunk and class tables have one row per hunk or class, each answer in a few words with its `file:line` (the hunk column uses the full inventory label; the class table has a `correct` column after `optimal`):
 
 | hunk or class | why | necessary | aligned | right place | optimal | action |
 | --- | --- | --- | --- | --- | --- | --- |
-| `a.kt:12` | login fix | yes | yes, like `b.kt:40` | yes | yes | none |
-| `a.kt:30` | no reason | no | n/a | n/a | n/a | propose reverting |
+| `a.kt:12 change old 12,1 new 12,1` | login fix | yes | yes, like `b.kt:40` | yes | yes | none |
+| `a.kt:30 add new 30,1` | no reason | no | n/a | n/a | n/a | propose reverting |
+
+The Part A reachability table follows its hunk table. Use one row per eligible test, or explicitly say none applies:
+
+| test (file:line) | hunk labels | reachability | contract evidence | action |
+| --- | --- | --- | --- | --- |
 
 The Part C table has one row per changed behavior:
 
