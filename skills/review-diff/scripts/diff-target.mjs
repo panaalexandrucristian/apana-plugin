@@ -5,6 +5,7 @@
 //   node diff-target.mjs uncommitted | commit <sha> | pr <number> | ref <ref>
 // `ref` is one diff of the working tree against the merge base of <ref> and HEAD (what is committed, what is not, and the untracked files). `pr` needs `gh`; nothing is written anywhere.
 //   node diff-target.mjs [-C <dir>] snapshot <target>                   the same, plus a manifest of the reviewed state and its digest (-C: run in <dir>, as git -C)
+//   node diff-target.mjs [-C <dir>] patch <target>                      only the patch the snapshot's digest covers (git's -U0 patch, then each untracked file as a new file), read twice like a snapshot
 //   node diff-target.mjs verify sha256:<hex>|expected:<hex> <target>   read the state again and compare it with a snapshot or with an expected state
 //   node diff-target.mjs expect sha256:<hex> <edits.json> <target>     check a batch of exact replacements against a snapshot; print the state they must give
 // The manifest holds the checkout, HEAD, the fixed revisions of the comparison, the patch, the index and the type and SHA-256 of every file of the diff, every file
@@ -23,7 +24,7 @@ class Usage extends Error {}
 class Refusal extends Error {}
 
 const USAGE = [
-  "usage: diff-target.mjs [-C <dir>] [snapshot] <target>",
+  "usage: diff-target.mjs [-C <dir>] [snapshot | patch] <target>",
   "       diff-target.mjs [-C <dir>] verify sha256:<hex>|expected:<hex> <target>",
   "       diff-target.mjs [-C <dir>] expect sha256:<hex> <edits.json> <target>",
   "<target>: uncommitted | commit <sha> | pr <number> | ref <ref>",
@@ -445,7 +446,7 @@ function localPart(fixed) {
   }
   const states = new Map([...new Set([...changed, ...untracked])].sort().map((path) => [path, pathState(root, path)]));
   for (const path of untracked) if (states.get(path).kind === "absent") throw new Refusal(`untracked ${path} disappeared while the checkout was being read; run the command again`);
-  return { head: fixed.head, branch, index, patch: sha256(patch), parsed, untracked, states, own: own && [...new Set([...own, ...untracked])].sort() };
+  return { head: fixed.head, branch, index, patch: sha256(patch), patchBytes: patch, parsed, untracked, states, own: own && [...new Set([...own, ...untracked])].sort() };
 }
 
 function manifestLines(fixed, local) {
@@ -478,6 +479,31 @@ export function capture(root, mode, arg, hooks = {}) {
   const files = fixed.newRev === null ? [...local.parsed.files, ...local.untracked.map((path) => untrackedEntry(path, local.states.get(path).kind, local.states.get(path).bytes))] : local.parsed.files;
   return { fixed, local, lines, digest: digestOf(lines), files };
 }
+
+// ---- patch: the text of the reviewed patch, for the brief of a reviewer ----
+
+const NEW_FILE_MODES = { file: "100644", exec: "100755", link: "120000" };
+/** A path as git writes it in a header: in double quotes, with C escapes, when it holds a quote, a backslash or a control character (here every control character except tab and newline is octal; git writes a letter for \a, \b, \v, \f and \r). */
+const headerPath = (side, path) => {
+  const name = `${side}/${path}`;
+  return /["\\\x00-\x1f\x7f]/.test(name) ? `"${name.replace(/[\\"]/g, "\\$&").replace(/\t/g, "\\t").replace(/\n/g, "\\n").replace(/[\x00-\x1f\x7f]/g, (c) => `\\${c.charCodeAt(0).toString(8).padStart(3, "0")}`)}"` : name;
+};
+
+/** A file git does not track yet, as a diff of an empty file against the bytes the snapshot read (git prints no `index` line here: it would need the blob's hash). */
+function untrackedPatch(path, { kind, bytes }) {
+  const out = [`diff --git ${headerPath("a", path)} ${headerPath("b", path)}`, `new file mode ${NEW_FILE_MODES[kind]}`];
+  if (kind !== "link" && bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) out.push(`Binary files /dev/null and ${headerPath("b", path)} differ`);
+  else if (bytes.length > 0) {
+    const rows = bytes.toString("utf8").split("\n");
+    if (rows.at(-1) === "") rows.pop();
+    out.push("--- /dev/null", `+++ ${headerPath("b", path)}`, `@@ -0,0 +1${rows.length === 1 ? "" : `,${rows.length}`} @@`, ...rows.map((row) => `+${row}`));
+    if (bytes.at(-1) !== 10) out.push("\\ No newline at end of file");
+  }
+  return `${out.join("\n")}\n`;
+}
+
+/** The patch the digest covers, as text: git's patch, then, for uncommitted changes and a ref, each untracked file as a new file. */
+const patchText = (snap) => [snap.local.patchBytes.toString("utf8"), ...(snap.fixed.newRev === null ? snap.local.untracked.map((path) => untrackedPatch(path, snap.local.states.get(path))) : [])].join("");
 
 const mismatch = (given, now, lines) => ({ code: MISMATCH, out: `verify: mismatch: ${given} was given, the checkout gives ${now}\nmanifest now:\n${lines.map((line) => `  ${line}`).join("\n")}\n` });
 
@@ -634,7 +660,7 @@ function parseCommandLine(argv) {
   let action = "inventory";
   let digest = null;
   let editsFile = null;
-  if (positionals[0] === "snapshot") { action = "snapshot"; positionals.shift(); }
+  if (positionals[0] === "snapshot" || positionals[0] === "patch") action = positionals.shift();
   else if (positionals[0] === "verify" || positionals[0] === "expect") {
     action = positionals.shift();
     digest = positionals.shift() ?? "";
@@ -661,6 +687,7 @@ export function run(argv, cwd = process.cwd()) {
   if (git(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).status !== 0) throw new Refusal("the repository has no commit yet");
   if (action === "verify") return verifyCommand(root, digest, mode, arg);
   if (action === "expect") return expectCommand(root, cwd, digest, editsFile, mode, arg);
+  if (action === "patch") return { code: 0, out: patchText(capture(root, mode, arg)) };
   if (action === "snapshot") {
     const snap = capture(root, mode, arg);
     return { code: 0, out: render({ ...snap.fixed.view, files: snap.files, unparsed: [], digest: snap.digest, manifest: snap.lines, localChanges: snap.local.own }) };

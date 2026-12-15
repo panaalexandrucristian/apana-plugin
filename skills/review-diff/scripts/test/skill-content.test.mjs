@@ -1,6 +1,8 @@
 // Checks of the skill package itself: the permission line, the command form SKILL.md teaches, and that the bundled program needs nothing outside node. Node stdlib only.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -22,14 +24,70 @@ describe("SKILL.md", () => {
     for (const line of commandLines) assert.equal(line.replace(/\$\{CLAUDE_SKILL_DIR\}/g, "").includes("$"), false, `no other variable in: ${line}`);
   });
 
-  it("teaches snapshot, verify and expect in the review checkout, in the form the program parses", () => {
+  it("teaches snapshot, patch, verify and expect in the review checkout, in the form the program parses", () => {
     const commandLines = body.split("\n").filter((line) => /^ {4}\S/.test(line));
-    for (const action of ["snapshot <target>", "verify sha256:<digest> <target>", "expect sha256:<digest> <edits file> <target>"]) {
+    for (const action of ["snapshot <target>", "patch <target>", "verify sha256:<digest> <target>", "expect sha256:<digest> <edits file> <target>"]) {
       assert.ok(commandLines.includes(`    node \${CLAUDE_SKILL_DIR}/scripts/diff-target.mjs -C <review checkout> ${action}`), action);
     }
     const usage = readFileSync(join(SCRIPTS, "diff-target.mjs"), "utf8");
-    for (const form of ["[-C <dir>] [snapshot] <target>", "[-C <dir>] verify sha256:<hex>|expected:<hex> <target>", "[-C <dir>] expect sha256:<hex> <edits.json> <target>"]) {
+    for (const form of ["[-C <dir>] [snapshot | patch] <target>", "[-C <dir>] verify sha256:<hex>|expected:<hex> <target>", "[-C <dir>] expect sha256:<hex> <edits.json> <target>"]) {
       assert.ok(usage.includes(form), form);
+    }
+  });
+
+  it("teaches a start-reviewer command that the program accepts: the reviewer's sections only, the plan's files, the patch last", () => {
+    const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" });
+    const dir = mkdtempSync(join(tmpdir(), "skill-start-reviewer-"));
+    try {
+      const repo = join(dir, "repo");
+      const plan = join(dir, "plan");
+      mkdirSync(repo);
+      mkdirSync(plan);
+      git(repo, "init", "-q");
+      writeFileSync(join(repo, "f.txt"), "old\n");
+      git(repo, "add", ".");
+      git(repo, "commit", "-q", "-m", "first");
+      writeFileSync(join(repo, "f.txt"), "new\n");
+      writeFileSync(join(plan, "00-request.md"), "REQUEST TEXT\n");
+      writeFileSync(join(plan, "01-research.md"), "RESEARCH TEXT\n");
+      const lines = body.split("\n");
+      const at = lines.findIndex((line) => /^ {4}node \$\{CLAUDE_SKILL_DIR\}\/scripts\/start-reviewer\.mjs /.test(line));
+      assert.ok(at >= 0, "the command is in SKILL.md");
+      assert.equal(lines[at + 2], "    EOF", "the text part is a heredoc");
+      const command = lines[at]
+        .trim()
+        .replace(/ <<'EOF'$/, "")
+        .replaceAll("${CLAUDE_SKILL_DIR}", dirname(SCRIPTS))
+        .replace("<n>", "1")
+        .replace("<reviewer>", "stub/m#high")
+        .replaceAll("<plan folder>", plan)
+        .replace("<review checkout>", repo)
+        .replace("<target>", "uncommitted");
+      const out = join(dir, "brief.md");
+      const run = spawnSync("sh", ["-c", `${command} --dry-run ${out} <<'EOF'\nIndependent review pass: review the current diff.\nEOF`], { encoding: "utf8" });
+      assert.equal(run.status, 0, run.stderr);
+      const brief = readFileSync(out, "utf8");
+      const order = [
+        "Independent review pass: review the current diff.",
+        "## Each pass",
+        "### Part A: every changed hunk",
+        "### Part B: every new class",
+        "### Part C: changed behavior",
+        "### What the reviewer returns",
+        "### The reviewer's tables",
+        "## Web lookup",
+        "## The plan's request (00-request.md)\n\nREQUEST TEXT",
+        "## The plan's research (01-research.md)\n\nRESEARCH TEXT",
+        "## Patch\n\ndiff --git a/f.txt b/f.txt",
+      ].map((part) => brief.indexOf(part));
+      assert.ok(order.every((index) => index >= 0), `every part is in the brief: ${order}`);
+      assert.deepEqual(order, [...order].sort((a, b) => a - b), "in the order written, the patch last");
+      assert.ok(brief.endsWith("-old\n+new\n"), "the patch ends the brief");
+      for (const mainAgentOnly of ["relay the reviewer's report", "Do not stage or commit", "Wait for the reviewer's final result", "expect sha256"]) {
+        assert.ok(!brief.includes(mainAgentOnly), `the brief holds no instruction meant for the main agent: ${mainAgentOnly}`);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

@@ -63,11 +63,22 @@ const SUBAGENT_NOTE = [
   "If `subagent` is not offered to you, do the job yourself.",
 ].join(" ");
 
+const SUBAGENT_MODEL_NOTE = "The `model` of `subagent` is written `providerID/modelID` or `providerID/modelID#variant`; the settings line of `$ARGUMENTS` already gives it in that form.";
+
+const PLAN_NOTE = [
+  "The plans of `make-plan` are under `$XDG_DATA_HOME/opencode/apana/plans/make-plan/` (default `~/.local/share/opencode/apana/plans/make-plan/`),",
+  "not under `~/.claude/plans/`. The session id of `Session: $OPENCODE_SESSION_ID` is the value of that variable (`printenv OPENCODE_SESSION_ID`),",
+  "not the variable's name.",
+].join(" ");
+
+const REVIEWER_NOTE = "The reviewer is the exception: it is started with `start-reviewer.mjs`, as the skill says, not with `subagent`, so that the patch, the plan and its files go into its brief without passing through this conversation.";
+
 const SPECIAL = {
-  "review-diff": SUBAGENT_NOTE,
+  "review-diff": [SUBAGENT_NOTE, REVIEWER_NOTE, SUBAGENT_MODEL_NOTE, PLAN_NOTE].join(" "),
   "review-plan": SUBAGENT_NOTE,
   "make-plan": [
     SUBAGENT_NOTE,
+    REVIEWER_NOTE,
     "Save the plan folder under `$XDG_DATA_HOME/opencode/apana/plans/make-plan/` (default `~/.local/share/opencode/apana/plans/make-plan/`),",
     "not under `~/.claude/plans/`. The `model` of `subagent` is written `providerID/modelID` or `providerID/modelID#variant`;",
     "the settings line of `$ARGUMENTS` already gives it in that form. In `## Collection source` of `00-request.md`, write",

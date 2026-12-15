@@ -9,10 +9,11 @@ const MODEL = (id, variants = []) => ({
 });
 const writer = { providerID: "remote", modelID: "w", variant: "high" };
 const reviewer = { providerID: "remote", modelID: "r" };
+const helpers = { providerID: "remote", modelID: "r", variant: "low" };
 
 async function server({ skills = [{ id: "make-plan", path: "/skills/make-plan/SKILL.md" }] } = {}) {
   const directory = tempDir();
-  const fake = fakeCtx({ directory, models: [MODEL("w", ["low", "high"]), MODEL("r")], skills, sessions: { source: { location: { directory }, model: { providerID: "remote", id: "w" } } } });
+  const fake = fakeCtx({ directory, models: [MODEL("w", ["low", "high"]), MODEL("r", ["low"])], skills, sessions: { source: { location: { directory }, model: { providerID: "remote", id: "w" } } } });
   let handlers;
   fake.ctx.rpc.register = async (contract, given) => {
     handlers = given;
@@ -25,29 +26,31 @@ async function server({ skills = [{ id: "make-plan", path: "/skills/make-plan/SK
 it("lists the models that can run the planning tools, and sends the chosen settings as the first line of the command", async () => {
   const { fake, rpc } = await server();
   assert.deepEqual((await rpc.options({ sessionID: "source" })).models.map(({ id }) => id).sort(), ["r", "w"]);
-  const input = { sessionID: "source", request: "Add a retry button", writer, reviewer, rounds: 3 };
+  const input = { sessionID: "source", request: "Add a retry button", writer, reviewer, helpers, rounds: 3 };
   assert.deepEqual(await rpc.start(input), { ok: true, message: "Planning started in this session." });
   assert.equal(fake.calls.prompt.length, 1);
   assert.equal(
     fake.calls.prompt[0].text,
-    "/apana:make-plan [make-plan settings] writer=remote/w#high reviewer=remote/r rounds=3\nAdd a retry button",
+    "/apana:make-plan [make-plan settings] writer=remote/w#high reviewer=remote/r helpers=remote/r#low rounds=3\nAdd a retry button",
   );
   assert.deepEqual(fake.calls.prompt[0].skills, [{ id: "make-plan" }]);
-  assert.equal(settingsLine({ writer, reviewer, rounds: 2 }), "[make-plan settings] writer=remote/w#high reviewer=remote/r rounds=2");
+  assert.equal(settingsLine({ writer, reviewer, helpers, rounds: 2 }), "[make-plan settings] writer=remote/w#high reviewer=remote/r helpers=remote/r#low rounds=2");
 });
 
 it("an empty request sends only the settings line, so that the skill asks what to plan", async () => {
   const { fake, rpc } = await server();
-  await rpc.start({ sessionID: "source", request: "  ", writer, reviewer, rounds: 2 });
-  assert.equal(fake.calls.prompt[0].text, "/apana:make-plan [make-plan settings] writer=remote/w#high reviewer=remote/r rounds=2");
+  await rpc.start({ sessionID: "source", request: "  ", writer, reviewer, helpers, rounds: 2 });
+  assert.equal(fake.calls.prompt[0].text, "/apana:make-plan [make-plan settings] writer=remote/w#high reviewer=remote/r helpers=remote/r#low rounds=2");
 });
 
 it("refuses a round count outside 1 to 5, a model or effort that is gone, and a session without the skill, and sends nothing", async () => {
   const { fake, rpc } = await server();
-  const base = { sessionID: "source", request: "x", writer, reviewer };
+  const base = { sessionID: "source", request: "x", writer, reviewer, helpers };
   for (const rounds of [0, 6, 1.5]) assert.equal((await rpc.start({ ...base, rounds })).ok, false, String(rounds));
   assert.match((await rpc.start({ ...base, rounds: 2, reviewer: { providerID: "remote", modelID: "r", variant: "max" } })).message, /no longer available/);
   assert.match((await rpc.start({ ...base, rounds: 2, writer: { providerID: "remote", modelID: "gone" } })).message, /no longer available/);
+  assert.match((await rpc.start({ ...base, rounds: 2, helpers: { providerID: "remote", modelID: "r", variant: "max" } })).message, /no longer available/);
+  assert.match((await rpc.start({ ...base, rounds: 2, helpers: { providerID: "remote", modelID: "gone" } })).message, /no longer available/);
   assert.deepEqual(fake.calls.prompt, []);
   const without = await server({ skills: [] });
   assert.match((await without.rpc.start({ ...base, rounds: 2 })).message, /not loaded/);
@@ -57,7 +60,7 @@ it("refuses a round count outside 1 to 5, a model or effort that is gone, and a 
 it("reports a prompt that OpenCode refuses without raw error text", async () => {
   const { fake, rpc } = await server();
   fake.state.promptError = new Error("secret detail");
-  assert.deepEqual(await rpc.start({ sessionID: "source", request: "x", writer, reviewer, rounds: 2 }), { ok: false, message: "Planning could not start." });
+  assert.deepEqual(await rpc.start({ sessionID: "source", request: "x", writer, reviewer, helpers, rounds: 2 }), { ok: false, message: "Planning could not start." });
 });
 
 const MODELS = [
@@ -91,25 +94,26 @@ function terminal(answers) {
   return { command: commands[0], dialogs, calls, toasts };
 }
 
-it("asks the writer model and effort, the reviewer model and effort and the number of rounds, and recommends 2 rounds", async () => {
-  const { command, dialogs, calls } = terminal(["remote/r", 2, "local/r", 0, 3]);
+it("asks the writer, reviewer and helpers model and effort, then the number of rounds, and recommends 2 rounds", async () => {
+  const { command, dialogs, calls } = terminal(["remote/r", 2, "local/r", 0, "remote/r", 1, 3]);
   assert.equal(command.slash.name, "apana:plan");
   assert.equal(command.title, "Make plan");
   await command.run("Add retry");
-  assert.deepEqual(dialogs.map(({ title }) => title), ["Plan writer model", "Plan writer effort", "Plan reviewer model", "Plan reviewer effort", "Review rounds"]);
+  assert.deepEqual(dialogs.map(({ title }) => title), ["Plan writer model", "Plan writer effort", "Plan reviewer model", "Plan reviewer effort", "Plan helpers model", "Plan helpers effort", "Review rounds"]);
   assert.equal(dialogs[1].current, 2);
-  assert.deepEqual(dialogs[4].options.map(({ value }) => value), [1, 2, 3, 4, 5]);
-  assert.equal(dialogs[4].current, 2);
+  assert.deepEqual(dialogs[6].options.map(({ value }) => value), [1, 2, 3, 4, 5]);
+  assert.equal(dialogs[6].current, 2);
   assert.deepEqual(calls, [{
     sessionID: "source", request: "Add retry", rounds: 3,
     writer: { providerID: "remote", modelID: "r", variant: "high" },
     reviewer: { providerID: "local", modelID: "r" },
+    helpers: { providerID: "remote", modelID: "r", variant: "low" },
   }]);
 });
 
 it("closing any dialog stops before anything is sent", async () => {
-  for (let closeAt = 0; closeAt < 5; closeAt += 1) {
-    const answers = ["remote/r", 2, "local/r", 0, 2].map((answer, i) => (i === closeAt ? undefined : answer));
+  for (let closeAt = 0; closeAt < 7; closeAt += 1) {
+    const answers = ["remote/r", 2, "local/r", 0, "remote/r", 1, 2].map((answer, i) => (i === closeAt ? undefined : answer));
     const { command, calls, toasts } = terminal(answers);
     await command.run();
     assert.deepEqual(calls, [], `dialog ${closeAt}`);

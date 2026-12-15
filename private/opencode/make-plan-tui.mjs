@@ -96,6 +96,8 @@ export function setupMakePlanTui(context) {
       if (!writer) return;
       const reviewer = await choose("Plan reviewer");
       if (!reviewer) return;
+      const helpers = await choose("Plan helpers");
+      if (!helpers) return;
       if (!(await stillHere())) return;
       const rounds = await select({
         title: "Review rounds",
@@ -107,7 +109,7 @@ export function setupMakePlanTui(context) {
       });
       if (rounds === undefined || !(await stillHere())) return;
       notify("Planning. Stop it with the session's normal interrupt.");
-      const result = await rpc("start", { sessionID, request: request ?? "", writer, reviewer, rounds }, location);
+      const result = await rpc("start", { sessionID, request: request ?? "", writer, reviewer, helpers, rounds }, location);
       if (!result.ok) notify(result.message, "warning");
     } catch {
       notify("Make plan is unavailable. Check that the Apana server plugin is loaded in this project.", "error");

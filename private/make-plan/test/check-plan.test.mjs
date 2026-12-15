@@ -195,6 +195,54 @@ describe("make-plan check-plan.mjs", () => {
     }
   });
 
+  it("snapshots the list of files read with the plan, exactly as written, or null when there is none", () => {
+    const dir = folder();
+    const snapshot = () => JSON.parse(execFileSync(process.execPath, [SCRIPT, dir, "snapshot"], { encoding: "utf8" }));
+    try {
+      const first = snapshot();
+      assert.equal(first.filesRead, LIST);
+      assert.equal(first.plan, FILES["plan.md"]);
+      writeFileSync(join(dir, "05-files-read.md"), `${LIST}\n<!-- files-read.mjs sha256:${"a".repeat(64)} -->\n`);
+      assert.equal(snapshot().filesRead, `${LIST}\n<!-- files-read.mjs sha256:${"a".repeat(64)} -->\n`, "the text is not changed, trailer included");
+      rmSync(join(dir, "05-files-read.md"));
+      assert.equal(snapshot().filesRead, null);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+
+  it("snapshot --out writes the plan and the list to files from one read and prints only their digest and paths", () => {
+    const dir = folder();
+    const out = join(mkdtempSync(join(tmpdir(), "make-plan-out-")), "round-1");
+    const run = (...args) => spawnSync(process.execPath, [SCRIPT, dir, ...args], { encoding: "utf8" });
+    try {
+      const first = run("snapshot", "--out", out);
+      assert.equal(first.status, 0, first.stderr);
+      const printed = JSON.parse(first.stdout);
+      assert.deepEqual(printed, { sha256: createHash("sha256").update(FILES["plan.md"]).digest("hex"), plan: join(out, "plan.md"), filesRead: join(out, "files-read.md") });
+      assert.ok(first.stdout.length < 400, "no text of the plan or of the list is printed");
+      assert.equal(readFileSync(printed.plan, "utf8"), FILES["plan.md"]);
+      assert.equal(readFileSync(printed.filesRead, "utf8"), LIST);
+      rmSync(join(dir, "05-files-read.md"));
+      const second = JSON.parse(run("snapshot", "--out", out).stdout);
+      assert.equal(second.filesRead, null);
+      assert.throws(() => readFileSync(join(out, "files-read.md")), /ENOENT/, "a list of an earlier round is not left behind");
+      assert.equal(run("snapshot", "--out").status, 2, "--out needs a folder");
+      assert.equal(run("plan", "--out", out).status, 2, "--out belongs to snapshot");
+      const blocker = join(dirname(out), "blocker");
+      writeFileSync(blocker, "x");
+      const unwritable = run("snapshot", "--out", join(blocker, "inner"));
+      assert.equal(unwritable.status, 1, "a folder that cannot be made is refused");
+      assert.match(unwritable.stderr, /snapshot --out: cannot write/);
+      assert.equal(unwritable.stdout, "");
+      writeFileSync(join(dir, "plan.md"), "");
+      assert.equal(run("snapshot", "--out", out).status, 1, "an empty plan is refused");
+    } finally {
+      rmSync(dir, { recursive: true });
+      rmSync(dirname(out), { recursive: true });
+    }
+  });
+
   it("requires two approaches unless one is justified, and test-first phases", () => {
     assert.ok(fails({ "02-approaches.md": APPROACH("A") }).some((line) => line.includes("fewer than two")));
     assert.deepEqual(fails({ "02-approaches.md": `## Only one approach\nThe API allows only this.\n\n${APPROACH("A")}` }), []);

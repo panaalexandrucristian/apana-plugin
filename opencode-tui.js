@@ -14,6 +14,12 @@ export default {
       console.warn("[apana] the Make plan command is unavailable in this terminal");
     }
     try {
+      const { setupReviewDiffTui } = await import("./private/opencode/review-diff-tui.mjs");
+      setupReviewDiffTui(context);
+    } catch {
+      console.warn("[apana] the Review diff command is unavailable in this terminal");
+    }
+    try {
       const { setupConnectOpenRouterTui } = await import("./private/opencode/connect-openrouter-tui.mjs");
       setupConnectOpenRouterTui(context);
     } catch {

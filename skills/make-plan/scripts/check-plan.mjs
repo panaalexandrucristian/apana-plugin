@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 // Checks the files of one make-plan folder against the format the skill fixes, one step at a time or all of them.
-// Usage: node check-plan.mjs <plan-folder> <request|research|approaches|comparison|review|plan|files|snapshot|all> [--round N] [--rounds N] [--verify-reviewed-plan]
+// Usage: node check-plan.mjs <plan-folder> <request|research|approaches|comparison|review|plan|files|snapshot|all> [--round N] [--rounds N] [--verify-reviewed-plan] [--out <folder>]
 // Exit 0: every check passed. Exit 1: the failures are printed, one per line, each naming the file and what to redo.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+// `snapshot` prints one JSON object { sha256, plan, filesRead }: the plan's digest and text from one read, and the text of 05-files-read.md (null when absent).
+// `snapshot --out <folder>` writes those two texts, exactly as read, to <folder>/plan.md and <folder>/files-read.md (no file when there is no list)
+// and prints { sha256, plan, filesRead } with the paths of the two files (filesRead null when there is none), so that no text passes through the caller.
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const STEPS = ["request", "research", "approaches", "comparison", "review", "plan", "files", "snapshot", "all"];
 const EVIDENCE = /(\S+\.\w+:\d+)|(https?:\/\/\S+)|(\b[0-9a-f]{7,40}\b)/;
@@ -286,12 +289,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     return at >= 0 ? Number(rest[at + 1]) : undefined;
   };
   if (!folder || !STEPS.includes(step)) {
-    console.error(`usage: check-plan.mjs <plan-folder> <${STEPS.join("|")}> [--round N] [--rounds N] [--verify-reviewed-plan]`);
+    console.error(`usage: check-plan.mjs <plan-folder> <${STEPS.join("|")}> [--round N] [--rounds N] [--verify-reviewed-plan] [--out <folder>]`);
     process.exit(2);
   }
-  const unknown = rest.filter((arg) => arg.startsWith("--") && !["--round", "--rounds", "--verify-reviewed-plan"].includes(arg));
+  const unknown = rest.filter((arg) => arg.startsWith("--") && !["--round", "--rounds", "--verify-reviewed-plan", "--out"].includes(arg));
   if (unknown.length) {
     console.error(`unknown flag ${unknown.join(", ")}; use --round N or --rounds N.`);
+    process.exit(2);
+  }
+  const outFolder = rest.includes("--out") ? rest[rest.indexOf("--out") + 1] : undefined;
+  if (rest.includes("--out") && (!outFolder || outFolder.startsWith("--") || step !== "snapshot")) {
+    console.error("usage: --out <folder> applies only to snapshot.");
     process.exit(2);
   }
   for (const name of ["--round", "--rounds"]) {
@@ -315,7 +323,25 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const bytes = readFileSync(join(folder, "plan.md"));
       const plan = bytes.toString("utf8");
       if (!Buffer.from(plan).equals(bytes) || !plan.trim()) throw new Error();
-      console.log(JSON.stringify({ sha256: sha256(bytes), plan }));
+      // the list of files read goes to the reviewer with the plan, as written, so that nobody has to read it back with line numbers
+      const list = join(folder, "05-files-read.md");
+      const filesRead = existsSync(list) ? readFileSync(list, "utf8") : null;
+      if (outFolder === undefined) console.log(JSON.stringify({ sha256: sha256(bytes), plan, filesRead }));
+      else {
+        // the texts go to files, from the same read, so that start-reviewer.mjs puts them in the brief and the main agent never holds them
+        try {
+          mkdirSync(outFolder, { recursive: true });
+          const planFile = resolve(outFolder, "plan.md");
+          const listFile = resolve(outFolder, "files-read.md");
+          writeFileSync(planFile, bytes);
+          if (filesRead === null) rmSync(listFile, { force: true });
+          else writeFileSync(listFile, filesRead);
+          console.log(JSON.stringify({ sha256: sha256(bytes), plan: planFile, filesRead: filesRead === null ? null : listFile }));
+        } catch (error) {
+          console.error(`snapshot --out: cannot write ${outFolder}: ${error.code ?? error.message}`);
+          process.exitCode = 1;
+        }
+      }
     } catch {
       console.error("plan.md: snapshot requires a readable, nonempty UTF-8 plan.");
       process.exitCode = 1;

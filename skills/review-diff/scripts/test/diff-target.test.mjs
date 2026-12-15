@@ -2,6 +2,7 @@
 // repositories and a fake `gh` (no network). Node stdlib only; the git cases are skipped when git is missing.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -773,6 +774,119 @@ else { console.error("fake gh: unexpected " + process.argv.slice(2).join(" ")); 
         const inside = run(repo, ["expect", digest, "edits.json", "uncommitted"]);
         assert.equal(inside.status, 2);
         assert.match(inside.stderr, /is inside the checkout, where it changes the reviewed state: write it outside/);
+      });
+    });
+
+    describe("patch", () => {
+      const hunkRows = (files) => files.flatMap((file) => file.hunks.map((h) => `${file.path}:${h.newStart} ${h.kind} ${{ change: `old ${h.oldStart},${h.oldCount} new ${h.newStart},${h.newCount}`, add: `new ${h.newStart},${h.newCount}`, delete: `old ${h.oldStart},${h.oldCount}` }[h.kind]}`));
+      const inventoryRows = (out) => section(out, "hunks").split("\n").slice(1).map((row) => row.trim()).filter(Boolean);
+      const gitPatch = (cwd, ...revisions) => git(cwd, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "-U0", "--src-prefix=a/", "--dst-prefix=b/", ...revisions);
+
+      it("prints the whole patch of uncommitted changes, then every untracked file as a new file, and nothing else", () => {
+        const repo = newRepo("patch");
+        put(repo, "a.txt", tenLines());
+        put(repo, "gone.txt", "g\n");
+        commit(repo, "first");
+        put(repo, "a.txt", tenLines([3, "L3"]));
+        rmSync(join(repo, "gone.txt"));
+        put(repo, "u.txt", "u1\nu2\n");
+        put(repo, "nonl.txt", "x");
+        put(repo, "empty.txt", "");
+        put(repo, "run.sh", "echo\n");
+        chmodSync(join(repo, "run.sh"), 0o755);
+        put(repo, 'q"uote.txt', "q\n");
+        writeFileSync(join(repo, "img.bin"), Buffer.from([0, 1, 2, 3]));
+        symlinkSync("a.txt", join(repo, "link"));
+        const out = ok(repo, ["patch", "uncommitted"]);
+        assert.ok(out.startsWith(`${gitPatch(repo, "HEAD")}\n`), "git's own patch comes first, unchanged");
+        for (const text of ["new file mode 100755\n--- /dev/null\n+++ b/run.sh\n@@ -0,0 +1 @@\n+echo\n", "new file mode 120000\n--- /dev/null\n+++ b/link\n@@ -0,0 +1 @@\n+a.txt\n\\ No newline at end of file\n", "+++ b/nonl.txt\n@@ -0,0 +1 @@\n+x\n\\ No newline at end of file\n", "+++ b/u.txt\n@@ -0,0 +1,2 @@\n+u1\n+u2\n"]) {
+          assert.ok(out.includes(text), text);
+        }
+        assert.match(out, /\ndiff --git a\/empty\.txt b\/empty\.txt\nnew file mode 100644\n(?!---)/);
+        assert.match(out, /\nBinary files \/dev\/null and b\/img\.bin differ\n/);
+        assert.ok(out.includes('diff --git "a/q\\"uote.txt" "b/q\\"uote.txt"\n'), "a name git quotes is quoted as git does");
+        const parsed = parsePatch(out);
+        assert.deepEqual(parsed.unparsed, []);
+        assert.deepEqual(hunkRows(parsed.files).sort(), inventoryRows(ok(repo, ["uncommitted"])).sort(), "the same hunks as the inventory");
+        assert.deepEqual(parsed.files.map((file) => file.path).sort(), ["a.txt", "empty.txt", "gone.txt", "img.bin", "link", "nonl.txt", 'q"uote.txt', "run.sh", "u.txt"]);
+      });
+
+      it("prints exactly the patch that the digest covers: the same state gives the same text, and any change gives another", () => {
+        const repo = scene();
+        const first = ok(repo, ["patch", "uncommitted"]);
+        assert.equal(ok(repo, ["patch", "uncommitted"]), first);
+        assert.equal(ok(base, ["-C", repo, "patch", "uncommitted"]), first, "-C runs it in another folder");
+        put(repo, "u.txt", "u1\nu3\n");
+        assert.notEqual(ok(repo, ["patch", "uncommitted"]), first);
+      });
+
+      it("prints text whose SHA-256 is the `patch sha256` of the snapshot manifest, for a commit and for tracked changes", () => {
+        const repo = newRepo("patch-hash");
+        put(repo, "a.txt", tenLines());
+        commit(repo, "first");
+        put(repo, "a.txt", tenLines([3, "L3"]));
+        const c2 = commit(repo, "second");
+        const manifestHash = (out) => /\n {2}patch sha256:([0-9a-f]{64})\n/.exec(out)[1];
+        const hashOf = (text) => createHash("sha256").update(text).digest("hex");
+        assert.equal(hashOf(ok(repo, ["patch", "commit", c2])), manifestHash(ok(repo, ["snapshot", "commit", c2])));
+        put(repo, "a.txt", tenLines([3, "L3"], [7, "L7"]));
+        assert.equal(hashOf(ok(repo, ["patch", "uncommitted"])), manifestHash(ok(repo, ["snapshot", "uncommitted"])));
+      });
+
+      it("prints the patch of a ref against its merge base, the untracked files included", () => {
+        const repo = newRepo("patch-ref");
+        put(repo, "a.txt", tenLines());
+        commit(repo, "first");
+        git(repo, "branch", "start");
+        put(repo, "a.txt", tenLines([2, "L2"]));
+        commit(repo, "second");
+        put(repo, "a.txt", tenLines([2, "L2"], [5, "L5"]));
+        put(repo, "u.txt", "u\n");
+        const out = ok(repo, ["patch", "ref", "start"]);
+        assert.ok(out.startsWith(`${gitPatch(repo, git(repo, "merge-base", "start", "HEAD"))}\n`));
+        assert.deepEqual(hunkRows(parsePatch(out).files).sort(), inventoryRows(ok(repo, ["ref", "start"])).sort());
+      });
+
+      it("prints the patch of a commit, between its fixed revisions, with no untracked file of the checkout", () => {
+        const repo = newRepo("patch-commit");
+        put(repo, "a.txt", tenLines());
+        put(repo, "old.txt", lines("r1", "r2", "r3", "r4", "r5"));
+        commit(repo, "first");
+        put(repo, "a.txt", tenLines([3, "L3"]));
+        renameSync(join(repo, "old.txt"), join(repo, "renamed.txt"));
+        const c2 = commit(repo, "second");
+        put(repo, "stray.txt", "stray\n");
+        const out = ok(repo, ["patch", "commit", c2]);
+        assert.equal(out, `${gitPatch(repo, `${c2}^`, c2)}\n`);
+        assert.ok(!out.includes("stray.txt"));
+      });
+
+      it("prints the patch of a PR between its merge base and its head, the one the snapshot is bound to", () => {
+        const repo = newRepo("patch-pr");
+        put(repo, "a.txt", tenLines());
+        const c1 = commit(repo, "first");
+        git(repo, "checkout", "-q", "-b", "feature");
+        put(repo, "a.txt", tenLines([3, "L3"]));
+        put(repo, "n.txt", "n\n");
+        const c2 = commit(repo, "feature");
+        git(repo, "remote", "add", "origin", "https://github.com/o/r.git");
+        const patchFile = join(base, `pr-${counter++}.patch`);
+        writeFileSync(patchFile, `${git(repo, "diff", c1, c2)}\n`);
+        const env = { PATH: `${ghBin}:${process.env.PATH}`, GH_FAKE_DIFF: patchFile, GH_FAKE_VIEW: JSON.stringify({ title: "t", body: "b", headRefOid: c2, baseRefOid: c1, baseRefName: "main" }) };
+        assert.equal(ok(repo, ["patch", "pr", "7"], env), `${gitPatch(repo, c1, c2)}\n`);
+      });
+
+      it("refuses what a snapshot refuses, with nothing on stdout, and needs a target", () => {
+        const repo = newRepo("patch-refuse");
+        put(repo, "a.txt", "a\n");
+        const root = commit(repo, "first");
+        const done = run(repo, ["patch", "commit", root]);
+        assert.equal(done.status, 3);
+        assert.equal(done.stdout, "");
+        assert.match(done.stderr, /is a root commit, which is not diffed/);
+        const usage = run(repo, ["patch"]);
+        assert.equal(usage.status, 2);
+        assert.equal(usage.stdout, "");
       });
     });
   });

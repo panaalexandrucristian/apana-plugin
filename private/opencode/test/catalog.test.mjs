@@ -62,6 +62,22 @@ describe("the text of a skill in OpenCode", () => {
     for (const id of ["review-diff", "review-plan"]) assert.match(byId[id].content, /use the `subagent` tool/);
     assert.match(byId["jev-decision-loop"].content, /Code Mode \(`execute`\) is refused/);
   });
+  it("tells the skills that take a model setting how the `model` of `subagent` is written", async () => {
+    const byId = Object.fromEntries((await loadCatalog()).skills.map((s) => [s.id, s]));
+    for (const id of ["make-plan", "review-diff"]) assert.match(byId[id].content, /The `model` of `subagent` is written `providerID\/modelID` or `providerID\/modelID#variant`/, id);
+  });
+  it("tells the skills that start a reviewer with start-reviewer.mjs not to use `subagent` for it", async () => {
+    const byId = Object.fromEntries((await loadCatalog()).skills.map((s) => [s.id, s]));
+    for (const id of ["make-plan", "review-diff"]) assert.match(byId[id].content, /The reviewer is the exception: it is started with `start-reviewer\.mjs`, as the skill says, not with `subagent`/, id);
+    assert.doesNotMatch(byId["review-plan"].content, /start-reviewer\.mjs/);
+  });
+  it("tells review-diff where the plans of make-plan are and what the session id is in OpenCode", async () => {
+    const { content } = (await loadCatalog()).skills.find((s) => s.id === "review-diff");
+    assert.match(content, /with the line `Session: \$OPENCODE_SESSION_ID`/);
+    assert.match(content, /under `\$XDG_DATA_HOME\/opencode\/apana\/plans\/make-plan\/` \(default `~\/\.local\/share\/opencode\/apana\/plans\/make-plan\/`\), not under `~\/\.claude\/plans\/`/);
+    assert.match(content, /`printenv OPENCODE_SESSION_ID`/);
+    assert.ok(!content.includes("${CLAUDE_SESSION_ID}"));
+  });
   it("replaces compact-session by the explicit-only description of what the adapter does", async () => {
     const { skills } = await loadCatalog();
     const compact = skills.find((s) => s.id === "compact-session");

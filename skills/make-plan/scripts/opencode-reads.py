@@ -8,7 +8,7 @@
 
 Output: {"sessions": [...], "children": {id: session}}. A session is {id, directory, title, parent, created, events}; the events,
 in transcript order, are the user messages (time, start of the text, attached skills) and the tool calls read, shell, subagent,
-skill and write with what they returned (a shell call keeps its workdir and the output the agent saw). "children" holds every session that a subagent call of a main session started.
+skill and write with what they returned (a shell call keeps its workdir and the output the agent saw). "children" holds every session that a subagent call of a main session started, and every reviewer that a shell call of `start-reviewer.mjs` started (it counts as a subagent call, with the title the program printed).
 Stored parts and the inline tail are read with compact-handoff's opencode_source.message_rows; the database is opened read-only
 (opencode_source.connect) and read in one transaction. Exit 1 with one line on stderr when it cannot be read. Stdlib only."""
 import json
@@ -57,6 +57,24 @@ def tool_event(part, default_time):
     return ev
 
 
+def reviewer_launch(ev):
+    """A reviewer that review-diff's start-reviewer.mjs started is a child like one that the subagent tool started: the program
+    prints one JSON line with the id of the session it made, and its brief, with the `Plan run:` line, is in the command."""
+    command = ev.get("command")
+    if ev.get("name") not in ("shell", "bash") or not isinstance(command, str) or "start-reviewer.mjs" not in command:
+        return None
+    for line in str(ev.get("output") or "").splitlines():
+        try:
+            found = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(found, dict) and found.get("ok") is True and isinstance(found.get("sessionID"), str):
+            run = PLAN_RUN.search(command)
+            return {"kind": "tool", "name": "subagent", "id": ev["id"], "t": ev["t"], "status": ev["status"], "child": found["sessionID"],
+                    "description": found.get("title"), "planRun": run.group(1) if run else None}
+    return None
+
+
 def events(conn, sid):
     out = []
     for _mid, typ, msg, _size in oc.message_rows(conn, sid):
@@ -72,6 +90,9 @@ def events(conn, sid):
                     ev = tool_event(part, t)
                     if ev:
                         out.append(ev)
+                        launched = reviewer_launch(ev)
+                        if launched:
+                            out.append(launched)
     return out
 
 

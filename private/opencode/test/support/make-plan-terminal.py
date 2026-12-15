@@ -1,4 +1,6 @@
-"""Run Make plan through the real OpenCode palette against the private runtime test server: five dialogs, then the command is sent."""
+"""Run a palette command of Apana through the real OpenCode terminal against the private runtime test server: its dialogs, then the command is sent.
+
+Without extra arguments it runs Make plan. Extra arguments after the request: the palette title, the toast that follows the last dialog, then the dialog titles."""
 import os
 import sys
 import time
@@ -8,8 +10,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "install
 from live_check import Terminal, until  # noqa: E402
 
 
+MAKE_PLAN = (
+    "Make plan", "Planning", "Plan writer model", "Plan writer effort", "Plan reviewer model", "Plan reviewer effort",
+    "Plan helpers model", "Plan helpers effort", "Review rounds",
+)
+
+
 def main():
-    binary, url, directory, session, title, request = sys.argv[1:]
+    binary, url, directory, session, title, request, *custom = sys.argv[1:]
+    command, started, *dialogs = custom or MAKE_PLAN
     terminal = Terminal([binary, "--server", url, "--session", session, directory], os.environ, directory)
     offset = 0
 
@@ -28,11 +37,11 @@ def main():
         expect("ctrl+p")
         send(b"\x10")
         time.sleep(0.5)
-        send(b"Make plan")
+        send(command.encode())
         palette = expect("Apana")
-        assert palette.count("Make plan") == 2, "Expected one query and one Make plan command in the filtered palette"
+        assert palette.count(command) == 2, f"Expected one query and one {command} command in the filtered palette"
         send(b"\r")
-        for dialog in ("Plan writer model", "Plan writer effort", "Plan reviewer model", "Plan reviewer effort", "Review rounds"):
+        for dialog in dialogs:
             expect(dialog)
             if dialog.endswith("model"):
                 expect("stub/m")
@@ -42,7 +51,7 @@ def main():
                 expect("Recommended")
             time.sleep(0.25)
             send(b"\r")
-        expect("Planning")
+        expect(started)
     finally:
         terminal.kill()
         os.close(terminal.fd)

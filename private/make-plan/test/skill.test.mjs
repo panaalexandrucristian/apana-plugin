@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -151,7 +153,77 @@ describe("make-plan skill", () => {
     assert.match(text, /never write into a plan folder that already exists/);
   });
 
-  it("lists the files read after the last round, from the session recorded in 00-request.md, and checks the list", () => {
+  it("writes and updates the list of files read after every step, not only at the end", () => {
+    const check = section("### Check every step");
+    assert.match(check, /After every step that passed its check \(the steps above, in order, and each review round\), write or update the list of files read: run `node \$\{CLAUDE_SKILL_DIR\}\/scripts\/files-read\.mjs <plan folder> --project <checkout path>` as one plain command with literal paths, then the step `files`/);
+    assert.match(check, /rewrites `05-files-read\.md` from the stored history each time/);
+    assert.match(check, /including the reads of the helpers, the writer and the reviewers that have finished/);
+    assert.match(check, /If the script prints a line and exits 1, it wrote nothing: go on without a list and repeat its line in the final message/);
+    assert.ok(!/After the last review round, run/.test(check), "the list is no longer written only after the last round");
+    assert.match(section("## Where everything is saved"), /rewritten after every step/);
+  });
+
+  it("puts the list of files read in the brief of every reviewer, and keeps the reviewer out of the plan folder", () => {
+    const text = section("## Part 5: review rounds");
+    assert.match(text, /Before starting each independent round, update the list of files read as `Check every step` says, then run `node \$\{CLAUDE_SKILL_DIR\}\/scripts\/check-plan\.mjs <plan folder> snapshot`/);
+    assert.match(text, /Without `--out`, decode the complete JSON output and give the reviewer the decoded `plan` text and the decoded `filesRead` text verbatim from that same snapshot/);
+    assert.match(text, /In both cases retain `sha256`; `filesRead` is the list of files read, or `null` when there is none: then say so, with the line the script printed/);
+    assert.match(text, /the list of files read, as context/);
+    assert.match(text, /holds paths and line ranges, not the code/);
+    assert.match(text, /not to edit any file, open a file of the plan folder, run a build or tests/);
+    assert.match(text, /Run that round's review check, then update the list of files read/);
+  });
+
+  it("starts the reviewer of a round in OpenCode with one command that takes the plan, the list and the plan's files from files, not through the conversation", () => {
+    const text = section("## Part 5: review rounds");
+    assert.match(text, /In OpenCode add `--out <snapshot folder>`, a new folder in the temporary folder, outside the plan folder and every repository: the script then writes the plan and the list, from that one read, to `plan\.md` and `files-read\.md` there and prints only `sha256` and the two paths \(`filesRead` is `null` when there is no list\), so that the texts never enter your conversation/);
+    assert.match(text, /in OpenCode with `\$\{CLAUDE_SKILL_DIR\}\/\.\.\/review-diff\/scripts\/start-reviewer\.mjs`, not with `subagent`, which would make you write the whole brief in this conversation/);
+    assert.match(text, /Check that the one JSON line it prints has `"ok":true` and `"verified":true`; exit 3 means it refused and says why/);
+    assert.match(text, /do not fall back to `subagent` on your own: say why and ask the owner/);
+    assert.match(text, /If it prints `"verified":null`, the reviewer started but its brief could not be read back: do not run the command again, which would start a second reviewer; wait for its report and say in your final message that the brief of that round was not confirmed/);
+    const lines = text.split("\n");
+    const at = lines.findIndex((line) => /^ {4}node \$\{CLAUDE_SKILL_DIR\}\/\.\.\/review-diff\/scripts\/start-reviewer\.mjs /.test(line));
+    assert.ok(at >= 0, "the command is in Part 5");
+    assert.equal(lines[at + 2], "    EOF");
+    for (const line of lines.slice(at, at + 3)) assert.equal(line.replaceAll("${CLAUDE_SKILL_DIR}", "").includes("$"), false, `no other variable in: ${line}`);
+    const dir = mkdtempSync(join(tmpdir(), "make-plan-start-reviewer-"));
+    try {
+      const folder = join(dir, "plan");
+      const snapshot = join(dir, "round-1");
+      mkdirSync(folder);
+      writeFileSync(join(folder, "00-request.md"), "## Request\nREQUEST TEXT\n");
+      writeFileSync(join(folder, "01-research.md"), "## Standards\nRESEARCH TEXT\n");
+      mkdirSync(snapshot);
+      writeFileSync(join(snapshot, "plan.md"), "PLAN TEXT\n");
+      writeFileSync(join(snapshot, "files-read.md"), "FILES READ TEXT\n");
+      const command = lines[at]
+        .trim()
+        .replace(/ <<'EOF'$/, "")
+        .replaceAll("${CLAUDE_SKILL_DIR}", join(ROOT, "skills", "make-plan"))
+        .replace("<n>", "1")
+        .replace("<reviewer>", "stub/m#high")
+        .replaceAll("<snapshot folder>", snapshot)
+        .replaceAll("<plan folder>", folder);
+      const out = join(dir, "brief.md");
+      const run = spawnSync("sh", ["-c", `${command} --dry-run ${out} <<'EOF'\nIndependent review pass: review the current plan.\nPlan run: ${folder}\nEOF`], { encoding: "utf8" });
+      assert.equal(run.status, 0, run.stderr);
+      const brief = readFileSync(out, "utf8");
+      const order = [
+        `Independent review pass: review the current plan.\nPlan run: ${folder}`,
+        "## The plan\n\nPLAN TEXT",
+        "## The list of files read\n\nFILES READ TEXT",
+        "## The request and the owner's answers (00-request.md)\n\n## Request\nREQUEST TEXT",
+        "## The helper reports (01-research.md)\n\n## Standards\nRESEARCH TEXT",
+      ].map((part) => brief.indexOf(part));
+      assert.ok(order.every((index) => index >= 0), `every part is in the brief: ${order}`);
+      assert.deepEqual(order, [...order].sort((a, b) => a - b), "in the order written");
+      assert.match(brief, /^You are a subagent spawned by another session\.\nIndependent review pass: review the current plan\.\nPlan run: /);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("lists the files read, from the session recorded in 00-request.md, and checks the list before the final check", () => {
     const text = section("## Where everything is saved");
     assert.match(text, /`## Collection source`/);
     assert.match(text, /`Session: \$\{CLAUDE_SESSION_ID\}`/);
@@ -177,8 +249,15 @@ describe("make-plan skill", () => {
 
   it("takes the models and rounds from the settings line that the terminal command writes", () => {
     const text = section("## Settings");
-    assert.match(text, /`\[make-plan settings\] writer=<ref> reviewer=<ref> rounds=<n>`/);
+    assert.match(text, /`\[make-plan settings\] writer=<ref> reviewer=<ref> helpers=<ref> rounds=<n>`/);
     assert.match(text, /use 2 review rounds/);
+    assert.match(text, /`helpers` as the `model` of each of the four helpers of Part 2/);
+    assert.match(text, /with no setting, pass no `model`/);
+  });
+
+  it("starts the four helpers on the helpers setting", () => {
+    const text = section("## Part 2: research before drafting");
+    assert.match(text, /start the four helpers in one message, in parallel, with the `helpers` setting as their `model`/);
   });
 });
 

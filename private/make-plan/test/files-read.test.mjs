@@ -289,8 +289,10 @@ const inline = (min, ...parts) => ({ type: "assistant", t: ms(min), data: { time
 const stored = (min, parts, tail = []) => ({ type: "assistant", t: ms(min), data: { time: { created: ms(min) }, content: tail }, parts });
 const ocRead = (min, id, path, header, metadata = { truncated: false }, input = { path }) => tool(min, id, "read", input, { text: `${header}\n1: x`, metadata });
 
-function openCodeFixture(base, { project, folder }) {
+function openCodeFixture(base, { project, folder, scripted = false }) {
   const p = (rel) => join(project, rel);
+  // a reviewer started by review-diff's start-reviewer.mjs through the shell, not by the subagent tool; the first run was refused (no output, exit 3), the second started the reviewer
+  const startReviewer = (min, id, description, out) => tool(min, id, "shell", { command: `node /plugin/skills/review-diff/scripts/start-reviewer.mjs --description "${description}" --text - <<'EOF'\nIndependent review pass: review the current plan.\nPlan run: ${folder}\nEOF` }, { text: out, metadata: { exit: out ? 0 : 3 } });
   const sub = (min, id, description, child, prompt) => tool(min, id, "subagent", { agent: "general", description, prompt }, { metadata: { sessionID: child, status: "running" } });
   const run = `Plan run: ${folder}\nDo the job.`;
   const spec = [
@@ -307,12 +309,14 @@ function openCodeFixture(base, { project, folder }) {
         [tool(12, "o3", "read", { path: p("gone.mjs") }, { status: "error", text: "File not found" }), tool(12, "o4", "read", { path: project }, { text: `Read directory ${project}, entries 1-2\nsrc/\ntest/` })]),
       inline(13, ocRead(13, "o5", "src/rel.mjs", "Read file src/rel.mjs, lines 1-3", { truncated: false }, { path: "src/rel.mjs" })),
       inline(14, sub(14, "s4", "Reviewer round 1", "ses_D1", `Independent review pass: review the current plan.\n${run}`), sub(15, "s5", "Reviewer round 1", "ses_D2", `Independent review pass: review the current plan.\n${run}`)),
+      ...(scripted ? [inline(16, startReviewer(16, "r1", "Reviewer round 2", ""), startReviewer(17, "r2", "Reviewer round 2", '{"ok":true,"sessionID":"ses_D3","parent":"ses_B","title":"Reviewer round 2","model":null,"verified":true,"chars":9,"sha256":"x","parts":[]}'))] : []),
     ] },
     { id: "ses_C", parent: "ses_A", directory: project, title: "Standards helper", created: ms(4), messages: [inline(4, ocRead(4, "c1", p("package.json"), `Read file ${p("package.json")}, lines 1-4`))] },
     { id: "ses_E", parent: "ses_A", directory: project, title: "Advisor", created: ms(5), messages: [inline(5, ocRead(5, "c2", p("advisor.mjs"), `Read file ${p("advisor.mjs")}, lines 1-4`))] },
     { id: "ses_F", parent: "ses_A", directory: project, title: "Draft make-plan approaches", created: ms(6), messages: [inline(6, ocRead(6, "c3", p("img.png"), "Image read successfully", {}, { path: p("img.png") }))] },
     { id: "ses_D1", parent: "ses_B", directory: project, title: "Reviewer round 1", created: ms(14), messages: [inline(14, ocRead(14, "c4", p("big.txt"), `Read file ${p("big.txt")}, lines 1-2000`, { truncated: true }))] },
     { id: "ses_D2", parent: "ses_B", directory: project, title: "Reviewer round 1", created: ms(15), messages: [inline(15, tool(15, "c5", "shell", { command: "ls" }, { metadata: { exit: 0 } }))] },
+    ...(scripted ? [{ id: "ses_D3", parent: "ses_B", directory: project, title: "Reviewer round 2", created: ms(17), messages: [inline(17, ocRead(17, "c6", p("late.mjs"), `Read file ${p("late.mjs")}, lines 1-5`))] }] : []),
   ];
   const data = join(base, "data");
   mkdirSync(join(data, "opencode"), { recursive: true });
@@ -353,6 +357,14 @@ describe("files-read.mjs in OpenCode", () => {
     const data = openCodeFixture(s.base, s);
     const out = collect({ folder: s.folder, project: s.project, env: { HOME: s.base, XDG_DATA_HOME: data, OPENCODE_SESSION_ID: "ses_B" }, now: NOW });
     assert.equal(body(out), openCodeExpected(s.project));
+  });
+
+  it("lists the reads of a reviewer that start-reviewer.mjs started through the shell, and of none that was refused", () => {
+    const s = setup();
+    const data = openCodeFixture(s.base, { ...s, scripted: true });
+    const out = collect({ folder: s.folder, project: s.project, env: { HOME: s.base, XDG_DATA_HOME: data, OPENCODE_SESSION_ID: "ses_B" }, now: NOW });
+    assert.equal(body(out), `${openCodeExpected(s.project)}\n\n## Subagent: Reviewer round 2\n- \`late.mjs\`: whole file`);
+    assert.deepEqual(out.gaps, []);
   });
 
   it("reads the sessions recorded in 00-request.md and keeps a partial read partial", () => {

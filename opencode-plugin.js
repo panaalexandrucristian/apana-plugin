@@ -33,6 +33,13 @@ export default {
     } catch {
       console.warn("[apana] Make plan is unavailable");
     }
+    let reviewDiff;
+    try {
+      const { setupReviewDiff } = await import("./private/opencode/review-diff.mjs");
+      reviewDiff = await setupReviewDiff(ctx);
+    } catch {
+      console.warn("[apana] Review diff is unavailable");
+    }
     let connectOpenRouter;
     try {
       const { setupConnectOpenRouter } = await import("./private/opencode/connect-openrouter-server.mjs");
@@ -53,6 +60,7 @@ export default {
         apana.dispose();
         await advisor?.dispose();
         await makePlan?.dispose();
+        await reviewDiff?.dispose();
         await connectOpenRouter?.dispose();
       } finally {
         await searchRead?.dispose();

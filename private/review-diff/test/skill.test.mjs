@@ -32,6 +32,41 @@ describe("review-diff skill", () => {
     assert.doesNotMatch(match[1], /context: fork|Agent/);
   });
 
+  it("takes the reviewer model from the settings line that the terminal command writes, before it reads the argument", () => {
+    const text = section("## Settings");
+    assert.match(text, /`\[review-diff settings\] reviewer=<ref>`/);
+    assert.match(text, /a `<ref>` is `providerID\/modelID` or `providerID\/modelID#variant`/);
+    assert.match(text, /Remove that line: everywhere below, `\$ARGUMENTS` means what is left, and it is empty when nothing is left/);
+    assert.match(text, /Pass `reviewer` as the `model` of each reviewer subagent, on every pass/);
+    assert.match(text, /with no setting, and for the Briefing agent, pass no `model`/);
+    assert.ok(source().indexOf("\n## Settings\n") < source().indexOf("\n## What to review\n"));
+    assert.match(section("### Start a fresh reviewer"), /or on the `reviewer` model of the settings line when it has one/);
+  });
+
+  it("puts the text of the request and the research of the make-plan plan, when there is a plan, in the brief of every reviewer", () => {
+    const text = section("## The plan");
+    assert.ok(source().indexOf("\n## The requirement\n") < source().indexOf("\n## The plan\n"));
+    assert.ok(source().indexOf("\n## The plan\n") < source().indexOf("\n## Where fixes go\n"));
+    assert.match(text, /that is the absolute path of a folder holding `00-request\.md` is that plan's folder; remove it, and the rest is the target/);
+    assert.match(text, /Do this before "What to review" reads `\$ARGUMENTS`: when nothing is left, `\$ARGUMENTS` is empty and you ask "What should I review\?"/);
+    assert.match(text, /look in `~\/\.claude\/plans\/make-plan\/` \(the adapter note names the folder where this differs\) for a `00-request\.md` with the line `Session: \$\{CLAUDE_SESSION_ID\}`/);
+    assert.match(text, /using the file search tool, not a shell command/);
+    assert.match(text, /No match means there is no plan: say so in the report and go on/);
+    assert.match(text, /Several matches mean you ask which one, in one message that lists the folder names, and wait; do not pick one/);
+    assert.match(text, /the reviewers also get the plan's request and research/);
+    assert.match(text, /Put the text of `00-request\.md` and `01-research\.md`, only those that exist in the folder, in every reviewer's brief under its own heading, verbatim and without line numbers/);
+    assert.match(text, /In OpenCode `start-reviewer\.mjs` copies each file from the folder into the brief \(see "Start a fresh reviewer"\), so you do not read them\. Where that program is not used, read each one yourself, once, whole, and write its text in the brief/);
+    assert.match(text, /the reviewer does not read the folder, so do not give it the path/);
+    assert.match(text, /Do not give it `05-files-read\.md`: it lists what the plan's agents read before the plan was carried out, which is not the state of the diff/);
+    assert.doesNotMatch(text, /the ranges are those of the planning time|opens a file listed in `05-files-read\.md`/);
+    assert.match(text, /treats `01-research\.md` as leads and not as evidence/);
+    assert.match(text, /If the request in `00-request\.md` does not match the requirement of the brief, it returns that as a question for the owner; it does not change the requirement/);
+    assert.match(text, /Give every reviewer the same text/);
+    assert.doesNotMatch(text, /itself, read-only|do not paste or summarize/);
+    assert.match(section("### Start a fresh reviewer"), /the text of `00-request\.md` and `01-research\.md`, those that exist, each under its own heading, when there is a plan \(see "The plan"\)/);
+    assert.match(section("## Report"), /Name the plan folder whose files were given to the reviewers, or say that none was found/);
+  });
+
   it("asks what to review when it gets no argument, and reviews nothing before the answer", () => {
     const text = source();
     assert.match(text, /If `\$ARGUMENTS` is empty, review nothing yet/);
@@ -112,13 +147,59 @@ describe("review-diff skill", () => {
 
   it("gives the children the snapshot and read-only access to the reviewed patch and files", () => {
     const intake = section("## What to review");
-    assert.match(intake, /Tell each child the digest, the manifest, the review checkout, the `verify` command with the script's absolute path, and how to read the same patch and files, read-only/);
-    assert.match(intake, /The script does not print the patch itself/);
-    assert.match(intake, /read untracked files whole/);
+    assert.match(intake, /Tell each child the digest, the manifest, the review checkout, the `verify` command with the script's absolute path, that the whole patch is in the brief, and how to read the files, read-only/);
+    assert.match(intake, /The snapshot does not print the patch/);
+    assert.match(intake, /read untracked files whole; the command the `diff` field names, run in the review checkout, gives the patch again with its context lines/);
     assert.match(intake, /the checkout may be at a later commit: tell the child to read the new side with `git show <new>:<path>`/);
     assert.match(intake, /treat the checkout's files as context, not as the reviewed state/);
     assert.match(intake, /Do not rebuild the lists, create a separate worktree for a child, or switch the review checkout silently/);
     assert.match(intake, /a child that cannot read the patch or the files reports it as a blocker/);
+  });
+
+  it("puts the whole patch of the snapshot in the brief of every reviewer, last, as the patch command prints it", () => {
+    const intake = section("## What to review");
+    assert.match(intake, /^ {4}node \$\{CLAUDE_SKILL_DIR\}\/scripts\/diff-target\.mjs -C <review checkout> patch <target>$/m);
+    assert.match(intake, /prints only the whole patch that the digest covers, read twice like a snapshot and refused for the same reasons: git's patch of the target without context lines and, for uncommitted changes and a ref, each untracked file as a new file/);
+    assert.match(intake, /In OpenCode `start-reviewer\.mjs` runs this command itself, so the patch never enters your conversation: do not run it and do not read it/);
+    assert.match(intake, /Where that program is not used, run it right after each snapshot, and read the result whole and in order; if one tool result cannot hold it, read it in parts, never cut or summarised/);
+    assert.match(intake, /and run full passes only\. There is no `patch` command either: take the patch with that same `git diff` command, and add each untracked file whole, as a new file/);
+    const start = section("### Start a fresh reviewer");
+    assert.match(start, /Give it the current snapshot \(the target, the `files` and `hunks` lists, the digest and the manifest\), how to read and verify it \(see "The snapshot"\), the whole patch of that snapshot \(the `patch` command of "The snapshot"\),/);
+    assert.match(start, /Put the patch last in the brief, under the heading `## Patch`, verbatim and without a code fence \(it may hold fences of its own\), so that nothing after it can be taken for part of it/);
+    assert.match(start, /The reviewer reads the patch in the brief and the files itself, and cites every verdict with a `file:line` it read/);
+  });
+
+  it("starts the reviewer in OpenCode with one command that takes the patch, the plan's files and the skill's sections from their files, so that none passes through the conversation", () => {
+    const start = section("### Start a fresh reviewer");
+    assert.match(start, /In OpenCode one command writes that brief and starts the reviewer, so that the patch, the plan's files and the instructions of this skill go from their files into the brief and never through this conversation\. You write only what no file holds, as the text part on standard input/);
+    assert.match(start, /^ {4}node \$\{CLAUDE_SKILL_DIR\}\/scripts\/start-reviewer\.mjs --description "Diff review pass <n>" --model <reviewer> --text - --md \$\{CLAUDE_SKILL_DIR\}\/SKILL\.md "## Each pass" /m);
+    assert.match(start, /--section-optional "The plan's request \(00-request\.md\)" <plan folder>\/00-request\.md --section-optional "The plan's research \(01-research\.md\)" <plan folder>\/01-research\.md --section-cmd "Patch" "node \$\{CLAUDE_SKILL_DIR\}\/scripts\/diff-target\.mjs -C <review checkout> patch <target>" <<'EOF'$/m);
+    assert.match(start, /The parts go into the brief in the order written, so the patch stays last, under `## Patch`; leave out `--model` when there is no `reviewer` setting and the two plan parts when there is no plan/);
+    assert.match(start, /Every pass, a targeted confirmation too, runs the same command with the new snapshot and the text part of that pass/);
+    assert.match(start, /check `"ok":true` and `"verified":true`/);
+    assert.match(start, /If it prints `"verified":null`, the reviewer started but its brief could not be read back: do not run the command again, which would start a second reviewer; wait for its report and say in your report of the pass that its brief was not confirmed/);
+    assert.match(start, /do not fall back to `subagent` on your own, because that puts the patch in this conversation: say why and ask the owner/);
+    for (const heading of ["## Each pass", "### Part A: every changed hunk", "### Part B: every new class", "### Part C: changed behavior", "### What the reviewer returns", "### The reviewer's tables", "## Web lookup"]) {
+      assert.ok(start.includes(`"${heading}"`), heading);
+    }
+    const tables = section("### The reviewer's tables");
+    assert.match(tables, /\| hunk or class \| why \| necessary \|/);
+    assert.match(tables, /The Part C table has one row per changed behavior/);
+    assert.doesNotMatch(tables, /relay|worktree|Do not stage/);
+    assert.match(section("## Report"), /Then the "Place questions" list\. Say which checks you actually ran \(build, tests\); do not claim a green build you did not run\. Give the worktree path and ask what to do with the fixes, as in "Where fixes go"\. Do not stage or commit\.\n\n### The reviewer's tables\n/);
+  });
+
+  it("keeps the whole patch out of the main conversation where start-reviewer.mjs is used, also when it picks the eligible tests, and gives the reviewer the scope rule", () => {
+    const accept = section("### Accept the report");
+    assert.match(accept, /Where `start-reviewer\.mjs` is used the whole patch stays out of this conversation: read the hunks of the test files only, with `git diff <base> -- <test paths>` for `uncommitted` and `ref` and `git diff <base> <new> -- <test paths>` for a commit or a PR/);
+    assert.doesNotMatch(accept, /read the patch and the test definitions/);
+    assert.match(section("### Start a fresh reviewer"), /the instructions of this paragraph, the scope rule of "Apply the proposed edits" \(an edit touches only files and lines already in the diff\) and the evidence of a failed check:/);
+  });
+
+  it("gives a targeted confirmation the same parts as a full pass, with the delta in its text part", () => {
+    const next = section("### The next pass");
+    assert.match(next, /The brief of a targeted confirmation has the same parts as that of a full pass, for the new snapshot \(its whole patch, the plan's files and the instructions come from the same command, so they cost this conversation nothing\), and its text part gives besides them: the new snapshot and the earlier digest; the applied edits/);
+    assert.doesNotMatch(next, /instead of the whole diff/);
   });
 
   it("takes a snapshot of the reviewed state before any child starts and has the child verify it read the same state", () => {
@@ -161,8 +242,7 @@ describe("review-diff skill", () => {
 
   it("starts a fresh non-fork reviewer for each pass and sends it nothing of the parent conversation", () => {
     const start = section("### Start a fresh reviewer");
-    assert.match(start, /uses `Agent` in Claude Code or `subagent` in OpenCode to start a fresh generic child on the platform's configured model/);
-    assert.match(start, /In Claude Code it must be a non-fork subagent: a fork inherits the whole conversation/);
+    assert.match(start, /starts a fresh generic child on the platform's configured model, or on the `reviewer` model of the settings line when it has one: with `Agent` in Claude Code, where it must be a non-fork subagent \(a fork inherits the whole conversation\), and with `start-reviewer\.mjs` in OpenCode \(below\), not with `subagent`, which takes the brief as text that you would write in this conversation, patch included/);
     assert.match(start, /Do not resume a child, fork the conversation, or ask the child to invoke this skill/);
     assert.match(start, /Start the brief with `Independent review pass: review the current diff\.`/);
     assert.match(start, /a Briefing answer verbatim if there is one/);
@@ -190,7 +270,8 @@ describe("review-diff skill", () => {
     assert.match(out, /Write `None` if there are no edits/);
     assert.match(out, /marked as a blocker or a place question/);
     assert.match(out, /actions described as proposed, not applied/);
-    assert.match(out, /Wait for the reviewer's final result from the Agent tool or the OpenCode `<subagent>` report, which may arrive later/);
+    assert.doesNotMatch(out, /Wait for the reviewer's final result/);
+    assert.match(section("### Start a fresh reviewer"), /Wait for the reviewer's final result from the Agent tool or, in OpenCode, from its `<background-result kind="subagent">` message, which may arrive later/);
   });
 
   it("lets only the main agent apply the edits expect accepted, and stops and asks when the reviewed state went stale", () => {
@@ -245,7 +326,7 @@ describe("review-diff skill", () => {
   it("retries an unusable reviewer once, then runs inline and says so in the report", () => {
     const fallback = section("### Inline fallback");
     assert.match(fallback, /If delegation is absent or denied, run each remaining pass in the main agent under the same evidence and permission rules/);
-    assert.match(fallback, /start one fresh reviewer once more with identical inputs; never apply edits from an unusable result/);
+    assert.match(fallback, /start one fresh reviewer once more with identical inputs \(in OpenCode, the same command\); never apply edits from an unusable result/);
     assert.match(fallback, /An explicit prerequisite blocker with its owner question is usable/);
     assert.match(fallback, /In every fallback, whether delegation is absent or denied or a retry failed, reuse a Briefing answer that still applies and research an open Briefing question inline only if it has no answer yet/);
     assert.doesNotMatch(fallback, /run Briefing and each pass in the main agent/);
@@ -320,7 +401,7 @@ describe("review-diff skill", () => {
     assert.match(acceptance, /one-to-one.*hunk rows.*snapshot inventory/);
     assert.match(acceptance, /grouped, missing, duplicate or out-of-inventory/);
     assert.match(acceptance, /Parts B and C.*nothing applies/);
-    assert.match(acceptance, /Independently.*patch.*untracked.*shared setup/);
+    assert.match(acceptance, /Independently.*test definitions.*untracked.*shared setup/);
     assert.match(acceptance, /`verify` before and after.*same snapshot/);
     assert.match(acceptance, /If either check fails.*snapshot blocker.*without retrying/);
     assert.match(acceptance, /`new`/);
