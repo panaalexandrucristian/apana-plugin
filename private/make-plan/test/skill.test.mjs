@@ -140,6 +140,28 @@ describe("make-plan skill", () => {
     assert.match(text, /`## Stop early: no further rounds` after the digest/);
   });
 
+  it("limits the rounds to the configured count and one confirmation round, and lets only a blocker start it", () => {
+    const text = section("## Part 5: review rounds");
+    assert.match(text, /never more than one round after them: the confirmation round of the round limit below, so `rounds` \+ 1 rounds in all \(3 without a setting\)/);
+    assert.match(text, /\*\*Round limit\.\*\* A plan is reviewed at most `rounds` \+ 1 times, and a refinement never starts a round/);
+    assert.match(text, /After round `rounds`, if the edits applied since the latest snapshot include a `\[blocker\]`, start the confirmation round, `04-review-round-<rounds \+ 1>\.md`/);
+    assert.match(text, /each edit applied since the snapshot that round reviews \(its label, exact old text and exact new text\)/);
+    assert.match(text, /Edits from owner replies and final checks follow the same rule: label each one and add it as a line to `## Applied edits` of the latest round file/);
+    assert.match(text, /`## Stop at the round limit: no further rounds` after the digest/);
+    assert.match(text, /list in the final message every edit that no reviewer saw as `not independently reviewed`, with its label/);
+    assert.match(text, /with each edit you applied as one line `- <id> \[blocker\]: what changed` or `- <id> \[refinement\]: what changed`/);
+    assert.ok(!/even after the configured count or an early stop/.test(text), "no extra round without a limit");
+    assert.match(section("## Final message"), /every edit that no reviewer saw \(`not independently reviewed`, with its label\)/);
+  });
+
+  it("defines a blocker in the same words as review-plan, which asks the reviewer to label each proposed edit", () => {
+    const definition = /A `\[blocker\]` is an edit without which the plan, carried out as written, would not meet the requirement or an owner decision, would break a contract or a project standard, would name something that does not exist, or would leave a requirement without any acceptance criterion; everything else is a `\[refinement\]` \(wording, a missing part of a criterion that exists, one more precondition or case of a test scenario, a smaller step\)\./;
+    assert.match(section("## Part 5: review rounds"), definition);
+    assert.match(read("review-plan"), definition);
+    assert.match(section("## Part 5: review rounds"), /with each proposed edit labeled `\[blocker\]` or `\[refinement\]` as that skill defines/);
+    assert.match(read("review-plan"), /Begin each replacement with its label, `\[blocker\]` or `\[refinement\]`/);
+  });
+
   it("saves each reviewer report in full, not as a summary", () => {
     assert.match(section("## Part 5: review rounds"), /as the complete text it returned, copied word for word/);
   });

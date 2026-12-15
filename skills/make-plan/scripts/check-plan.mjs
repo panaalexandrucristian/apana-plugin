@@ -2,6 +2,8 @@
 // Checks the files of one make-plan folder against the format the skill fixes, one step at a time or all of them.
 // Usage: node check-plan.mjs <plan-folder> <request|research|approaches|comparison|review|plan|files|snapshot|all> [--round N] [--rounds N] [--verify-reviewed-plan] [--out <folder>]
 // Exit 0: every check passed. Exit 1: the failures are printed, one per line, each naming the file and what to redo.
+// `all` allows `--rounds N` review rounds and one confirmation round after them (N + 1 in all); a round file beyond that fails.
+// A round at or after round N may end with `## Stop at the round limit: no further rounds` after its digest, with every applied edit a labeled line (`- <id> [blocker]: ...` or `[refinement]`); after round N only refinements may be left unreviewed.
 // `snapshot` prints one JSON object { sha256, plan, filesRead }: the plan's digest and text from one read, and the text of 05-files-read.md (null when absent).
 // `snapshot --out <folder>` writes those two texts, exactly as read, to <folder>/plan.md and <folder>/files-read.md (no file when there is no list)
 // and prints { sha256, plan, filesRead } with the paths of the two files (filesRead null when there is none), so that no text passes through the caller.
@@ -14,6 +16,7 @@ const EVIDENCE = /(\S+\.\w+:\d+)|(https?:\/\/\S+)|(\b[0-9a-f]{7,40}\b)/;
 const UNSURE = /\b(probably|presumably|maybe|perhaps|TBD|TODO|I assume|we assume|should work|I believe|I guess|not sure|unsure)\b/i;
 const NO_REPORT = /^Not independently reviewed: .{3,}/;
 const STOP_EARLY = "Stop early: no further rounds";
+const ROUND_LIMIT = "Stop at the round limit: no further rounds";
 const PLAN_DIGEST = "Reviewed plan SHA-256";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const LEGACY_STOP = /^## Applied edits\s*\n+\s*None\.?[ \t]*\n(?:(?!^## )[^\n]*\n)*\n*^## Stop early: no further rounds\s*$/m;
@@ -234,25 +237,48 @@ function checkRounds(folder, fails, rounds, verifyReviewedPlan) {
     last = round;
   }
 
+  const limit = rounds + 1;
+  if (last > limit) fails.push(`04-review-round-${last}.md: round ${last} is beyond the round limit (${rounds} configured + 1 confirmation = ${limit}). Apply what it proposes, list the edits as not independently reviewed and stop.`);
+
   const { text = "" } = latest;
   const { headings, applied, footer, records, digest } = reviewFooter(text);
-  const noEdits = applied >= 0 && /^None\.?$/.test(headings[applied].body.trim());
+  const appliedBody = applied >= 0 ? headings[applied].body.trim() : "";
+  const noEdits = applied >= 0 && /^None\.?$/.test(appliedBody);
   const stopIndex = digest ? 1 : 0;
   const stop = footer[stopIndex];
   const stopped = reportValid && noEdits && footer.length === stopIndex + 1
     && stop?.title === STOP_EARLY;
+
+  // The round limit: after the configured count, a round may end with edits that no round saw. Each applied edit is a labeled line;
+  // after round `rounds` only refinements may be left unreviewed, after the confirmation round (`rounds` + 1) any edit may.
+  const labeled = appliedBody.split("\n").filter((line) => /^\s*(?:[-*]|\d+[.)])\s/.test(line));
+  const unlabeled = labeled.filter((line) => !/\[(?:blocker|refinement)\]/.test(line));
+  const blockers = labeled.filter((line) => /\[blocker\]/.test(line));
+  const atLimit = last >= rounds && reportValid && digest && footer.length === stopIndex + 1 && stop?.title === ROUND_LIMIT;
+  let limitStop = false;
+  if (atLimit && !noEdits) {
+    if (!labeled.length || unlabeled.length) fails.push(`04-review-round-${last}.md: after the round limit marker, \`## Applied edits\` lists each edit as a line \`- <id> [blocker]: ...\` or \`- <id> [refinement]: ...\`; label every one.`);
+    else if (last === rounds && blockers.length) fails.push(`04-review-round-${last}.md: a [blocker] edit was applied after round ${last}; start the confirmation round ${limit}, then put the limit marker after its digest.`);
+    else limitStop = true;
+  } else if (atLimit) limitStop = true;
+
   let covered = false;
   if (verifyReviewedPlan) {
     const planPath = join(folder, "plan.md");
-    if (!reportValid || !digest || !noEdits) {
-      fails.push("plan.md: the latest round must be an independent report with one valid reviewed-plan digest and no applied edits. Start a fresh reviewer.");
+    if (limitStop) {
+      covered = existsSync(planPath) && digest === sha256(readFileSync(planPath));
+      if (!covered && noEdits) fails.push(`plan.md: bytes differ from round ${last}'s snapshot and its \`## Applied edits\` says \`None\`. Record each edit there with its label, or start a fresh reviewer.`);
+      else if (!covered) fails.push(`warning: plan.md differs from round ${last}'s snapshot by the edits listed under its \`## Applied edits\`: no round saw them, and the final message must list them as not independently reviewed.`);
+      if (blockers.length) fails.push(`warning: round ${last} applied [blocker] edits at the round limit: no round saw them, and the final message must say so.`);
+    } else if (!reportValid || !digest || !noEdits) {
+      fails.push(`plan.md: the latest round must be an independent report with one valid reviewed-plan digest and no applied edits, or end at the round limit with \`## ${ROUND_LIMIT}\` after its digest. Start a fresh reviewer.`);
     } else if (existsSync(planPath)) {
       covered = digest === sha256(readFileSync(planPath));
       if (!covered) fails.push(`plan.md: bytes differ from round ${last}'s snapshot. Start a fresh reviewer.`);
     }
   }
-  const canStop = verifyReviewedPlan ? stopped && covered
-    : records.length ? stopped : LEGACY_STOP.test(text);
+  const canStop = verifyReviewedPlan ? limitStop || (stopped && covered)
+    : limitStop || (records.length ? stopped : LEGACY_STOP.test(text));
   if (!canStop) {
     for (let n = last + 1; n <= rounds; n += 1) missing(n);
   }

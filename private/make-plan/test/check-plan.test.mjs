@@ -160,11 +160,11 @@ describe("make-plan check-plan.mjs", () => {
     }
   });
 
-  it("snapshots exact bytes and requires a fresh review after edits in configured and extra rounds", () => {
+  it("snapshots exact bytes and requires a fresh review after edits, within the round limit", () => {
     const dir = folder();
     const plan = join(dir, "plan.md");
     const roundFile = (n) => join(dir, `04-review-round-${n}.md`);
-    const verify = () => spawnSync(process.execPath, [SCRIPT, dir, "all", "--rounds", "5", "--verify-reviewed-plan"], { encoding: "utf8" });
+    const verify = () => spawnSync(process.execPath, [SCRIPT, dir, "all", "--rounds", "2", "--verify-reviewed-plan"], { encoding: "utf8" });
     const snapshot = () => JSON.parse(execFileSync(process.execPath, [SCRIPT, dir, "snapshot"], { encoding: "utf8" }));
     const record = ({ sha256 }, report = REPORT) => `${report}\n## Reviewed plan SHA-256\n${sha256}\n`;
     try {
@@ -172,27 +172,74 @@ describe("make-plan check-plan.mjs", () => {
       const first = snapshot();
       assert.deepEqual(Buffer.from(first.plan), readFileSync(plan));
       assert.equal(first.sha256, createHash("sha256").update(readFileSync(plan)).digest("hex"));
-      for (let n = 3; n < 5; n += 1) writeFileSync(roundFile(n), REPORT);
-      writeFileSync(roundFile(5), record(first));
+      writeFileSync(roundFile(2), record(first));
       assert.equal(verify().status, 0);
       utimesSync(plan, new Date(0), new Date(0));
       assert.equal(verify().status, 0);
 
       writeFileSync(plan, first.plan.replace("café", "edited"));
-      assert.match(verify().stdout, /bytes differ from round 5/);
+      assert.match(verify().stdout, /bytes differ from round 2/);
       const next = snapshot();
-      const editedReport = REPORT.replace("## Applied edits\nNone.", "## Applied edits\nEdited the plan.");
-      writeFileSync(roundFile(6), record(next, editedReport));
-      assert.match(execFileSync(process.execPath, [SCRIPT, dir, "review", "--round", "6"], { encoding: "utf8" }), /OK: step review/);
-      assert.equal(verify().status, 1, "applied edits require another pass even if bytes still match");
-      writeFileSync(plan, next.plan.replace("edited", "edited again"));
-      writeFileSync(roundFile(7), record(snapshot()));
+      const editedReport = REPORT.replace("## Applied edits\nNone.", "## Applied edits\n- e1 [blocker]: edited the plan.");
+      writeFileSync(roundFile(3), record(next, editedReport));
+      assert.match(execFileSync(process.execPath, [SCRIPT, dir, "review", "--round", "3"], { encoding: "utf8" }), /OK: step review/);
+      const refused = verify();
+      assert.equal(refused.status, 1, "applied edits and no limit marker are not accepted, even if bytes still match");
+      assert.match(refused.stdout, /or end at the round limit with `## Stop at the round limit: no further rounds`/);
+      writeFileSync(roundFile(3), record(snapshot()));
       assert.equal(verify().status, 0);
-      writeFileSync(roundFile(7), record(snapshot()) + record(snapshot(), ""));
+      writeFileSync(roundFile(3), record(snapshot()) + record(snapshot(), ""));
       assert.equal(verify().status, 1, "duplicate digest is not valid coverage");
+      writeFileSync(roundFile(3), record(snapshot()));
+      writeFileSync(roundFile(4), record(snapshot()));
+      const beyond = verify();
+      assert.equal(beyond.status, 1, "a round after the confirmation round is refused");
+      assert.match(beyond.stdout, /04-review-round-4\.md: round 4 is beyond the round limit \(2 configured \+ 1 confirmation = 3\)/);
     } finally {
       rmSync(dir, { recursive: true });
     }
+  });
+
+  it("ends at the round limit with edits that no round saw, and refuses what the limit does not allow", () => {
+    const MARKER = "\n## Stop at the round limit: no further rounds\n";
+    const edits = (lines) => REPORT.replace("## Applied edits\nNone.\n", `## Applied edits\n${lines}\n`);
+    const sealed = (report, marker = MARKER, plan = FILES["plan.md"]) => `${report}\n## Reviewed plan SHA-256\n${createHash("sha256").update(plan).digest("hex")}\n${marker}`;
+    const EDITED = FILES["plan.md"].replace("Then: add the function.", "Then: add the function in src/greet.mjs.");
+    const verify = (change, rounds = 2) => {
+      const dir = folder({ "plan.md": EDITED, ...change });
+      try {
+        return checkPlan(dir, "all", { rounds, verifyReviewedPlan: true });
+      } finally {
+        rmSync(dir, { recursive: true });
+      }
+    };
+    const errors = (out) => out.filter((line) => !line.startsWith("warning:"));
+    const warnings = (out) => out.filter((line) => line.startsWith("warning:"));
+    const REFINE = "- e1 [refinement]: reworded step 1.";
+    const BLOCK = "- e2 [blocker]: added the missing criterion.";
+
+    // after the configured round: refinements only may stay unreviewed, with a warning that names the difference
+    const refined = verify({ "04-review-round-2.md": sealed(edits(REFINE)) });
+    assert.deepEqual(errors(refined), []);
+    assert.match(warnings(refined).join("\n"), /plan\.md differs from round 2's snapshot by the edits listed under its `## Applied edits`/);
+    assert.match(errors(verify({ "04-review-round-2.md": sealed(edits(`${REFINE}\n${BLOCK}`)) })).join("\n"), /a \[blocker\] edit was applied after round 2; start the confirmation round 3/);
+
+    // the confirmation round: any labeled edit may stay, the blockers are named in a warning
+    const confirmed = verify({ "04-review-round-3.md": sealed(edits(`${REFINE}\n${BLOCK}`)) });
+    assert.deepEqual(errors(confirmed), []);
+    assert.match(warnings(confirmed).join("\n"), /round 3 applied \[blocker\] edits at the round limit/);
+
+    // what the limit does not allow
+    assert.ok(errors(verify({ "04-review-round-3.md": sealed(edits(REFINE), "") })).length > 0, "edits and no marker");
+    assert.match(errors(verify({ "04-review-round-3.md": sealed(edits("Edited the plan."), MARKER) })).join("\n"), /label every one/);
+    assert.match(errors(verify({ "04-review-round-3.md": sealed(edits(`${REFINE}\n- e3: no label.`), MARKER) })).join("\n"), /label every one/);
+    assert.match(errors(verify({ "04-review-round-3.md": sealed(REPORT, MARKER) })).join("\n"), /bytes differ from round 3's snapshot and its `## Applied edits` says `None`/);
+    assert.deepEqual(errors(verify({ "04-review-round-3.md": sealed(REPORT, MARKER, EDITED) })), [], "the marker after a round that changed nothing and covers the final bytes");
+    assert.ok(errors(verify({ "04-review-round-1.md": sealed(edits(REFINE), MARKER), "04-review-round-2.md": null })).some((line) => line.startsWith("04-review-round-2.md:")), "the marker before the configured count does not end the rounds");
+    assert.ok(errors(verify({ "04-review-round-3.md": `${sealed(edits(REFINE), MARKER)}\n## Notes\nx\n` })).length > 0, "nothing may follow the marker");
+    assert.match(errors(verify({ "04-review-round-3.md": sealed(REPORT), "04-review-round-4.md": sealed(REPORT, MARKER, EDITED) })).join("\n"), /round 4 is beyond the round limit \(2 configured \+ 1 confirmation = 3\)/);
+    assert.ok(errors(verify({ "04-review-round-5.md": REPORT }, 5)).some((line) => line.startsWith("04-review-round-3.md:")), "a gap is still a gap");
+    assert.ok(errors(verify({ "04-review-round-3.md": sealed(edits(REFINE)) }, 5)).some((line) => line.startsWith("04-review-round-4.md:")), "with 5 configured rounds, a marker after round 3 does not end the rounds");
   });
 
   it("snapshots the list of files read with the plan, exactly as written, or null when there is none", () => {
