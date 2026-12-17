@@ -28,6 +28,7 @@
     "test:opencode-plugin-skills-sync": "python3 -B -m unittest discover -s skills/opencode-plugin-skills-sync/scripts -p 'test_*.py'",
     "test:opencode-auto": "node --test private/opencode-auto/test/*.mjs && python3 -B -W ignore skills/install-opencode-auto/scripts/test_setup.py",
     "test:opencode-runtime": "APANA_OPENCODE_RUNTIME=1 node --test --test-timeout=300000 private/opencode/test/runtime.test.mjs private/opencode-auto/test/runtime.test.mjs",
-    "test:claude-scope": "python3 -B -m unittest skills/uninstall-claude-scope/scripts/test_uninstall.py"
+    "test:claude-scope": "python3 -B -m unittest skills/uninstall-claude-scope/scripts/test_uninstall.py",
+    "test:write-evals": "python3 -B -m unittest discover -s skills/write-evals/scripts -p 'test_*.py'"
   }
 }

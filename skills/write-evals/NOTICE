@@ -1,0 +1,68 @@
+write-evals: attribution and licence
+====================================
+
+This skill folder (skills/write-evals/) is derived from the evals-ops skill of the open-source
+repository 0xDarkMatter/claude-mods, and modified for the apana plugin. It covers every file in this
+folder: SKILL.md, NOTICE, references/, assets/ and scripts/.
+
+Upstream
+--------
+
+- Repository: 0xDarkMatter/claude-mods
+- Skill path: skills/evals-ops
+- Pinned commit: 25a03abe26f6c595243a81104e831ab8c597bdbf
+- Page: https://github.com/0xDarkMatter/claude-mods/tree/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/evals-ops
+- Upstream licence: MIT (the repository licence; the upstream SKILL.md frontmatter also says MIT)
+
+The upstream work is not claimed as original. The files here are adapted from it or written new, and
+they are provided under the same MIT licence, which is reproduced below. Keep this NOTICE with any
+copy of a file from this folder.
+
+What was done with each upstream file (20 files at the pinned commit)
+-----------------------------------------------------------------------
+
+Kept or trimmed into this folder:
+
+- PROVENANCE.txt and LICENSE-claude-mods.txt: their content is this NOTICE (repository, path, commit, the MIT text below).
+- SKILL.md: trimmed and rewritten as SKILL.md. Kept: deterministic checks first, a judge needs human calibration, judge bias controls, start from a JSONL file and a local runner.
+- references/golden-datasets.md: trimmed into references/dataset.md. Kept: reviewed and versioned cases, the why field, case sources, human review of synthetic expectations, never edit a case to make it pass, saturation. Dropped: bucket target shares, size bands, the cost estimate and the freeze manifest (replaced by dataset_sha256 in every summary).
+- references/eval-taxonomy.md: trimmed into references/graders.md (grade the outcome; path checks only as diagnostics) and references/harness.md (pass@k and pass^k). Dropped: the lucky-pass section and the metric catalogue.
+- references/llm-judge.md: trimmed into references/graders.md (when a judge is needed, rubric design) and references/judge-calibration.md (bias controls and the method). Dropped: judge panels and the fixed kappa bands.
+- references/annotation-workflow.md: trimmed into references/judge-calibration.md (an independent second labeller as a diagnostic, blind labelling, the unsure option, reasons, adjudication). Dropped: labeller table, cost estimates and the drift table.
+- references/hillclimbing.md: only the train, validation and held-out separation is kept, in references/dataset.md.
+- assets/judge-rubric.template.md: kept and trimmed as assets/judge-rubric.template.md (the fixed kappa gate and sample range were removed; an unknown answer and a data-not-instructions rule were added).
+- assets/golden-set.example.jsonl: trimmed and rewritten as assets/cases.example.jsonl in a new schema.
+- assets/eval-runner.template.py: replaced by scripts/eval_harness.py, which has working adapters and per-trial fault isolation.
+- scripts/judge-calibration.py: its confusion matrix, per-class agreement, Cohen kappa and disagreement list are rewritten inside scripts/eval_harness.py (check-graders). The kappa bands and the verbosity and position probes were dropped.
+- tests/run.sh: replaced by scripts/test_eval_harness.py (stdlib unittest).
+
+Dropped, not needed to write evals:
+
+- references/adversarial-verification.md (refuter workflows), references/retrieval-eval.md (retrieval metrics), references/regression-gating.md (CI gating and noise floor), references/tooling-landscape.md (a survey of platforms, some of them paid), assets/eval-gate.template.yml (a CI workflow), scripts/eval-baseline.py (history gates, McNemar test), scripts/goldenset-audit.py (dataset audit and freeze manifest; schema checks and coverage warnings are in scripts/eval_harness.py).
+
+New in this folder (not in upstream): references/harness.md in its adapter and recipe parts, assets/eval-plan.template.md, assets/grader-examples.example.jsonl, scripts/example_system.py, scripts/example_judge.py, scripts/test_eval_harness.py, and the run, check-graders and compare commands of scripts/eval_harness.py.
+
+Upstream licence text (verbatim)
+--------------------------------
+
+MIT License
+
+Copyright (c) 2025-2026 0xDarkMatter
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
