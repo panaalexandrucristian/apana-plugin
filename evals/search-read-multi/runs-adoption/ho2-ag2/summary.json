@@ -1,0 +1,209 @@
+{
+  "schema": "write-evals.run/v1",
+  "status": "complete",
+  "started_at": "2026-12-17T19:54:19Z",
+  "finished_at": "2026-12-17T19:56:06Z",
+  "dataset_path": "/Users/apana/Dev/apana-plugin-search-read-multi/evals/search-read-multi/cases-holdout2.jsonl",
+  "dataset_sha256": "17575325820630aa438ac7dd6260d5e23e82a00a5148adc96d0db3e24dd25656",
+  "split": "all",
+  "system_command": {
+    "executable": "node",
+    "argv_sha256": "4aadca32c00911b6eb47548fefc54aec713ccd1a6f2ee18953fa53ee92de2f54"
+  },
+  "judge_command": null,
+  "trials_per_case": 3,
+  "timeout_s": 300.0,
+  "cases_total": 5,
+  "trials_total": 15,
+  "outcomes": {
+    "pass": 14,
+    "fail": 1,
+    "execution_error": 0,
+    "grading_error": 0,
+    "ungraded": 0
+  },
+  "pass_rate_graded": {
+    "numerator": 14,
+    "denominator": 15,
+    "value": 0.9333
+  },
+  "pass_rate_all": {
+    "numerator": 14,
+    "denominator": 15,
+    "value": 0.9333
+  },
+  "excluded_from_graded_rate": {
+    "execution_error": 0,
+    "grading_error": 0,
+    "ungraded": 0
+  },
+  "by_category": {
+    "normal": {
+      "cases": 3,
+      "trials": 9,
+      "outcomes": {
+        "pass": 8,
+        "fail": 1,
+        "execution_error": 0,
+        "grading_error": 0,
+        "ungraded": 0
+      },
+      "pass_rate_graded": {
+        "numerator": 8,
+        "denominator": 9,
+        "value": 0.8889
+      }
+    },
+    "edge": {
+      "cases": 2,
+      "trials": 6,
+      "outcomes": {
+        "pass": 6,
+        "fail": 0,
+        "execution_error": 0,
+        "grading_error": 0,
+        "ungraded": 0
+      },
+      "pass_rate_graded": {
+        "numerator": 6,
+        "denominator": 6,
+        "value": 1.0
+      }
+    }
+  },
+  "by_should_trigger": {
+    "true": {
+      "cases": 3,
+      "trials": 9,
+      "outcomes": {
+        "pass": 8,
+        "fail": 1,
+        "execution_error": 0,
+        "grading_error": 0,
+        "ungraded": 0
+      },
+      "pass_rate_graded": {
+        "numerator": 8,
+        "denominator": 9,
+        "value": 0.8889
+      }
+    },
+    "false": {
+      "cases": 2,
+      "trials": 6,
+      "outcomes": {
+        "pass": 6,
+        "fail": 0,
+        "execution_error": 0,
+        "grading_error": 0,
+        "ungraded": 0
+      },
+      "pass_rate_graded": {
+        "numerator": 6,
+        "denominator": 6,
+        "value": 1.0
+      }
+    }
+  },
+  "by_split": {
+    "test": {
+      "cases": 5,
+      "trials": 15,
+      "outcomes": {
+        "pass": 14,
+        "fail": 1,
+        "execution_error": 0,
+        "grading_error": 0,
+        "ungraded": 0
+      },
+      "pass_rate_graded": {
+        "numerator": 14,
+        "denominator": 15,
+        "value": 0.9333
+      }
+    }
+  },
+  "by_label_status": {
+    "uncertain": {
+      "cases": 5,
+      "trials": 15,
+      "outcomes": {
+        "pass": 14,
+        "fail": 1,
+        "execution_error": 0,
+        "grading_error": 0,
+        "ungraded": 0
+      },
+      "pass_rate_graded": {
+        "numerator": 14,
+        "denominator": 15,
+        "value": 0.9333
+      }
+    }
+  },
+  "repeated_trials": {
+    "k": 3,
+    "cases_all_graded": 5,
+    "pass_at_k": {
+      "name": "pass@3",
+      "numerator": 5,
+      "denominator": 5,
+      "value": 1.0
+    },
+    "pass_pow_k": {
+      "name": "pass^3",
+      "numerator": 4,
+      "denominator": 5,
+      "value": 0.8
+    },
+    "excluded_cases": []
+  },
+  "trials_note": "Each case ran 3 trials. pass@3 and pass^3 count only cases whose 3 trials were all graded.",
+  "judge": {
+    "used": false,
+    "status": "NOT_USED",
+    "authoritative": false,
+    "reasons": [],
+    "statement": "No LLM judge verdict was used in this run.",
+    "judge_checks_in_cases": 0,
+    "trials_using_judge": 0,
+    "passes_relying_on_unvalidated_judge": 0
+  },
+  "checks_by_type": {
+    "regex": {
+      "pass": 50,
+      "fail": 1,
+      "error": 0,
+      "unknown": 0,
+      "skipped": 0
+    }
+  },
+  "labels_not_confirmed": [
+    {
+      "case_id": "ho2-jsdoc-above-4",
+      "label_status": "uncertain"
+    },
+    {
+      "case_id": "ho2-first-body-line-4",
+      "label_status": "uncertain"
+    },
+    {
+      "case_id": "ho2-enclosing-fn-4",
+      "label_status": "uncertain"
+    },
+    {
+      "case_id": "ho2-control-values-3",
+      "label_status": "uncertain"
+    },
+    {
+      "case_id": "ho2-control-locate-const",
+      "label_status": "uncertain"
+    }
+  ],
+  "coverage_warnings": [
+    "no adversarial case in the selected cases"
+  ],
+  "api_key_env_removed": [
+    "OPENAI_API_KEY"
+  ]
+}

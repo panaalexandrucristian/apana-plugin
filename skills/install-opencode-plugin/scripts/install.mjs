@@ -12,6 +12,18 @@ import { parseJsonc } from "../../opencode-shell-guard/scripts/shell-guard.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const REPOSITORY = "panaalexandrucristian/apana-plugin";
+const NOTE_START = "<!-- apana-search-read -->";
+const NOTE_END = "<!-- /apana-search-read -->";
+
+/**
+ * The block written to the AGENTS.md beside the config. The tool description alone did not make the model send several searches in
+ * one search_read call; with this note it did (evals/search-read-multi/eval-plan-adoption.md, variant ag2).
+ */
+export const SEARCH_NOTE = [
+  NOTE_START,
+  "- search_read finds lines and returns the numbered lines around them in the same call. Whenever you would grep or rg to find where something is and then read, sed or search again to see the lines near it (the comment above a definition, the first lines of a body, the enclosing function, a multi-line declaration), call search_read instead. You do not need to know the files first. For two or more names, send ONE call with `searches` (up to 8, each with its own pattern, optional path or include, and context), for example one search per name; add a search for any other line you need, such as the function declarations of a file. Use grep or glob only when file names, line numbers or counts are the whole answer.",
+  NOTE_END,
+].join("\n");
 
 function optional(read, path) {
   try {
@@ -182,6 +194,42 @@ function replaceConfig({ file, text, updated }) {
   }
 }
 
+/** Where the note is in an AGENTS.md text, or null; a lone or doubled marker throws, so nothing is guessed. */
+function noteSpan(file, text) {
+  const start = text.indexOf(NOTE_START);
+  const end = text.indexOf(NOTE_END);
+  if (start < 0 && end < 0) return null;
+  if (start < 0 || end < start || text.includes(NOTE_START, start + 1) || text.includes(NOTE_END, end + 1)) {
+    throw new Error(`${file}: the markers ${NOTE_START} and ${NOTE_END} are not one pair in this order; fix them by hand.`);
+  }
+  return { start, end: end + NOTE_END.length };
+}
+
+/** The AGENTS.md text with the current note (an older one replaced in place, else added at the end after a blank line), or without it. */
+function withSearchNote(file, text, keep) {
+  const at = noteSpan(file, text);
+  if (!keep) {
+    if (!at) return text;
+    const before = text.slice(0, at.start);
+    const after = text.slice(at.end).replace(/^\n/, "");
+    return after ? before + after : before.replace(/\n+$/, before.trim() ? "\n" : "");
+  }
+  if (at) return text.slice(0, at.start) + SEARCH_NOTE + text.slice(at.end);
+  if (!text) return `${SEARCH_NOTE}\n`;
+  return `${text}${text.endsWith("\n") ? "" : "\n"}${text.endsWith("\n\n") ? "" : "\n"}${SEARCH_NOTE}\n`;
+}
+
+/** Writes AGENTS.md through a symlink by a rename, unless it changed since it was read; a regular file left empty is removed. */
+function replaceAgents(file, text, updated) {
+  const target = canonical(file);
+  if ((readText(target) ?? "") !== text) throw new Error(`${file} changed while the installer ran; run it again.`);
+  if (!updated && !lstatSync(file).isSymbolicLink()) return unlinkSync(file);
+  mkdirSync(dirname(target), { recursive: true });
+  const next = `${target}.apana-${process.pid}`;
+  writeFileSync(next, updated, { mode: optional(statSync, target) ? statSync(target).mode & 0o777 : 0o644 });
+  renameSync(next, target);
+}
+
 function withLinkLock(config, link, previous, action) {
   mkdirSync(config, { recursive: true });
   const lock = join(config, ".apana-plugin-install.lock");
@@ -221,10 +269,21 @@ function run(argv) {
   const target = linkInfo?.isSymbolicLink() ? readlinkSync(link) : undefined;
   const identity = linkInfo && target ? { target, inode: linkInfo.ino, device: linkInfo.dev, created: linkInfo.birthtimeMs } : null;
   const managed = identity && readText(receipt) === JSON.stringify(identity);
+  const agents = join(config, "AGENTS.md");
+  const agentsText = readText(agents) ?? "";
+  const agentsNext = withSearchNote(agents, agentsText, !args.uninstall);
+  const writeNote = () => {
+    if (agentsNext === agentsText) return;
+    console.log(args.uninstall
+      ? `${args["dry-run"] ? "Would remove" : "Removing"} the search_read note from ${agents}`
+      : `${args["dry-run"] ? "Would write" : "Writing"} the search_read note in ${agents}`);
+    if (!args["dry-run"]) replaceAgents(agents, agentsText, agentsNext);
+  };
 
   if (args.uninstall) {
     if (!managed) {
       console.log(linkInfo ? `Unmanaged entry preserved: ${link}` : `No managed link at ${link}.`);
+      writeNote();
       return;
     }
     console.log(`${args["dry-run"] ? "Would remove" : "Removing"} managed link: ${link}`);
@@ -234,6 +293,7 @@ function run(argv) {
         unlinkSync(receipt);
       });
     }
+    writeNote();
     return;
   }
 
@@ -258,12 +318,17 @@ function run(argv) {
   console.log(healthy ? "Apana active: server=true, tui=true."
     : active ? `Apana incomplete: server=${active.features?.server === true}, tui=${active.features?.tui === true}.`
     : status ? "Apana is not active in this directory." : "OpenCode service status for this directory could not be verified.");
+  const noteStale = agentsNext !== agentsText;
+  if (args.check && noteStale) {
+    console.log(`${agentsText.includes(NOTE_START) ? "Outdated" : "Missing"} search_read note in ${agents}; the installer writes the current one.`);
+  }
 
   const legacy = configs.some(({ artifacts }) => artifacts.length);
   if (args.check || (!args.migrate && (linkInfo || entries.length || status?.rows.length || legacy))) {
+    if (!args.check) writeNote();
     if (legacy) console.log("Preview cleanup with --migrate --dry-run before removing legacy entries.");
     if (!healthy && (linkInfo || entries.length || status?.rows.length)) printRecovery();
-    if (args.check && (!healthy || !onDisk || legacy || status.rows.length !== 1)) process.exitCode = 1;
+    if (args.check && (!healthy || !onDisk || legacy || noteStale || status.rows.length !== 1)) process.exitCode = 1;
     return;
   }
   if (args.migrate && entries.some(({ removable }) => !removable)) {
@@ -310,6 +375,7 @@ function run(argv) {
       for (const change of changes) replaceConfig(change);
     });
   }
+  writeNote();
   if (healthy && linkInfo && !changes.length) return;
   printRecovery();
 }

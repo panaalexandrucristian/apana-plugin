@@ -3,14 +3,14 @@
 // is searched too, after the native external_directory approval; inside the project the search runs from the project root.
 // Safety rules that every part below keeps: a match counts only when ripgrep reports a clean end (binary_offset null) for that file;
 // excluded names (.git, .env*) never reach the content search; no excerpt is opened before the native read approval.
-// The caps and timeouts are unmeasured estimates (n=0).
+// The caps and timeouts are unmeasured estimates (n=0). Several searches in one call share one response cap (multiBytes) and run one after the other.
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, lstatSync, realpathSync, statSync } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 
 const TOOL = "search_read";
-const DESCRIPTION = "Search file contents and return matching lines with nearby context. Use grep for matches alone; read a single known file directly.";
+const DESCRIPTION = "Search file contents with ripgrep and return every match with numbered lines of context around it, so finding a line and reading the lines near it take one call. Give searches to run up to 8 independent searches in one call and get one answer with a section per search; give pattern for a single search.";
 const LOCAL_ERROR = "search_read searches local files only. Use built-in grep/read for other resources.";
 const UNSUPPORTED_ERROR = "search_read: the path is not a regular file or a directory";
 const MISSING_ERROR = "search_read: search path does not exist";
@@ -19,6 +19,7 @@ const TIMEOUT_ERROR = "search_read: search timed out";
 const FAILED_ERROR = "search_read: ripgrep failed";
 const CAPS = {
   files: 8, lines: 120, bytes: 12_288, reserve: 256, clip: 300,
+  searches: 8, multiBytes: 12_288, label: 160,
   batchFiles: 64, batchArgv: 32 * 1024,
   names: 100_000, nameBytes: 16 * 1024 * 1024, oneName: 64 * 1024,
   record: 1024 * 1024, stderr: 8 * 1024, lineBuffer: 1024 * 1024, budgetMs: 10_000, killAfterMs: 200,
@@ -26,16 +27,25 @@ const CAPS = {
 const REASON_ORDER = ["matches", "files", "lines", "bytes", "line-clipped", "scan-budget", "changed", "unreadable"];
 const CLIP_SUFFIX = " [line clipped]";
 
+const SEARCH_PROPERTIES = {
+  pattern: { type: "string", minLength: 1, maxLength: 1024, description: "Ripgrep regular expression or literal text." },
+  path: { type: "string", minLength: 1, maxLength: 4096, description: "Local file or directory; defaults to the working directory. A path outside the project asks the external_directory approval." },
+  include: { type: "string", minLength: 1, maxLength: 512, description: "File glob, e.g. *.kt or *.{kt,java}." },
+  literal: { type: "boolean", default: false },
+  caseSensitive: { type: "boolean", default: true },
+  context: { type: "integer", minimum: 0, default: 3, description: "Lines before and after each match." },
+  limit: { type: "integer", minimum: 1, maximum: 20, default: 10, description: "Maximum matching source lines." },
+};
+
 export const INPUT_SCHEMA = {
-  type: "object", additionalProperties: false, required: ["pattern"],
+  type: "object", additionalProperties: false,
   properties: {
-    pattern: { type: "string", minLength: 1, maxLength: 1024, description: "Ripgrep regular expression or literal text." },
-    path: { type: "string", minLength: 1, maxLength: 4096, description: "Local file or directory; defaults to the working directory. A path outside the project asks the external_directory approval." },
-    include: { type: "string", minLength: 1, maxLength: 512, description: "File glob, e.g. *.kt or *.{kt,java}." },
-    literal: { type: "boolean", default: false },
-    caseSensitive: { type: "boolean", default: true },
-    context: { type: "integer", minimum: 0, maximum: 10, default: 3, description: "Lines before and after each match." },
-    limit: { type: "integer", minimum: 1, maximum: 20, default: 10, description: "Maximum matching source lines." },
+    ...SEARCH_PROPERTIES,
+    searches: {
+      type: "array", minItems: 1, maxItems: CAPS.searches,
+      description: "Several independent searches in one call, each with its own pattern, path and include. Use instead of pattern, not together with it; any other property given next to searches applies to every search that does not set its own. The searches share one response size limit and the answer has one section per search.",
+      items: { type: "object", additionalProperties: false, required: ["pattern"], properties: SEARCH_PROPERTIES },
+    },
   },
 };
 
@@ -172,10 +182,11 @@ export async function setupSearchRead(ctx, env = process.env, internals = {}) {
 // Input
 
 const hasNul = (value) => value.includes("\0");
-function validateArgs(args) {
-  const fail = (what) => safe(`search_read: invalid ${what}`);
-  if (args === null || typeof args !== "object" || Array.isArray(args)) throw fail("input");
-  for (const key of Object.keys(args)) if (!Object.hasOwn(INPUT_SCHEMA.properties, key)) throw fail(`property ${JSON.stringify(key).slice(0, 40)}`);
+/** One search: `prefix` names the item in an error ("searches[1]."), empty for a call with a single pattern. */
+function validateSearch(args, prefix = "") {
+  const fail = (what) => safe(`search_read: invalid ${prefix}${what}`);
+  if (args === null || typeof args !== "object" || Array.isArray(args)) throw safe(`search_read: invalid ${prefix ? prefix.slice(0, -1) : "input"}`);
+  for (const key of Object.keys(args)) if (!Object.hasOwn(SEARCH_PROPERTIES, key)) throw fail(`property ${JSON.stringify(key).slice(0, 40)}`);
   const text = (key, max, noLineBreak) => {
     const value = args[key];
     if (value === undefined) return undefined;
@@ -201,9 +212,28 @@ function validateArgs(args) {
     include: text("include", 512, false),
     literal: flag("literal") ?? false,
     caseSensitive: flag("caseSensitive") ?? true,
-    context: integer("context", 0, 10) ?? 3,
+    // No maximum for the caller: a response never holds more than CAPS.lines lines, so a larger context only costs work.
+    context: Math.min(integer("context", 0, Infinity) ?? 3, CAPS.lines),
     limit: integer("limit", 1, 20) ?? 10,
   };
+}
+
+/**
+ * The call is either one search (pattern and friends at the top level) or `searches`, whose items take any other top-level property
+ * (all but pattern) as the default for what they do not set themselves. Returns { multi, inputs }.
+ */
+function validateArgs(args) {
+  if (args === null || typeof args !== "object" || Array.isArray(args)) throw safe("search_read: invalid input");
+  if (!Object.hasOwn(args, "searches")) return { multi: false, inputs: [validateSearch(args)] };
+  const fail = (what) => safe(`search_read: invalid ${what}`);
+  const { searches: list, ...shared } = args;
+  for (const key of Object.keys(shared)) {
+    if (key === "pattern" || !Object.hasOwn(SEARCH_PROPERTIES, key)) throw fail(`property ${JSON.stringify(key).slice(0, 40)} next to searches`);
+  }
+  validateSearch({ ...shared, pattern: "x" });
+  if (!Array.isArray(list) || list.length < 1 || list.length > CAPS.searches) throw fail("searches");
+  const merged = (item) => (item !== null && typeof item === "object" && !Array.isArray(item) ? { ...shared, ...item } : item);
+  return { multi: true, inputs: list.map((item, index) => validateSearch(merged(item), `searches[${index}].`)) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -559,6 +589,13 @@ const windowsOf = (item, context, clamp) => {
   return windows;
 };
 
+/** Drops the last matching line of the last window, one line at a time: a window of consecutive matches is trimmed from its end, not dropped whole. */
+function dropLastMatch(item, window) {
+  const line = window.matches.at(-1);
+  item.lines = item.lines.filter((number) => number !== line);
+  item.dropped = Math.min(item.dropped ?? Infinity, line);
+}
+
 /** One rendering of the files at a context size. */
 function layout(files, context) {
   const body = [];
@@ -604,7 +641,7 @@ function compose(counts, reasons) {
   return { content, ordered, partial, bytes: Buffer.byteLength(content, "utf8") };
 }
 
-function render(selected, input, baseReasons) {
+function render(selected, input, baseReasons, cap = CAPS.bytes) {
   const reasons = new Set(baseReasons);
   const files = selected.map((item) => ({ ...item, lines: [...item.lines] }));
   let context = input.context;
@@ -613,7 +650,7 @@ function render(selected, input, baseReasons) {
     current = layout(files, context);
     const bodyBytes = Buffer.byteLength(current.body.join("\n"));
     const overLines = current.numbered > CAPS.lines;
-    const overBytes = bodyBytes > CAPS.bytes - CAPS.reserve;
+    const overBytes = bodyBytes > cap - CAPS.reserve;
     if (!overLines && !overBytes) break;
     if (overLines) reasons.add("lines");
     if (overBytes) reasons.add("bytes");
@@ -623,9 +660,7 @@ function render(selected, input, baseReasons) {
     }
     const lastFile = files.at(-1);
     if (!lastFile) break;
-    const group = current.fileGroups.at(-1).at(-1);
-    lastFile.lines = lastFile.lines.filter((line) => !group.matches.includes(line));
-    lastFile.dropped = Math.min(lastFile.dropped ?? Infinity, group.matches[0]);
+    dropLastMatch(lastFile, current.fileGroups.at(-1).at(-1));
     if (lastFile.lines.length === 0) files.pop();
     if (files.length === 0) {
       current = layout(files, 0);
@@ -634,14 +669,12 @@ function render(selected, input, baseReasons) {
   }
   if (current.clipped) reasons.add("line-clipped");
   let result = compose(current, reasons);
-  while (result.bytes > CAPS.bytes && files.length) {
+  while (result.bytes > cap && files.length) {
     // The footer or header pushed the content over the cap: drop one more trailing group.
     reasons.add("bytes");
     const lastFile = files.at(-1);
     const windows = windowsOf({ ...lastFile }, 0, Infinity);
-    const group = windows.at(-1);
-    lastFile.lines = lastFile.lines.filter((line) => !group.matches.includes(line));
-    lastFile.dropped = Math.min(lastFile.dropped ?? Infinity, group.matches[0]);
+    dropLastMatch(lastFile, windows.at(-1));
     if (lastFile.lines.length === 0) files.pop();
     current = layout(files, 0);
     result = compose(current, reasons);
@@ -670,7 +703,13 @@ async function executeSearchRead(ctx, config, rawArgs, call, lifetimeSignal) {
 }
 
 async function run_(ctx, config, rawArgs, call, signal, holder) {
-  const input = validateArgs(rawArgs);
+  const { multi, inputs } = validateArgs(rawArgs);
+  if (!multi) return searchOne(ctx, config, inputs[0], call, signal, holder, CAPS.bytes);
+  return searchMany(ctx, config, inputs, call, signal, holder);
+}
+
+/** One search, rendered within `cap` bytes. */
+async function searchOne(ctx, config, input, call, signal, holder, cap) {
   const check = () => {
     if (signal.aborted) throw stopped();
   };
@@ -707,7 +746,7 @@ async function run_(ctx, config, rawArgs, call, signal, holder) {
   check();
   const invocation = { sessionID: call.sessionID, agent: call.agent, source: { type: "tool", messageID: call.messageID, id: call.id } };
   // Nothing under a .git folder is searched, wherever the search root is.
-  if (resolved.split(path.sep).some((part) => part.toLowerCase() === ".git")) return finish(render([], input, new Set()));
+  if (resolved.split(path.sep).some((part) => part.toLowerCase() === ".git")) return finish(render([], input, new Set(), cap));
   try {
     if (!inProject) {
       const folder = stat.isDirectory() ? resolved : root;
@@ -728,13 +767,13 @@ async function run_(ctx, config, rawArgs, call, signal, holder) {
   // Eligibility: discovery from the search root (the project root inside the project), never from the target.
   const first = await discover(state, undefined);
   if (first.timedOut) throw timedOut();
-  if (first.incomplete) return finish(render([], input, ["scan-budget"]));
+  if (first.incomplete) return finish(render([], input, ["scan-budget"], cap));
   let names = first.names;
   if (first.unreadable) reasons.add("unreadable");
   if (input.include !== undefined) {
     const second = await discover(state, input.include);
     if (second.timedOut) throw timedOut();
-    if (second.incomplete) return finish(render([], input, ["scan-budget"]));
+    if (second.incomplete) return finish(render([], input, ["scan-budget"], cap));
     if (second.unreadable) reasons.add("unreadable");
     names = new Set([...first.names].filter((name) => second.names.has(name)));
   }
@@ -832,7 +871,7 @@ async function run_(ctx, config, rawArgs, call, signal, holder) {
     }
   }
   check();
-  if (admitted.length === 0) return finish(render([], input, reasons));
+  if (admitted.length === 0) return finish(render([], input, reasons, cap));
 
   // Read approval before any excerpt is opened.
   const resources = [...new Set(admitted.map((item) => item.entry.relative))];
@@ -858,7 +897,48 @@ async function run_(ctx, config, rawArgs, call, signal, holder) {
     }
   }
   check();
-  return finish(render(selected, input, reasons));
+  return finish(render(selected, input, reasons, cap));
 }
 
 const finish = (result) => ({ content: result.content, metadata: result.metadata });
+
+/** The identifying part of a search, as a short JSON label for its section. */
+function sectionLabel(input) {
+  const points = Array.from(JSON.stringify({ pattern: input.pattern, path: input.path, include: input.include }));
+  return points.length > CAPS.label ? `${points.slice(0, CAPS.label).join("")}...` : points.join("");
+}
+
+/** Several searches, one after the other, under one byte cap: each gets an equal share of what is left, so a heavy search cannot starve the later ones and a light one leaves its share to them. A failed search is shown in its own section; an approval denial or an abort ends the whole call. */
+async function searchMany(ctx, config, inputs, call, signal, holder) {
+  let left = CAPS.multiBytes - CAPS.reserve;
+  const sections = [];
+  const results = [];
+  for (const [index, input] of inputs.entries()) {
+    const label = `## ${index + 1}/${inputs.length} ${sectionLabel(input)}`;
+    const labelBytes = Buffer.byteLength(label) + 1;
+    const cap = Math.max(0, Math.floor(left / (inputs.length - index)) - labelBytes - 1);
+    let content;
+    try {
+      const done = await searchOne(ctx, config, input, call, signal, holder, cap);
+      content = done.content;
+      results.push(done.metadata);
+    } catch (error) {
+      if (signal.aborted || holder.denied || !(error instanceof SafeError)) throw error;
+      content = `error: ${error.message}`;
+      results.push({ error: error.message });
+    }
+    left -= labelBytes + Buffer.byteLength(content) + 1;
+    sections.push(label, content);
+  }
+  const failed = results.some((entry) => entry.error !== undefined);
+  const reasons = REASON_ORDER.filter((reason) => results.some((entry) => entry.reasons?.includes(reason)));
+  if (failed) reasons.push("failed");
+  const total = (key) => results.reduce((sum, entry) => sum + (entry[key] ?? 0), 0);
+  const partial = reasons.length > 0;
+  const header = `searches=${inputs.length} matches=${total("matches")} files=${total("files")} lines=${total("lines")} partial=${partial} reasons=${partial ? reasons.join(",") : "-"}`;
+  const content = [header, ...sections].join("\n");
+  return {
+    content,
+    metadata: { searches: inputs.length, matches: total("matches"), files: total("files"), lines: total("lines"), bytes: Buffer.byteLength(content, "utf8"), partial, reasons, results },
+  };
+}

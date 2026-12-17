@@ -1,0 +1,143 @@
+{
+  "rule": {
+    "MIN_PRIMARY": 7,
+    "TURNS_RATIO": 0.8,
+    "WALL_RATIO": 1.05
+  },
+  "arms": {
+    "current": {
+      "primary": {
+        "trials": 7,
+        "pass": 7,
+        "graded": 7,
+        "notGraded": 0,
+        "medianTurns": 2,
+        "medianWallS": 6.386,
+        "totalWallS": 52,
+        "trialsUsingSearchRead": 0,
+        "trialsUsingSearchList": 0,
+        "searchReadSha256": [
+          "f05c103866feb044b1910593cdf2351a74ac9b23e3682a1f61911baeac0511da"
+        ]
+      },
+      "controls": {
+        "trials": 5,
+        "pass": 5,
+        "graded": 5,
+        "notGraded": 0,
+        "medianTurns": 2,
+        "medianWallS": 5.585,
+        "totalWallS": 29.1,
+        "trialsUsingSearchRead": 0,
+        "trialsUsingSearchList": 0,
+        "searchReadSha256": [
+          "f05c103866feb044b1910593cdf2351a74ac9b23e3682a1f61911baeac0511da"
+        ]
+      },
+      "outcomes": {
+        "pass": 12,
+        "fail": 0,
+        "execution_error": 0,
+        "grading_error": 0,
+        "ungraded": 0
+      },
+      "dataset_sha256": "af2b5f5d2e44f17e2858378c53bdf1bae490c589981afbac03e4415068e29e53"
+    },
+    "new12": {
+      "primary": {
+        "trials": 7,
+        "pass": 7,
+        "graded": 7,
+        "notGraded": 0,
+        "medianTurns": 2,
+        "medianWallS": 5.903,
+        "totalWallS": 42.7,
+        "trialsUsingSearchRead": 0,
+        "trialsUsingSearchList": 0,
+        "searchReadSha256": [
+          "5b5209118433d44b5d34ecfd66afffb461b8b54edf87df5358df2dc687b8a307"
+        ]
+      },
+      "controls": {
+        "trials": 5,
+        "pass": 5,
+        "graded": 5,
+        "notGraded": 0,
+        "medianTurns": 2,
+        "medianWallS": 5.759,
+        "totalWallS": 27.8,
+        "trialsUsingSearchRead": 0,
+        "trialsUsingSearchList": 0,
+        "searchReadSha256": [
+          "5b5209118433d44b5d34ecfd66afffb461b8b54edf87df5358df2dc687b8a307"
+        ]
+      },
+      "outcomes": {
+        "pass": 12,
+        "fail": 0,
+        "execution_error": 0,
+        "grading_error": 0,
+        "ungraded": 0
+      },
+      "dataset_sha256": "af2b5f5d2e44f17e2858378c53bdf1bae490c589981afbac03e4415068e29e53"
+    },
+    "new32": {
+      "primary": {
+        "trials": 7,
+        "pass": 7,
+        "graded": 7,
+        "notGraded": 0,
+        "medianTurns": 2,
+        "medianWallS": 5.482,
+        "totalWallS": 40.8,
+        "trialsUsingSearchRead": 0,
+        "trialsUsingSearchList": 0,
+        "searchReadSha256": [
+          "6c8268989430a2a446072677a9b3048189d484d85ae0778c0f9268af8f06ef0c"
+        ]
+      },
+      "controls": {
+        "trials": 5,
+        "pass": 5,
+        "graded": 5,
+        "notGraded": 0,
+        "medianTurns": 2,
+        "medianWallS": 6.177,
+        "totalWallS": 29.5,
+        "trialsUsingSearchRead": 0,
+        "trialsUsingSearchList": 0,
+        "searchReadSha256": [
+          "6c8268989430a2a446072677a9b3048189d484d85ae0778c0f9268af8f06ef0c"
+        ]
+      },
+      "outcomes": {
+        "pass": 12,
+        "fail": 0,
+        "execution_error": 0,
+        "grading_error": 0,
+        "ungraded": 0
+      },
+      "dataset_sha256": "af2b5f5d2e44f17e2858378c53bdf1bae490c589981afbac03e4415068e29e53"
+    }
+  },
+  "verdicts": {
+    "new12": {
+      "verdict": "NOT MET",
+      "reasons": [
+        "median turns 2 / 2 = 1.00 (need <= 0.8): NOT MET",
+        "fully correct 7/7 vs 7/7 (need new >= current): ok",
+        "median wall 5.903s / 6.386s = 0.92 (need <= 1.05): ok",
+        "the model never sent a list of searches in this arm, so no difference can be credited to the new interface"
+      ]
+    },
+    "new32": {
+      "verdict": "NOT MET",
+      "reasons": [
+        "median turns 2 / 2 = 1.00 (need <= 0.8): NOT MET",
+        "fully correct 7/7 vs 7/7 (need new >= current): ok",
+        "median wall 5.482s / 6.386s = 0.86 (need <= 1.05): ok",
+        "the model never sent a list of searches in this arm, so no difference can be credited to the new interface"
+      ]
+    }
+  }
+}

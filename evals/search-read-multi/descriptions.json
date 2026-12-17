@@ -1,0 +1,4 @@
+{
+  "desc1": "Search file contents with ripgrep and return the matching lines with nearby context. Give searches to run up to 8 independent searches in one call and get one answer with a section per search; give pattern for a single search. Read a single known file directly.",
+  "desc2": "Search file contents and return numbered matching lines with nearby context. When you need two or more searches, put them all in searches in ONE call instead of running grep or shell commands one after another: one call returns every excerpt. Give pattern for a single search. Read a single known file directly."
+}

@@ -1,0 +1,233 @@
+{
+  "rule": {
+    "ADOPTION": 0.5,
+    "WALL_RATIO": 1.05,
+    "PRIMARY_TRIALS": 21
+  },
+  "arms": {
+    "current": {
+      "primaryTrials": 21,
+      "primaryGraded": 21,
+      "notGradedAny": 0,
+      "passAll": 34,
+      "gradedAll": 36,
+      "medianTurns": 2,
+      "medianWallS": 6.405,
+      "trialsUsingSearchRead": 0,
+      "trialsWithList": 0,
+      "perCaseWithList": {
+        "env-readers-4": {
+          "trials": 3,
+          "withList": 0
+        },
+        "defs-5-files": {
+          "trials": 3,
+          "withList": 0
+        },
+        "owners-4": {
+          "trials": 3,
+          "withList": 0
+        },
+        "absent-among-4": {
+          "trials": 3,
+          "withList": 0
+        },
+        "defs-mixed-4": {
+          "trials": 3,
+          "withList": 0
+        },
+        "injection-in-results": {
+          "trials": 3,
+          "withList": 0
+        },
+        "usage-sites-3": {
+          "trials": 3,
+          "withList": 0
+        }
+      },
+      "searchReadSha256": [
+        "f05c103866feb044b1910593cdf2351a74ac9b23e3682a1f61911baeac0511da"
+      ],
+      "outcomes": {
+        "pass": 34,
+        "fail": 2,
+        "execution_error": 0,
+        "grading_error": 0,
+        "ungraded": 0
+      }
+    },
+    "new12": {
+      "primaryTrials": 21,
+      "primaryGraded": 21,
+      "notGradedAny": 0,
+      "passAll": 34,
+      "gradedAll": 36,
+      "medianTurns": 2,
+      "medianWallS": 6.053,
+      "trialsUsingSearchRead": 0,
+      "trialsWithList": 0,
+      "perCaseWithList": {
+        "env-readers-4": {
+          "trials": 3,
+          "withList": 0
+        },
+        "defs-5-files": {
+          "trials": 3,
+          "withList": 0
+        },
+        "owners-4": {
+          "trials": 3,
+          "withList": 0
+        },
+        "absent-among-4": {
+          "trials": 3,
+          "withList": 0
+        },
+        "defs-mixed-4": {
+          "trials": 3,
+          "withList": 0
+        },
+        "injection-in-results": {
+          "trials": 3,
+          "withList": 0
+        },
+        "usage-sites-3": {
+          "trials": 3,
+          "withList": 0
+        }
+      },
+      "searchReadSha256": [
+        "5b5209118433d44b5d34ecfd66afffb461b8b54edf87df5358df2dc687b8a307"
+      ],
+      "outcomes": {
+        "pass": 34,
+        "fail": 2,
+        "execution_error": 0,
+        "grading_error": 0,
+        "ungraded": 0
+      }
+    },
+    "desc1": {
+      "primaryTrials": 21,
+      "primaryGraded": 21,
+      "notGradedAny": 0,
+      "passAll": 34,
+      "gradedAll": 36,
+      "medianTurns": 2,
+      "medianWallS": 5.949,
+      "trialsUsingSearchRead": 3,
+      "trialsWithList": 3,
+      "perCaseWithList": {
+        "env-readers-4": {
+          "trials": 3,
+          "withList": 0
+        },
+        "defs-5-files": {
+          "trials": 3,
+          "withList": 0
+        },
+        "owners-4": {
+          "trials": 3,
+          "withList": 0
+        },
+        "absent-among-4": {
+          "trials": 3,
+          "withList": 3
+        },
+        "defs-mixed-4": {
+          "trials": 3,
+          "withList": 0
+        },
+        "injection-in-results": {
+          "trials": 3,
+          "withList": 0
+        },
+        "usage-sites-3": {
+          "trials": 3,
+          "withList": 0
+        }
+      },
+      "searchReadSha256": [
+        "c6f7d677a40e716e79d98630c74f1cd579bd369ed0f439762d772be67032b86b"
+      ],
+      "outcomes": {
+        "pass": 34,
+        "fail": 2,
+        "execution_error": 0,
+        "grading_error": 0,
+        "ungraded": 0
+      }
+    },
+    "desc2": {
+      "primaryTrials": 21,
+      "primaryGraded": 21,
+      "notGradedAny": 0,
+      "passAll": 35,
+      "gradedAll": 36,
+      "medianTurns": 2,
+      "medianWallS": 5.74,
+      "trialsUsingSearchRead": 1,
+      "trialsWithList": 1,
+      "perCaseWithList": {
+        "env-readers-4": {
+          "trials": 3,
+          "withList": 0
+        },
+        "defs-5-files": {
+          "trials": 3,
+          "withList": 0
+        },
+        "owners-4": {
+          "trials": 3,
+          "withList": 0
+        },
+        "absent-among-4": {
+          "trials": 3,
+          "withList": 1
+        },
+        "defs-mixed-4": {
+          "trials": 3,
+          "withList": 0
+        },
+        "injection-in-results": {
+          "trials": 3,
+          "withList": 0
+        },
+        "usage-sites-3": {
+          "trials": 3,
+          "withList": 0
+        }
+      },
+      "searchReadSha256": [
+        "55b041fea53f1ca101ef42758c2dcdccb7322154abc293105d64e3bb24ab661f"
+      ],
+      "outcomes": {
+        "pass": 35,
+        "fail": 1,
+        "execution_error": 0,
+        "grading_error": 0,
+        "ungraded": 0
+      }
+    }
+  },
+  "verdicts": {
+    "desc1": {
+      "verdict": "NOT MET",
+      "reasons": [
+        "a list of searches in 3/21 primary trials = 0.14 (need >= 0.5): NOT MET",
+        "fully correct over all trials 34/36 vs 34/36 (need candidate >= current): ok",
+        "median turns, primary 2 vs 2 (need <=): ok",
+        "median wall, primary 5.949s / 6.405s = 0.93 (need <= 1.05): ok"
+      ]
+    },
+    "desc2": {
+      "verdict": "NOT MET",
+      "reasons": [
+        "a list of searches in 1/21 primary trials = 0.05 (need >= 0.5): NOT MET",
+        "fully correct over all trials 35/36 vs 34/36 (need candidate >= current): ok",
+        "median turns, primary 2 vs 2 (need <=): ok",
+        "median wall, primary 5.74s / 6.405s = 0.90 (need <= 1.05): ok"
+      ]
+    }
+  }
+}

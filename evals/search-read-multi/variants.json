@@ -1,0 +1,10 @@
+{
+  "ag1": {
+    "description": "Search file contents with ripgrep and return the matching lines with nearby context. Give searches to run up to 8 independent searches in one call and get one answer with a section per search; give pattern for a single search. Read a single known file directly.",
+    "agents": "<!-- apana-search-read -->\n- search_read: when a step needs the lines around matches (the comment or signature above, the body below, the enclosing function, a multi-line import) for two or more names or files, send them as ONE search_read call with `searches` (up to 8, each with its own pattern, path, include and context) instead of several grep, read or shell rg calls. Every match comes back with numbered lines around it, so you usually need no read afterwards. For one such search use `pattern`. Use grep or glob when you only need file names or counts, and read when you already know the file and the lines.\n<!-- /apana-search-read -->\n"
+  },
+  "ag2": {
+    "description": "Search file contents with ripgrep and return every match with numbered lines of context around it, so finding a line and reading the lines near it take one call. Give searches to run up to 8 independent searches in one call and get one answer with a section per search; give pattern for a single search.",
+    "agents": "<!-- apana-search-read -->\n- search_read finds lines and returns the numbered lines around them in the same call. Whenever you would grep or rg to find where something is and then read, sed or search again to see the lines near it (the comment above a definition, the first lines of a body, the enclosing function, a multi-line declaration), call search_read instead. You do not need to know the files first. For two or more names, send ONE call with `searches` (up to 8, each with its own pattern, optional path or include, and context 0-10), for example one search per name; add a search for any other line you need, such as the function declarations of a file. Use grep or glob only when file names, line numbers or counts are the whole answer.\n<!-- /apana-search-read -->\n"
+  }
+}

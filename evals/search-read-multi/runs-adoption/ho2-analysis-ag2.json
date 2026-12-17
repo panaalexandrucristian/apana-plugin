@@ -1,0 +1,301 @@
+{
+  "rule": {
+    "ADOPTION": 0.5,
+    "LIST_MIN": 2,
+    "TURN_RATIO": 0.8,
+    "CALL_RATIO": 0.8,
+    "TURN_FLOOR": 2,
+    "WALL_RATIO": 1.05,
+    "PRIMARY_TRIALS": 9,
+    "CONTROL_TRIALS": 6
+  },
+  "arms": {
+    "current": {
+      "dir": "runs-adoption/ho2-current",
+      "primaryGraded": 9,
+      "controlGraded": 6,
+      "notGradedAny": 0,
+      "passAll": 14,
+      "gradedAll": 15,
+      "passStrict": 14,
+      "primary": {
+        "medianTurns": 3,
+        "medianCalls": 5,
+        "medianWallS": 10.848,
+        "medianTokensIn": 105216,
+        "medianTokensOut": 880,
+        "trialsUsingSearchRead": 1,
+        "trialsWithList": 0
+      },
+      "controls": {
+        "medianTurns": 2,
+        "medianCalls": 1,
+        "trialsUsingSearchRead": 0,
+        "trialsWithList": 0
+      },
+      "tools": {
+        "grep": 29,
+        "shell": 3,
+        "search_read": 1,
+        "read": 8,
+        "execute": 3
+      },
+      "perCase": {
+        "ho2-jsdoc-above-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            2,
+            3
+          ],
+          "calls": [
+            2,
+            2,
+            2
+          ],
+          "lists": []
+        },
+        "ho2-first-body-line-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            5,
+            5,
+            2
+          ],
+          "lists": []
+        },
+        "ho2-enclosing-fn-4": {
+          "primary": true,
+          "pass": 2,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            4
+          ],
+          "calls": [
+            6,
+            6,
+            8
+          ],
+          "lists": []
+        },
+        "ho2-control-values-3": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        },
+        "ho2-control-locate-const": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        }
+      },
+      "searchReadSha256": [
+        "f05c103866feb044b1910593cdf2351a74ac9b23e3682a1f61911baeac0511da"
+      ],
+      "outcomes": [
+        {
+          "pass": 14,
+          "fail": 1,
+          "execution_error": 0,
+          "grading_error": 0,
+          "ungraded": 0
+        }
+      ]
+    },
+    "ag2": {
+      "dir": "runs-adoption/ho2-ag2",
+      "primaryGraded": 9,
+      "controlGraded": 6,
+      "notGradedAny": 0,
+      "passAll": 14,
+      "gradedAll": 15,
+      "passStrict": 14,
+      "primary": {
+        "medianTurns": 2,
+        "medianCalls": 1,
+        "medianWallS": 7.017,
+        "medianTokensIn": 71638,
+        "medianTokensOut": 386,
+        "trialsUsingSearchRead": 6,
+        "trialsWithList": 6
+      },
+      "controls": {
+        "medianTurns": 2,
+        "medianCalls": 1,
+        "trialsUsingSearchRead": 0,
+        "trialsWithList": 0
+      },
+      "tools": {
+        "search_read": 6,
+        "grep": 22,
+        "read": 2
+      },
+      "perCase": {
+        "ho2-jsdoc-above-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 3,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": [
+            4,
+            4,
+            4
+          ]
+        },
+        "ho2-first-body-line-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 3,
+          "turns": [
+            2,
+            4,
+            2
+          ],
+          "calls": [
+            1,
+            4,
+            1
+          ],
+          "lists": [
+            4,
+            4,
+            4
+          ]
+        },
+        "ho2-enclosing-fn-4": {
+          "primary": true,
+          "pass": 2,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            5,
+            5,
+            5
+          ],
+          "lists": []
+        },
+        "ho2-control-values-3": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        },
+        "ho2-control-locate-const": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        }
+      },
+      "searchReadSha256": [
+        "4b5030ceceeeec4885937ed94a8cde91cadd3ab88490a01f13b10267530755a0"
+      ],
+      "outcomes": [
+        {
+          "pass": 14,
+          "fail": 1,
+          "execution_error": 0,
+          "grading_error": 0,
+          "ungraded": 0
+        }
+      ]
+    }
+  },
+  "verdicts": {
+    "ag2": {
+      "verdict": "MET",
+      "reasons": [
+        "1 adoption: a list of >= 2 searches in 6/9 primary trials = 0.67 (need >= 0.5): ok",
+        "2 fully correct over all trials 14/15 vs current 14/15 (need >=): ok",
+        "3 median turns, primary 2 vs 3 = 0.67 (need <= 0.8): ok",
+        "4 median tool calls, primary 1 vs 5 = 0.20 (need <= 0.8): ok",
+        "5 median wall, primary 7.017s vs 10.848s = 0.65 (need <= 1.05): ok",
+        "6 controls: median turns 2 vs 2, median tool calls 1 vs 1 (need both <=): ok"
+      ],
+      "ok": {
+        "adoption": true,
+        "correct": true,
+        "turns": true,
+        "calls": true,
+        "wall": true,
+        "controls": true
+      }
+    }
+  }
+}

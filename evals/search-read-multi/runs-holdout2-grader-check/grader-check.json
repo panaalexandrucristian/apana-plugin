@@ -1,0 +1,21 @@
+{
+  "schema": "write-evals.grader-check/v1",
+  "dataset_path": "/Users/apana/Dev/apana-plugin-search-read-multi/evals/search-read-multi/cases-holdout2.jsonl",
+  "dataset_sha256": "17575325820630aa438ac7dd6260d5e23e82a00a5148adc96d0db3e24dd25656",
+  "examples_path": "/Users/apana/Dev/apana-plugin-search-read-multi/evals/search-read-multi/grader-examples-holdout2.jsonl",
+  "examples_sha256": "59568f8c82645f1175638035127866b35c7a32b4febb480386729e74f8909973",
+  "split": "all",
+  "examples_total": 11,
+  "examples_in_split": 11,
+  "examples_used": 11,
+  "excluded_unsure": 0,
+  "grader_defects": [],
+  "check_errors": [],
+  "incomplete_grading": [],
+  "cases_without_known_valid": [],
+  "cases_without_known_invalid": [],
+  "judge": null,
+  "api_key_env_removed": [
+    "OPENAI_API_KEY"
+  ]
+}

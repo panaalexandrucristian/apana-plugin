@@ -101,11 +101,11 @@ describe("registration and setup", () => {
   it("registers one tool with the plain JSON schema, no codemode and a grep permission, and dispose removes it", async () => {
     const f = await build({ files: { "a.kt": "x\n" } });
     assert.equal(f.tool.name, "search_read");
-    assert.equal(f.tool.description, "Search file contents and return matching lines with nearby context. Use grep for matches alone; read a single known file directly.");
+    assert.equal(f.tool.description, "Search file contents with ripgrep and return every match with numbered lines of context around it, so finding a line and reading the lines near it take one call. Give searches to run up to 8 independent searches in one call and get one answer with a section per search; give pattern for a single search.");
     assert.deepEqual(f.tool.options, { codemode: false, permission: "grep" });
     assert.equal(f.tool.input, INPUT_SCHEMA);
     assert.equal(INPUT_SCHEMA.additionalProperties, false);
-    assert.deepEqual(INPUT_SCHEMA.required, ["pattern"]);
+    assert.equal(INPUT_SCHEMA.required, undefined, "pattern or searches: the rule is checked in code, with no anyOf");
     assert.equal(f.tool.output, undefined);
     await f.registration.dispose();
     assert.equal(f.fake.tools.size, 0);
@@ -186,13 +186,26 @@ describe("input", () => {
     const f = await build({ files: { "a.kt": "x\n" } });
     const bad = [
       {}, { pattern: "" }, { pattern: 1 }, { pattern: "x", extra: 1 }, { pattern: "x", path: "" }, { pattern: "x", include: 5 }, { pattern: "x", literal: "yes" },
-      { pattern: "x", caseSensitive: 0 }, { pattern: "x", context: -1 }, { pattern: "x", context: 11 }, { pattern: "x", context: 1.5 }, { pattern: "x", limit: 0 },
+      { pattern: "x", caseSensitive: 0 }, { pattern: "x", context: -1 }, { pattern: "x", context: 1.5 }, { pattern: "x", limit: 0 },
       { pattern: "x", limit: 21 }, { pattern: "a\0b" }, { pattern: "a\nb" }, { pattern: "a\rb" }, { pattern: "x", path: "a\0" }, { pattern: "x", include: "*.k\0t" },
       { pattern: "x".repeat(1025) }, { pattern: "x", path: "p".repeat(4097) }, { pattern: "x", include: "i".repeat(513) }, null, "x", [],
     ];
     for (const args of bad) await assert.rejects(f.run(args), /invalid/, JSON.stringify(args)?.slice(0, 60));
     assert.deepEqual(f.entries(), [], "no child for invalid input");
     assert.deepEqual(f.fake.permission.calls, []);
+  });
+  it("accepts any context of 0 or more and reduces a large one to what the response can hold", async () => {
+    assert.equal(INPUT_SCHEMA.properties.context.maximum, undefined);
+    assert.equal(INPUT_SCHEMA.properties.searches.items.properties.context.maximum, undefined);
+    const files = { "a.txt": text(Array.from({ length: 300 }, (_, n) => (n === 149 ? "hit" : `row ${n + 1}`))) };
+    const f = await build({ files });
+    const eleven = await f.run({ pattern: "hit", context: 11 });
+    assert.equal(eleven.metadata.lines, 23, "11 lines on each side, above the old maximum of 10");
+    const huge = await f.run({ pattern: "hit", context: 1_000_000_000 });
+    assert.deepEqual(huge, await f.run({ pattern: "hit", context: 120 }));
+    assert.ok(huge.metadata.lines <= 120);
+    const listed = await f.run({ searches: [{ pattern: "hit", context: 15 }, { pattern: "row 1$" }], context: 1_000_000_000 });
+    assert.equal(listed.metadata.results[0].lines, 31);
   });
   it("keeps false and 0 instead of replacing them with the defaults", async () => {
     const f = await build({ files: { "Main.kt": MAIN } });
@@ -323,6 +336,15 @@ describe("caps", () => {
     assert.ok(result.metadata.matches >= 1 && result.metadata.matches < 20);
     const headings = bodyOf(result).filter((row) => row.startsWith('"'));
     assert.equal(headings.length, result.metadata.files, "no orphaned heading");
+  });
+  it("trims a window of consecutive matches from its end when the cap is reached, instead of dropping the whole window", async () => {
+    const f = await build({ files: { "run.txt": text(Array.from({ length: 20 }, (_, n) => `hit ${"é".repeat(299)} ${n}`)) } });
+    const result = await f.run({ pattern: "hit", context: 0, limit: 20 });
+    assert.ok(Buffer.byteLength(result.content, "utf8") <= 12_288);
+    assert.ok(result.metadata.reasons.includes("bytes"));
+    assert.ok(result.metadata.matches >= 15 && result.metadata.matches < 20, String(result.metadata.matches));
+    const numbers = bodyOf(result).filter((row) => row.startsWith("> ")).map((row) => Number(row.slice(2, row.indexOf("|"))));
+    assert.deepEqual(numbers, Array.from({ length: numbers.length }, (_, index) => index + 1), "the first lines stay, in order, with no gap");
   });
   it("skips later batches once the lookahead proves truncation, and merges many batches in order", async () => {
     const files = Object.fromEntries(Array.from({ length: 150 }, (_, index) => [`f${String(index).padStart(3, "0")}.txt`, index === 3 || index === 4 ? "hit\n" : "miss\n"]));
@@ -802,5 +824,140 @@ describe("cancellation, timeout and lifecycle", () => {
       for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
       Object.assign(process.env, saved);
     }
+  });
+});
+
+describe("several searches in one call", () => {
+  const OTHER = text(["val x = 1", "thirdThing()"]);
+  const labelled = (index, count, label, body) => [`## ${index}/${count} ${label}`, body];
+  const two = { searches: [{ pattern: "firstMatch", context: 0 }, { pattern: "thirdThing", context: 0 }] };
+
+  it("describes searches in the schema: 1 to 8 items with the same properties as one search, and no top-level required", () => {
+    const { searches, ...single } = INPUT_SCHEMA.properties;
+    assert.equal(searches.type, "array");
+    assert.equal(searches.minItems, 1);
+    assert.equal(searches.maxItems, 8);
+    assert.equal(searches.items.additionalProperties, false);
+    assert.deepEqual(searches.items.required, ["pattern"]);
+    assert.deepEqual(Object.keys(searches.items.properties), Object.keys(single));
+    assert.equal(INPUT_SCHEMA.required, undefined);
+  });
+
+  it("returns one section per search, in order, each equal to what the same search returns alone", async () => {
+    const f = await build({ files: { "Main.kt": MAIN, "Other.kt": OTHER } });
+    const result = await f.run(two);
+    const first = await f.run(two.searches[0]);
+    const second = await f.run(two.searches[1]);
+    assert.equal(result.content, [
+      "searches=2 matches=2 files=2 lines=2 partial=false reasons=-",
+      '## 1/2 {"pattern":"firstMatch"}', first.content,
+      '## 2/2 {"pattern":"thirdThing"}', second.content,
+    ].join("\n"));
+    assert.deepEqual(result.metadata, {
+      searches: 2, matches: 2, files: 2, lines: 2, bytes: Buffer.byteLength(result.content), partial: false, reasons: [],
+      results: [first.metadata, second.metadata],
+    });
+  });
+
+  it("names the path and the include glob in a section label, and a one-item list still uses the sections", async () => {
+    const f = await build({ files: { "src/Main.kt": MAIN, "src/notes.txt": "firstMatch\n" } });
+    const result = await f.run({ searches: [{ pattern: "firstMatch", path: "src", include: "*.kt", context: 0 }] });
+    assert.deepEqual(bodyOf(result).slice(0, 3), [
+      "searches=1 matches=1 files=1 lines=1 partial=false reasons=-",
+      '## 1/1 {"pattern":"firstMatch","path":"src","include":"*.kt"}',
+      "matches=1 files=1 lines=1 partial=false reasons=-",
+    ]);
+  });
+
+  it("keeps a single pattern call exactly as before, with no sections", async () => {
+    const f = await build({ files: { "Main.kt": MAIN } });
+    const result = await f.run({ pattern: "firstMatch", context: 0 });
+    assert.equal(result.content, ["matches=1 files=1 lines=1 partial=false reasons=-", '"Main.kt"', "> 4 |   firstMatch()"].join("\n"));
+    assert.equal(result.metadata.searches, undefined);
+  });
+
+  it("rejects an invalid list or item before any approval or child, and accepts exactly 8 searches", async () => {
+    const f = await build({ files: { "a.kt": "x\n" } });
+    const item = { pattern: "x" };
+    const bad = [
+      { searches: [] }, { searches: "x" }, { searches: {} }, { searches: [{}] }, { searches: [null] }, { searches: [[]] }, { searches: [{ pattern: "" }] },
+      { searches: [{ pattern: "x", extra: 1 }] }, { searches: [{ pattern: "a\nb" }] }, { searches: [{ pattern: "x", limit: 21 }] },
+      { searches: Array(9).fill(item) }, { searches: [item], pattern: "y" }, { searches: [item], context: -1 }, { searches: [item], path: "" },
+      { searches: [item], searches2: 1 },
+    ];
+    for (const args of bad) await assert.rejects(f.run(args), /invalid/, JSON.stringify(args).slice(0, 70));
+    assert.deepEqual(f.entries(), []);
+    assert.deepEqual(f.fake.permission.calls, []);
+    const eight = await f.run({ searches: Array(8).fill(item) });
+    assert.equal(eight.metadata.searches, 8);
+  });
+
+  it("applies the properties given next to searches to every search that does not set its own", async () => {
+    const f = await build({ files: { "src/Main.kt": MAIN, "src/notes.txt": "firstMatch\n", "Other.kt": OTHER } });
+    const shared = await f.run({ searches: [{ pattern: "firstMatch" }, { pattern: "thirdThing", path: ".", include: "*.kt", context: 1 }], path: "src", include: "*.kt", context: 0 });
+    const spelled = await f.run({ searches: [{ pattern: "firstMatch", path: "src", include: "*.kt", context: 0 }, { pattern: "thirdThing", path: ".", include: "*.kt", context: 1 }] });
+    assert.equal(shared.content, spelled.content);
+    assert.deepEqual(shared.metadata, spelled.metadata);
+  });
+
+  it("shows an error in the section of the search that failed and still returns the others", async () => {
+    const f = await build({ files: { "Main.kt": MAIN } });
+    const result = await f.run({ searches: [{ pattern: "(" }, { pattern: "firstMatch", path: "nope" }, { pattern: "firstMatch", context: 0 }] });
+    const rows = bodyOf(result);
+    assert.equal(rows[0], "searches=3 matches=1 files=1 lines=1 partial=true reasons=failed");
+    assert.deepEqual(rows.slice(1), [
+      '## 1/3 {"pattern":"("}', "error: search_read: invalid regular expression",
+      '## 2/3 {"pattern":"firstMatch","path":"nope"}', "error: search_read: search path does not exist",
+      '## 3/3 {"pattern":"firstMatch"}', "matches=1 files=1 lines=1 partial=false reasons=-", '"Main.kt"', "> 4 |   firstMatch()",
+    ]);
+    assert.deepEqual(result.metadata.results.map((entry) => entry.error ?? null), ["search_read: invalid regular expression", "search_read: search path does not exist", null]);
+  });
+
+  it("asks grep then read for each search in order, and a denial in a later search is passed on unchanged with nothing returned", async () => {
+    const f = await build({ files: { "Main.kt": MAIN, "Other.kt": OTHER } });
+    await f.run(two);
+    assert.deepEqual(f.fake.permission.calls.map((call) => [call.action, call.resources[0]]), [["grep", "firstMatch"], ["read", "Main.kt"], ["grep", "thirdThing"], ["read", "Other.kt"]]);
+    const denied = await build({ files: { "Main.kt": MAIN, "Other.kt": OTHER } });
+    const denial = new Error("denied: grep thirdThing");
+    denied.fake.permission.handler = async (input) => {
+      if (input.action === "grep" && input.resources[0] === "thirdThing") throw denial;
+    };
+    await assert.rejects(denied.run(two), (error) => error === denial);
+  });
+
+  it("stops at once when the call is already aborted", async () => {
+    const f = await build({ files: { "Main.kt": MAIN } });
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(f.run(two, { signal: controller.signal }), /stopped/);
+    assert.deepEqual(f.entries(), []);
+  });
+
+  describe("response size", () => {
+    const heavy = (name) => ({ [name]: text(Array.from({ length: 20 }, (_, n) => `hit ${"é".repeat(250)} ${n}`)) });
+    const heavyFiles = { ...heavy("a.txt"), ...heavy("b.txt"), ...heavy("c.txt"), ...heavy("d.txt") };
+    const spec = (pattern, path) => ({ pattern, path, limit: 20, context: 3 });
+
+    it("shares one 12,288-byte cap between all searches and says which one was cut", async () => {
+      const f = await build({ files: heavyFiles });
+      const result = await f.run({ searches: ["a.txt", "b.txt", "c.txt", "d.txt"].map((name) => spec("hit", name)) });
+      assert.ok(Buffer.byteLength(result.content, "utf8") <= 12_288, String(Buffer.byteLength(result.content, "utf8")));
+      assert.equal(result.metadata.bytes, Buffer.byteLength(result.content, "utf8"));
+      assert.equal(result.metadata.partial, true);
+      assert.ok(result.metadata.reasons.includes("bytes"));
+      assert.equal(result.metadata.results.length, 4);
+      for (const entry of result.metadata.results) assert.ok(entry.matches >= 1 && entry.reasons.includes("bytes"), JSON.stringify(entry));
+      assert.equal(bodyOf(result).filter((row) => row.startsWith("## ")).length, 4);
+    });
+
+    it("lets a later search use what an earlier one left, and keeps a heavy search from starving the later ones", async () => {
+      const f = await build({ files: { ...heavyFiles, "small.txt": "hit\n" } });
+      const small = await f.run({ searches: [spec("nomatch", "a.txt"), spec("hit", "b.txt")] });
+      assert.ok(small.metadata.results[1].bytes > 6_144, `the second search can use more than half: ${small.metadata.results[1].bytes}`);
+      const starve = await f.run({ searches: [spec("hit", "a.txt"), spec("hit", "small.txt")] });
+      assert.ok(starve.metadata.results[0].bytes <= 6_144);
+      assert.equal(starve.metadata.results[1].matches, 1);
+      assert.equal(starve.metadata.results[1].partial, false);
+    });
   });
 });

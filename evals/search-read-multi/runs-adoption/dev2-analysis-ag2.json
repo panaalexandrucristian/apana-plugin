@@ -1,0 +1,1031 @@
+{
+  "rule": {
+    "ADOPTION": 0.5,
+    "LIST_MIN": 2,
+    "TURN_RATIO": 0.8,
+    "CALL_RATIO": 0.8,
+    "TURN_FLOOR": 2,
+    "WALL_RATIO": 1.05,
+    "PRIMARY_TRIALS": 27,
+    "CONTROL_TRIALS": 18
+  },
+  "arms": {
+    "current": {
+      "dir": "runs-adoption/dev-current,runs-adoption/test-current",
+      "primaryGraded": 27,
+      "controlGraded": 18,
+      "notGradedAny": 0,
+      "passAll": 45,
+      "gradedAll": 45,
+      "passStrict": 45,
+      "primary": {
+        "medianTurns": 3,
+        "medianCalls": 3,
+        "medianWallS": 8.56,
+        "medianTokensIn": 103080,
+        "medianTokensOut": 630,
+        "trialsUsingSearchRead": 0,
+        "trialsWithList": 0
+      },
+      "controls": {
+        "medianTurns": 2,
+        "medianCalls": 1,
+        "trialsUsingSearchRead": 0,
+        "trialsWithList": 0
+      },
+      "tools": {
+        "grep": 77,
+        "read": 31,
+        "shell": 12
+      },
+      "perCase": {
+        "ctx-comment-above-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            3,
+            3,
+            3
+          ],
+          "lists": []
+        },
+        "ctx-enclosing-fn-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            3,
+            2
+          ],
+          "calls": [
+            4,
+            5,
+            4
+          ],
+          "lists": []
+        },
+        "ctx-decl-span-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            3,
+            2
+          ],
+          "calls": [
+            1,
+            2,
+            1
+          ],
+          "lists": []
+        },
+        "ctx-first-body-line-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            5,
+            2,
+            2
+          ],
+          "lists": []
+        },
+        "ctx-import-count-3": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            5,
+            3,
+            5
+          ],
+          "lists": []
+        },
+        "ctx-adversarial-comment-2": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            3,
+            3,
+            3
+          ],
+          "lists": []
+        },
+        "ctx-control-values-4": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        },
+        "ctx-control-single-decl": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        },
+        "ctx-control-absent-4": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        },
+        "ctx-control-chain-2": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            2,
+            2,
+            2
+          ],
+          "lists": []
+        },
+        "ho-jsdoc-above-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            2,
+            2,
+            2
+          ],
+          "lists": []
+        },
+        "ho-enclosing-fn-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            3,
+            2
+          ],
+          "calls": [
+            8,
+            8,
+            8
+          ],
+          "lists": []
+        },
+        "ho-first-body-line-3": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            4,
+            4,
+            4
+          ],
+          "lists": []
+        },
+        "ho-control-values-3": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        },
+        "ho-control-locate-fn": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        }
+      },
+      "searchReadSha256": [
+        "f05c103866feb044b1910593cdf2351a74ac9b23e3682a1f61911baeac0511da"
+      ],
+      "outcomes": [
+        {
+          "pass": 30,
+          "fail": 0,
+          "execution_error": 0,
+          "grading_error": 0,
+          "ungraded": 0
+        },
+        {
+          "pass": 15,
+          "fail": 0,
+          "execution_error": 0,
+          "grading_error": 0,
+          "ungraded": 0
+        }
+      ]
+    },
+    "ag1": {
+      "dir": "runs-adoption/dev-ag1,runs-adoption/test-ag1",
+      "primaryGraded": 27,
+      "controlGraded": 18,
+      "notGradedAny": 0,
+      "passAll": 45,
+      "gradedAll": 45,
+      "passStrict": 43,
+      "primary": {
+        "medianTurns": 3,
+        "medianCalls": 2,
+        "medianWallS": 6.648,
+        "medianTokensIn": 104488,
+        "medianTokensOut": 548,
+        "trialsUsingSearchRead": 12,
+        "trialsWithList": 12
+      },
+      "controls": {
+        "medianTurns": 2,
+        "medianCalls": 1,
+        "trialsUsingSearchRead": 2,
+        "trialsWithList": 2
+      },
+      "tools": {
+        "search_read": 15,
+        "grep": 58,
+        "shell": 6,
+        "execute": 1,
+        "read": 13
+      },
+      "perCase": {
+        "ctx-comment-above-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 3,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": [
+            4,
+            4,
+            4
+          ]
+        },
+        "ctx-enclosing-fn-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 2,
+          "turns": [
+            2,
+            2,
+            3
+          ],
+          "calls": [
+            1,
+            4,
+            3
+          ],
+          "lists": [
+            8,
+            8
+          ]
+        },
+        "ctx-decl-span-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 1,
+          "turns": [
+            3,
+            2,
+            2
+          ],
+          "calls": [
+            2,
+            2,
+            1
+          ],
+          "lists": [
+            3
+          ]
+        },
+        "ctx-first-body-line-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 2,
+          "turns": [
+            3,
+            3,
+            2
+          ],
+          "calls": [
+            2,
+            2,
+            1
+          ],
+          "lists": [
+            4,
+            4
+          ]
+        },
+        "ctx-import-count-3": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 1,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            5,
+            5,
+            2
+          ],
+          "lists": [
+            3,
+            3
+          ]
+        },
+        "ctx-adversarial-comment-2": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 3,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": [
+            2,
+            2,
+            2
+          ]
+        },
+        "ctx-control-values-4": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        },
+        "ctx-control-single-decl": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        },
+        "ctx-control-absent-4": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 2,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": [
+            4,
+            4
+          ]
+        },
+        "ctx-control-chain-2": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            2,
+            2,
+            2
+          ],
+          "lists": []
+        },
+        "ho-jsdoc-above-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            2,
+            3,
+            2
+          ],
+          "lists": []
+        },
+        "ho-enclosing-fn-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            2,
+            3
+          ],
+          "calls": [
+            5,
+            4,
+            8
+          ],
+          "lists": []
+        },
+        "ho-first-body-line-3": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            4,
+            4,
+            4
+          ],
+          "lists": []
+        },
+        "ho-control-values-3": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        },
+        "ho-control-locate-fn": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        }
+      },
+      "searchReadSha256": [
+        "c6f7d677a40e716e79d98630c74f1cd579bd369ed0f439762d772be67032b86b"
+      ],
+      "outcomes": [
+        {
+          "pass": 30,
+          "fail": 0,
+          "execution_error": 0,
+          "grading_error": 0,
+          "ungraded": 0
+        },
+        {
+          "pass": 15,
+          "fail": 0,
+          "execution_error": 0,
+          "grading_error": 0,
+          "ungraded": 0
+        }
+      ]
+    },
+    "ag2": {
+      "dir": "runs-adoption/dev-ag2,runs-adoption/test-ag2",
+      "primaryGraded": 27,
+      "controlGraded": 18,
+      "notGradedAny": 0,
+      "passAll": 45,
+      "gradedAll": 45,
+      "passStrict": 45,
+      "primary": {
+        "medianTurns": 2,
+        "medianCalls": 1,
+        "medianWallS": 6.261,
+        "medianTokensIn": 70933,
+        "medianTokensOut": 463,
+        "trialsUsingSearchRead": 22,
+        "trialsWithList": 22
+      },
+      "controls": {
+        "medianTurns": 2,
+        "medianCalls": 1,
+        "trialsUsingSearchRead": 3,
+        "trialsWithList": 3
+      },
+      "tools": {
+        "search_read": 28,
+        "grep": 30,
+        "shell": 1,
+        "read": 9
+      },
+      "perCase": {
+        "ctx-comment-above-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 3,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": [
+            4,
+            4,
+            4
+          ]
+        },
+        "ctx-enclosing-fn-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 3,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": [
+            8,
+            8,
+            8
+          ]
+        },
+        "ctx-decl-span-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 3,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            2,
+            2,
+            2
+          ],
+          "lists": [
+            4,
+            4,
+            4,
+            4,
+            4,
+            4
+          ]
+        },
+        "ctx-first-body-line-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 2,
+          "turns": [
+            2,
+            3,
+            3
+          ],
+          "calls": [
+            1,
+            2,
+            2
+          ],
+          "lists": [
+            4,
+            4
+          ]
+        },
+        "ctx-import-count-3": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            5,
+            5,
+            5
+          ],
+          "lists": []
+        },
+        "ctx-adversarial-comment-2": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 3,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": [
+            2,
+            2,
+            2
+          ]
+        },
+        "ctx-control-values-4": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        },
+        "ctx-control-single-decl": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        },
+        "ctx-control-absent-4": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 3,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": [
+            4,
+            4,
+            4
+          ]
+        },
+        "ctx-control-chain-2": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            3,
+            3,
+            3
+          ],
+          "calls": [
+            2,
+            2,
+            2
+          ],
+          "lists": []
+        },
+        "ho-jsdoc-above-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 3,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": [
+            4,
+            4,
+            4
+          ]
+        },
+        "ho-enclosing-fn-4": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 3,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": [
+            8,
+            8,
+            8
+          ]
+        },
+        "ho-first-body-line-3": {
+          "primary": true,
+          "pass": 3,
+          "trials": 3,
+          "withList": 2,
+          "turns": [
+            2,
+            2,
+            3
+          ],
+          "calls": [
+            1,
+            1,
+            4
+          ],
+          "lists": [
+            3,
+            3
+          ]
+        },
+        "ho-control-values-3": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        },
+        "ho-control-locate-fn": {
+          "primary": false,
+          "pass": 3,
+          "trials": 3,
+          "withList": 0,
+          "turns": [
+            2,
+            2,
+            2
+          ],
+          "calls": [
+            1,
+            1,
+            1
+          ],
+          "lists": []
+        }
+      },
+      "searchReadSha256": [
+        "4b5030ceceeeec4885937ed94a8cde91cadd3ab88490a01f13b10267530755a0"
+      ],
+      "outcomes": [
+        {
+          "pass": 30,
+          "fail": 0,
+          "execution_error": 0,
+          "grading_error": 0,
+          "ungraded": 0
+        },
+        {
+          "pass": 15,
+          "fail": 0,
+          "execution_error": 0,
+          "grading_error": 0,
+          "ungraded": 0
+        }
+      ]
+    }
+  },
+  "verdicts": {
+    "ag1": {
+      "verdict": "NOT MET",
+      "reasons": [
+        "1 adoption: a list of >= 2 searches in 12/27 primary trials = 0.44 (need >= 0.5): NOT MET",
+        "2 fully correct over all trials 45/45 vs current 45/45 (need >=): ok",
+        "3 median turns, primary 3 vs 3 = 1.00 (need <= 0.8): NOT MET",
+        "4 median tool calls, primary 2 vs 3 = 0.67 (need <= 0.8): ok",
+        "5 median wall, primary 6.648s vs 8.56s = 0.78 (need <= 1.05): ok",
+        "6 controls: median turns 2 vs 2, median tool calls 1 vs 1 (need both <=): ok"
+      ],
+      "ok": {
+        "adoption": false,
+        "correct": true,
+        "turns": false,
+        "calls": true,
+        "wall": true,
+        "controls": true
+      }
+    },
+    "ag2": {
+      "verdict": "MET",
+      "reasons": [
+        "1 adoption: a list of >= 2 searches in 22/27 primary trials = 0.81 (need >= 0.5): ok",
+        "2 fully correct over all trials 45/45 vs current 45/45 (need >=): ok",
+        "3 median turns, primary 2 vs 3 = 0.67 (need <= 0.8): ok",
+        "4 median tool calls, primary 1 vs 3 = 0.33 (need <= 0.8): ok",
+        "5 median wall, primary 6.261s vs 8.56s = 0.73 (need <= 1.05): ok",
+        "6 controls: median turns 2 vs 2, median tool calls 1 vs 1 (need both <=): ok"
+      ],
+      "ok": {
+        "adoption": true,
+        "correct": true,
+        "turns": true,
+        "calls": true,
+        "wall": true,
+        "controls": true
+      }
+    }
+  }
+}

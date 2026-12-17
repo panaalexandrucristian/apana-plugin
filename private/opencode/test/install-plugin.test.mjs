@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { it } from "node:test";
 import { ROOT } from "../catalog.mjs";
 import { tempDir } from "./support/fake-ctx.mjs";
+import { SEARCH_NOTE } from "../../../skills/install-opencode-plugin/scripts/install.mjs";
 
 const installer = join(ROOT, "skills", "install-opencode-plugin", "scripts", "install.mjs");
 
@@ -147,6 +148,44 @@ it("checks that the link on disk still leads to Apana, since the service keeps a
   const ok = run(["--check"], healthy);
   assert.equal(ok.code, 0, ok.output);
   assert.doesNotMatch(ok.output, /Broken entry|Not installed on disk/);
+});
+
+it("writes the search_read note into the AGENTS.md beside the config, checks it and removes it on uninstall", () => {
+  const { config, link, run } = profile();
+  const agents = join(config, "AGENTS.md");
+  const healthy = [apana({ server: true, tui: true })];
+  const own = "- my own rule\n";
+  const noted = `${own}\n${SEARCH_NOTE}\n`;
+  assert.match(SEARCH_NOTE, /^<!-- apana-search-read -->\n- search_read [^\n]+`searches`[^\n]+\n<!-- \/apana-search-read -->$/);
+  assert.match(run(["--dry-run"]).output, /Would write the search_read note in/);
+  assert.equal(existsSync(config), false);
+  mkdirSync(config, { recursive: true });
+  writeFileSync(agents, own);
+  assert.equal(run(["--migrate"], healthy).code, 0);
+  assert.equal(readFileSync(agents, "utf8"), noted);
+  assert.equal(run(["--check"], healthy).code, 0);
+  writeFileSync(agents, noted.replace("search_read finds", "search_read once found"));
+  const outdated = run(["--check"], healthy);
+  assert.equal(outdated.code, 1);
+  assert.match(outdated.output, /Outdated search_read note in /);
+  assert.match(run([], healthy).output, /Writing the search_read note in/);
+  assert.equal(readFileSync(agents, "utf8"), noted);
+  writeFileSync(agents, own);
+  assert.match(run(["--check"], healthy).output, /Missing search_read note in /);
+  writeFileSync(agents, `${own}<!-- apana-search-read -->\n`);
+  const broken = run(["--migrate"], healthy);
+  assert.equal(broken.code, 2);
+  assert.match(broken.output, /not one pair/);
+  assert.equal(readFileSync(agents, "utf8"), `${own}<!-- apana-search-read -->\n`);
+  writeFileSync(agents, noted);
+  assert.match(run(["--uninstall", "--dry-run"]).output, /Would remove the search_read note from/);
+  assert.equal(readFileSync(agents, "utf8"), noted);
+  assert.equal(run(["--uninstall"]).code, 0);
+  assert.equal(readFileSync(agents, "utf8"), own);
+  assert.equal(existsSync(link), false);
+  writeFileSync(agents, `${SEARCH_NOTE}\n`);
+  assert.equal(run(["--uninstall"]).code, 0);
+  assert.equal(existsSync(agents), false, "a file that held only the note is removed");
 });
 
 it("asks again while the service answers an empty list for a directory it is still opening", () => {

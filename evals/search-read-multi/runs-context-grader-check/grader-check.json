@@ -1,0 +1,21 @@
+{
+  "schema": "write-evals.grader-check/v1",
+  "dataset_path": "/Users/apana/Dev/apana-plugin-search-read-multi/evals/search-read-multi/cases-context.jsonl",
+  "dataset_sha256": "ccb675ce172967c2b1a05f2dcff08e4758ddf2595d7dc0aa7b3509fcae300645",
+  "examples_path": "/Users/apana/Dev/apana-plugin-search-read-multi/evals/search-read-multi/grader-examples-context.jsonl",
+  "examples_sha256": "85bd4933efc6495f2234c68580e92bf66deadfbe1b34f4da3e9400ecfdeb2b26",
+  "split": "all",
+  "examples_total": 26,
+  "examples_in_split": 26,
+  "examples_used": 26,
+  "excluded_unsure": 0,
+  "grader_defects": [],
+  "check_errors": [],
+  "incomplete_grading": [],
+  "cases_without_known_valid": [],
+  "cases_without_known_invalid": [],
+  "judge": null,
+  "api_key_env_removed": [
+    "OPENAI_API_KEY"
+  ]
+}
