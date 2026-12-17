@@ -900,6 +900,18 @@ describe("several searches in one call", () => {
     assert.deepEqual(shared.metadata, spelled.metadata);
   });
 
+  it("starts a relative path inside searches from the working directory, not from the path next to searches, and says so", async () => {
+    const f = await build({ files: { "src/Main.kt": MAIN } });
+    const joined = await f.run({ searches: [{ pattern: "firstMatch", path: "Main.kt" }, { pattern: "firstMatch", path: "src/Main.kt", context: 0 }], path: "src" });
+    const rows = bodyOf(joined);
+    assert.equal(rows[0], "searches=2 matches=1 files=1 lines=1 partial=true reasons=failed");
+    assert.match(joined.content, /\nerror: search_read: search path does not exist\n/);
+    const own = INPUT_SCHEMA.properties.searches.items.properties.path.description;
+    assert.equal(own, INPUT_SCHEMA.properties.path.description);
+    assert.match(own, /relative path starts from the working directory, also inside searches/);
+    assert.match(own, /not from a path given next to searches/);
+  });
+
   it("shows an error in the section of the search that failed and still returns the others", async () => {
     const f = await build({ files: { "Main.kt": MAIN } });
     const result = await f.run({ searches: [{ pattern: "(" }, { pattern: "firstMatch", path: "nope" }, { pattern: "firstMatch", context: 0 }] });

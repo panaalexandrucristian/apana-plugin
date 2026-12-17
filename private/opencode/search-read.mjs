@@ -29,7 +29,7 @@ const CLIP_SUFFIX = " [line clipped]";
 
 const SEARCH_PROPERTIES = {
   pattern: { type: "string", minLength: 1, maxLength: 1024, description: "Ripgrep regular expression or literal text." },
-  path: { type: "string", minLength: 1, maxLength: 4096, description: "Local file or directory; defaults to the working directory. A path outside the project asks the external_directory approval." },
+  path: { type: "string", minLength: 1, maxLength: 4096, description: "Local file or directory; defaults to the working directory. A relative path starts from the working directory, also inside searches, not from a path given next to searches. A path outside the project asks the external_directory approval." },
   include: { type: "string", minLength: 1, maxLength: 512, description: "File glob, e.g. *.kt or *.{kt,java}." },
   literal: { type: "boolean", default: false },
   caseSensitive: { type: "boolean", default: true },
