@@ -70,9 +70,9 @@ describe("SKILL.md", () => {
       const order = [
         "Independent review pass: review the current diff.",
         "## Each pass",
+        "### Part C: changed behavior",
         "### Part A: every changed hunk",
         "### Part B: every new class",
-        "### Part C: changed behavior",
         "### What the reviewer returns",
         "### The reviewer's tables",
         "## Web lookup",
@@ -81,9 +81,12 @@ describe("SKILL.md", () => {
         "## Patch\n\ndiff --git a/f.txt b/f.txt",
       ].map((part) => brief.indexOf(part));
       assert.ok(order.every((index) => index >= 0), `every part is in the brief: ${order}`);
-      assert.deepEqual(order, [...order].sort((a, b) => a - b), "in the order written, the patch last");
+      assert.deepEqual(order, [...order].sort((a, b) => a - b), "in the order of the command, the patch last");
       assert.ok(brief.endsWith("-old\n+new\n"), "the patch ends the brief");
-      for (const mainAgentOnly of ["relay the reviewer's report", "Do not stage or commit", "Wait for the reviewer's final result", "expect sha256"]) {
+      for (const reviewerText of ["| test (file:line) | hunk labels | realistic change that fails it (file:line) | verdict | action |", "`guaranteed by construction`"]) {
+        assert.ok(brief.includes(reviewerText), `the brief holds the test rule: ${reviewerText}`);
+      }
+      for (const mainAgentOnly of ["relay the reviewer's report", "Do not stage or commit", "Wait for the reviewer's final result", "expect sha256", "one test row for every added or changed test definition"]) {
         assert.ok(!brief.includes(mainAgentOnly), `the brief holds no instruction meant for the main agent: ${mainAgentOnly}`);
       }
     } finally {
