@@ -134,7 +134,8 @@ describe("review-diff skill", () => {
     const pass = section("## Each pass");
     assert.match(pass, /A pass reviews one snapshot: Part C for every changed behavior first, then Part A for every hunk, then Part B for every new class, on the same snapshot/);
     assert.match(pass, /A part with nothing to report is stated in one line and does not end the pass either/);
-    assert.match(pass, /A finding that needs a fix does not end the pass: record it with its proposed edit and go on, so that one report covers all three parts/);
+    assert.match(pass, /A finding that needs a fix does not end the pass: record it with its fix specification or test action and go on, so that one report covers all three parts/);
+    assert.match(pass, /Reuse what you already gathered in this pass on the same verified snapshot \(file contents, `file:line` citations, completed contract traces\) instead of reading or tracing it again; still do every distinct check of Part C, Part A and Part B, read more whenever the evidence is not enough, and never take a verdict over without its own evidence/);
     assert.match(pass, /A "right place" finding is not a fix: note it and go on/);
     assert.match(pass, /if something the review needs is missing \(the requirement, access to the snapshot\), the reviewer stops and says why, without verdicts/);
     assert.match(pass, /if a fix depends on a decision of the owner, it returns that as a question, without assuming the answer or moving code/);
@@ -167,7 +168,7 @@ describe("review-diff skill", () => {
     const start = section("### Start a fresh reviewer");
     assert.match(start, /Give it the current snapshot \(the target, the `files` and `hunks` lists, the digest and the manifest\), how to read and verify it \(see "The snapshot"\), the whole patch of that snapshot \(the `patch` command of "The snapshot"\),/);
     assert.match(start, /Put the patch last in the brief, under the heading `## Patch`, verbatim and without a code fence \(it may hold fences of its own\), so that nothing after it can be taken for part of it/);
-    assert.match(start, /The reviewer reads the patch in the brief and the files itself, and cites every verdict with a `file:line` it read/);
+    assert.match(start, /The reviewer reads the patch in the brief and the files itself, and cites a `file:line` it read for every defect, every Part C trace, every test row and every failing or uncertain check \(a passing Part A or Part B check is a bare `yes`\)/);
   });
 
   it("starts the reviewer in OpenCode with one command that takes the patch, the plan's files and the skill's sections from their files, so that none passes through the conversation", () => {
@@ -250,14 +251,15 @@ describe("review-diff skill", () => {
     assert.match(start, /give the exact command and its relevant output as evidence, not your interpretation/);
     assert.match(start, /Do not send the parent conversation, its reasoning, rejected options, the parent's verdicts or earlier reviewer reports/);
     assert.match(start, /not to write any file, stage, create or remove worktrees, run tests or builds, ask the owner directly or start other agents; it may run the `verify` command\. These are instructions, not a sandbox/);
-    assert.match(section("### Who runs each pass"), /The reviewer alone makes the verdicts; the main agent does not invent, override or add verdicts or edits/);
+    assert.match(section("### Who runs each pass"), /The reviewer alone makes the verdicts and says what to fix; the main agent does not invent, override or add verdicts or fixes\. It writes exact text only for a fix specification of the reviewer and for the test of a coverage gap whose action allows it/);
+    assert.match(section("### Who runs each pass"), /turns the reviewer's fix specifications into exact edits and applies the ones `expect` accepts/);
   });
 
   it("tells the reviewer, in a line copied as it is, not to load the skill again", () => {
     assert.match(section("### Start a fresh reviewer"), /Include this line as it is: `Do not call the skill tool for review-diff and do not read its SKILL\.md; the instructions you need are in this brief\.`/);
   });
 
-  it("has the reviewer return three fixed headings, with its edits as one json block, and waits for its final result on either platform", () => {
+  it("has the reviewer return three fixed headings, with its fix specifications as one json block, and waits for its final result on either platform", () => {
     const out = section("### What the reviewer returns");
     const heads = ["## Review report", "## Proposed code edits", "## Questions for the owner"].map((h) => out.indexOf(`\`${h}\``));
     assert.ok(heads.every((i) => i >= 0) && heads[0] < heads[1] && heads[1] < heads[2], "the three headings, in order");
@@ -268,11 +270,15 @@ describe("review-diff skill", () => {
     assert.match(out, /Never count unread work as reviewed/);
     assert.match(out, /then its proposals that conflict, then what the pass did not reach/);
     assert.match(out, /If a prerequisite is blocked \(no requirement, a patch or file it cannot read, a `verify` that does not match\), say so explicitly instead of making up verdicts or table rows/);
-    assert.match(out, /one fenced `json` block with every edit: `\{"edits": \[\{"id": "e1", "path": "<as in files>", "old": "\.\.\.", "new": "\.\.\.", "depends": \[\]\}\]\}`/);
-    assert.match(out, /`old` and `new` are the exact old text and the exact new text, with enough unchanged context to match once/);
+    assert.match(out, /one fenced `json` block with every fix specification, as an `edits` array with one compact object per line: `\{"edits": \[` then `\{"id": "e1", "anchor": "<path as in files>:<line>", "change": "\.\.\.", "depends": \[\]\}` and so on/);
+    assert.match(out, /You write no old or new text: the main agent turns each specification into the exact replacement/);
+    assert.doesNotMatch(out, /"old"|"new"|enough unchanged context to match once/);
+    assert.match(out, /for a confirmed defect it includes the regression test that the fix needs/);
     assert.match(out, /`depends` lists the ids that must be applied with this edit; the parts of one fix list each other/);
-    assert.match(out, /Use an empty new text for a deletion; anchor an insertion with unchanged text included in both/);
-    assert.match(out, /Write `None` if there are no edits/);
+    assert.match(out, /Give each specification one evidence entry: a finding or table row that names its id, its anchor and its evidence, or, when none does, one standalone line/);
+    assert.match(out, /A pure `coverage gap` is not a specification: its action cell states the setup or event sequence of the missing test and the production change that must make it fail/);
+    assert.match(out, /Write each confirmed defect out once, in that list; the Part C row of the behavior and every related row refer to it by its position in the list, and cite its edit ids only when it has any, instead of retelling the defect\. The trace, the test evidence and the action of a row stay in that row, or are referred to at the exact place where they are stated once\. Report a demonstrated defect even when no safe edit exists, and say what blocks the fix; a regression test that no safe specification can carry goes into the defect's action together with that blocker/);
+    assert.match(out, /Write `None` if there are no fix specifications/);
     assert.match(out, /marked as a blocker or a place question/);
     assert.match(out, /actions described as proposed, not applied/);
     assert.doesNotMatch(out, /Wait for the reviewer's final result/);
@@ -281,7 +287,17 @@ describe("review-diff skill", () => {
 
   it("lets only the main agent apply the edits expect accepted, and stops and asks when the reviewed state went stale", () => {
     const apply = section("### Apply the proposed edits");
-    assert.match(apply, /save the reviewer's `json` block unchanged to a file outside the review checkout/);
+    assert.match(apply, /the main agent turns the reviewer's fix specifications into the exact edits file; the reviewer's `json` block never goes to `expect`/);
+    assert.match(apply, /write, to a file outside the checkout \(in the temporary folder: inside the checkout it would change the reviewed state\), `\{"edits": \[\{"id": "e1", "path": "<as in files>", "old": "\.\.\.", "new": "\.\.\.", "depends": \[\]\}\]\}` with one compact object per line/);
+    assert.match(apply, /a small replacement with enough unchanged context to match once; use a larger span when the fix or a unique anchor needs it, with no size cap and no extra reads only to shorten an anchor that already matches once/);
+    assert.match(apply, /Use an empty new text for a deletion; anchor an insertion with unchanged text included in both/);
+    assert.match(apply, /Keep the ids and the dependencies of the specifications\. When one specification needs several replacements, give them suffixed ids \(`e1a`, `e1b`\) that depend on each other, and replace every dependency on `e1` in other entries by a dependency on each of them/);
+    assert.match(apply, /You add, drop or reinterpret nothing: a specification that cannot be turned into exact text without a guess, conflicts with another or lies outside the hunks is not drafted, and neither is part of a fix that depends on it; report it with the reason/);
+    assert.match(apply, /For a pure `coverage gap`, draft the missing test as entries of the same file.*only when its action is specific enough and every changed line lies inside the reviewed hunks; otherwise ask the owner and leave the gap open/);
+    assert.match(apply, /otherwise ask the owner and leave the gap open, also when the report has no fix specification and nothing else to do/);
+    assert.match(apply, /`None` under `## Proposed code edits` does not skip a gap, and a drafted test goes to `expect` like any other entry/);
+    assert.match(apply, /If no exact entry remains \(none was needed, or every specification and gap was left undrafted\), do not run `expect`, which refuses an empty list: report the reasons, follow "Stop" and do not close unresolved work as finished/);
+    assert.match(apply, /`expect` checks that an edit is exact and in scope, not that it does what the specification meant: the fresh reviewer of the next pass checks the result/);
     assert.match(apply, /^ {4}node \$\{CLAUDE_SKILL_DIR\}\/scripts\/diff-target\.mjs -C <review checkout> expect sha256:<digest> <edits file> <target>$/m);
     assert.match(apply, /Exit 4 means it no longer matches the snapshot the reviewer saw, exit 3 that it cannot be verified: then apply nothing from that result, say what blocked the check and stop and ask the owner before reviewing the changed state\. Do not take a new snapshot or spend another pass on your own/);
     assert.match(apply, /its old text matches exactly once, the lines it really changes lie inside the hunks of the diff, for a commit or a PR the checkout's copy is the reviewed revision, it overlaps no other edit, every edit it depends on is accepted, and it still matches once after the edits before it/);
@@ -346,8 +362,8 @@ describe("review-diff skill", () => {
     assert.match(report, /under `## Requirement given to the reviewer`/);
     assert.match(report, /Give the worktree path and ask what to do with the fixes/);
     const rows = report.split("\n");
-    assert.ok(rows.includes("| `a.kt:12 change old 12,1 new 12,1` | login fix | yes | yes, like `b.kt:40` | yes | yes | none |"));
-    assert.ok(rows.includes("| `a.kt:30 add new 30,1` | no reason | no | n/a | n/a | n/a | propose reverting |"));
+    assert.ok(rows.includes("| `a.kt:12 change old 12,1 new 12,1` | login fix | yes | yes | yes | yes | none |"));
+    assert.ok(rows.includes("| `a.kt:30 add new 30,1` | no reason | no: nothing in the requirement needs it | n/a | n/a | n/a | propose reverting (e2) |"));
     assert.doesNotMatch(report, /\| reverted \|/);
   });
 
@@ -406,6 +422,21 @@ describe("review-diff skill", () => {
     assert.match(section("### Accept the report"), /one test row for every added or changed test definition \(not only the eligible ones\), matched to that test's own hunk labels/);
   });
 
+  it("lets a passing Part A or Part B check be a bare yes, keeps every row, and asks for evidence only when a check fails or is uncertain", () => {
+    const partA = section("### Part A: every changed hunk");
+    assert.match(partA, /make every comparison below and answer five questions\. A passing answer is a bare `yes`; `why` names the requirement in a few words and is never bare\. Write the evidence \(the `file:line` compared, the alternative, a short explanation\) when an answer is `no`, `no reason`, `not optimal` or uncertain/);
+    assert.match(partA, /one row per hunk with its full label/);
+    assert.doesNotMatch(partA, /not with a bare yes or no/);
+    assert.match(section("### Part B: every new class"), /- \*\*Is this the best available design\?\*\* A `yes` means no alternative is better\. Consider an alternative design; when one is better, the answer is `not optimal`: name it with its evidence and say why this one is worse/);
+    assert.doesNotMatch(section("### Part B: every new class"), /more optimal variant/);
+    assert.match(section("### Part B: every new class"), /make every check below\. A passing answer is a bare `yes` \(`why` names the requirement in a few words\); write the evidence when an answer is `no`, `no reason`, `not optimal`, `not correct` or uncertain/);
+    const tables = section("### The reviewer's tables");
+    assert.match(tables, /a passing answer is a bare `yes` \(`why` names the requirement in a few words, `action` is `none`\), any other answer is a few words with its `file:line`/);
+    assert.match(tables, /its passing cells are as short/);
+    assert.match(section("### Part C: changed behavior"), /The Part C row of a `defect` refers to its position in the confirmed-defects list and cites its edit ids only when it has any; its entry point, test evidence and action stay in the row or point to the exact place where they are stated once/);
+    assert.match(section("### Part C: changed behavior"), /`coverage gap`: the behavior is right, but no test would fail if it broke\. Its action cell states the setup or event sequence of the missing test and the production change that must make it fail; it is not a fix specification/);
+  });
+
   it("does not take text added in the same diff for a requirement", () => {
     const partA = section("### Part A: every changed hunk");
     assert.match(partA, /A KDoc, a comment, a test name or a test added in the same diff is not a requirement: if the only justification is text from the same diff, the answer is "no reason"/);
@@ -443,7 +474,7 @@ describe("review-diff skill", () => {
     assert.match(partC, /^For a commit or PR, search and read tests in the tree at `new` from the snapshot for each applicable check above, including the contradictory-expectations search when the producer's contract did not narrow\.$/m);
     assert.match(partC, /`unreachable test`.*real producer cannot/);
     assert.match(partC, /separately as `defect`/);
-    assert.match(partC, /blocker.*names the test.*no edit JSON/);
+    assert.match(partC, /blocker.*names the test.*no fix specification/);
   });
 
   it("rejects incomplete coverage on the same snapshot before expect or closure, including inline", () => {
@@ -461,7 +492,7 @@ describe("review-diff skill", () => {
     assert.match(acceptance, /no `expect`, edits or closure/);
     assert.match(acceptance, /For a delegated result, follow "Inline fallback"/);
     assert.match(acceptance, /If the inline result still fails coverage.*without starting another reviewer/);
-    assert.match(acceptance, /If an accepted report proposes no edits, skip `expect` and follow "Stop"/);
+    assert.match(acceptance, /If an accepted report has no fix specification and no pure `coverage gap`, skip `expect` and follow "Stop"\. Otherwise follow "Apply the proposed edits" first: it decides which specifications and which coverage-gap tests become exact entries, and `expect` runs only if an entry remains\. `None` under `## Proposed code edits` does not skip a coverage gap, and a gap that is not drafted stays open in the report/);
     assert.ok(acceptance.includes("do not call the review clean while any blocker is open"));
     assert.ok(acceptance.includes("With no Node, prepare a manual file and hunk inventory before launching the reviewer"));
     assert.ok(acceptance.includes("check contract eligibility against the full snapshot comparison"));
