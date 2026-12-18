@@ -136,7 +136,7 @@ describe("registration and setup", () => {
     }
   });
   it("refuses a ripgrep older than 13, a PATH entry inside the project and a missing O_NOFOLLOW", async () => {
-    const old = await build({ env: { SR_VERSION: "ripgrep 12.1.1" } }).catch((error) => error);
+    const old = await build({ env: { SR_VERSION: "ripgrep 12.1.1", PATH: binDir } }).catch((error) => error);
     assert.ok(old instanceof Error);
     const parent = realpathSync(tempDir("apana-sr-"));
     mkdirSync(join(parent, "bin"));
@@ -151,6 +151,36 @@ describe("registration and setup", () => {
       assert.equal(bare.tools.size, 0);
       await (await setupSearchRead(bare.ctx, env)).dispose();
     }
+  });
+  it("uses the first acceptable ripgrep on PATH: an older one and one that links into the project are passed over", async () => {
+    const parent = realpathSync(tempDir("apana-sr-"));
+    const root = join(parent, "proj");
+    mkdirSync(join(root, "tools"), { recursive: true });
+    writeFileSync(join(root, "a.kt"), "hit\n");
+    const inProject = join(root, "tools", "rg");
+    writeFileSync(inProject, `#!/bin/sh\necho ran > "${join(parent, "ran")}"\nexec "$SR_REAL_RG" "$@"\n`);
+    chmodSync(inProject, 0o755);
+    const older = join(parent, "older");
+    mkdirSync(older);
+    writeFileSync(join(older, "rg"), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "ripgrep 12.1.1"; exit 0; fi\nexec "$SR_REAL_RG" "$@"\n`);
+    chmodSync(join(older, "rg"), 0o755);
+    const linked = join(parent, "linked");
+    mkdirSync(linked);
+    symlinkSync(inProject, join(linked, "rg"));
+    const later = join(parent, "later");
+    mkdirSync(later);
+    symlinkSync(realpathSync(REAL_RG), join(later, "rg"));
+    const log = join(parent, "rg.log");
+    writeFileSync(log, "");
+    const env = { SR_LOG: log, SR_REAL_RG: REAL_RG };
+    const fake = fakeCtx({ directory: root, project: root });
+    const registration = await setupSearchRead(fake.ctx, { ...env, PATH: `${older}:${linked}:${binDir}:${later}` });
+    const result = await fake.tools.get("search_read").execute({ pattern: "hit", context: 0 }, CALL);
+    assert.match(result.content, /a\.kt/);
+    assert.ok(readFileSync(log, "utf8").includes('"--json"'), "the accepted ripgrep on PATH runs the search");
+    assert.equal(existsSync(join(parent, "ran")), false, "an rg that links into the project never runs");
+    await registration.dispose();
+    await assert.rejects(setupSearchRead(fakeCtx({ directory: root, project: root }).ctx, { ...env, PATH: `${older}:${linked}` }), /unsupported ripgrep/);
   });
   it("refuses a duplicate registration", async () => {
     const f = await build({ files: { "a.kt": "x\n" } });

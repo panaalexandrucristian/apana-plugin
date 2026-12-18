@@ -103,6 +103,7 @@ function childEnvironment(env) {
 
 /** `projectRoot` is undefined when the project is a filesystem root: nothing is then inside it. */
 function findRipgrep(env, projectRoot, childEnv) {
+  let refusal;
   for (const entry of String(env?.PATH ?? "").split(path.delimiter)) {
     if (!entry || !path.isAbsolute(entry)) continue;
     let directory;
@@ -119,17 +120,27 @@ function findRipgrep(env, projectRoot, childEnv) {
       } catch {
         continue;
       }
-      // The first rg on PATH is the one a shell would run: if it is not acceptable, setup fails (no fallback).
-      const real = realpathSync(candidate);
-      if ((projectRoot !== undefined && isInside(projectRoot, real)) || !statSync(real).isFile()) throw new Error("untrusted ripgrep");
-      accessSync(real, constants.X_OK);
-      const probe = spawnSync(real, ["--version"], { timeout: 5000, encoding: "utf8", shell: false, env: childEnv });
-      const match = /^ripgrep (\d+)\./.exec(String(probe.stdout ?? "").split("\n")[0]);
-      if (probe.status !== 0 || !match || Number(match[1]) < 13) throw new Error("unsupported ripgrep");
-      return real;
+      // The first acceptable rg on PATH is used. A refused one is skipped and the search goes on along PATH; the first refusal
+      // is reported only when no rg on PATH is acceptable.
+      try {
+        return acceptRipgrep(candidate, projectRoot, childEnv);
+      } catch (error) {
+        refusal ??= error;
+      }
     }
   }
-  throw new Error("ripgrep is unavailable");
+  throw refusal ?? new Error("ripgrep is unavailable");
+}
+
+/** The real path of an rg that may run; throws when it is inside the project, not a regular file, not executable or older than 13. */
+function acceptRipgrep(candidate, projectRoot, childEnv) {
+  const real = realpathSync(candidate);
+  if ((projectRoot !== undefined && isInside(projectRoot, real)) || !statSync(real).isFile()) throw new Error("untrusted ripgrep");
+  accessSync(real, constants.X_OK);
+  const probe = spawnSync(real, ["--version"], { timeout: 5000, encoding: "utf8", shell: false, env: childEnv });
+  const match = /^ripgrep (\d+)\./.exec(String(probe.stdout ?? "").split("\n")[0]);
+  if (probe.status !== 0 || !match || Number(match[1]) < 13) throw new Error("unsupported ripgrep");
+  return real;
 }
 
 async function requireSupportedProfile(ctx, env, internals = {}) {
