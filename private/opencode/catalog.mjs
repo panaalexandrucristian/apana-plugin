@@ -73,12 +73,14 @@ const PLAN_NOTE = [
 
 const REVIEWER_NOTE = "The reviewer is the exception: it is started with `start-reviewer.mjs`, as the skill says, not with `subagent`, so that the patch, the plan and its files go into its brief without passing through this conversation.";
 
+const WAVE_NOTE = "The reviewers are the exception: a round is started with `review-wave.mjs`, as the skill says, not with `subagent`, so that the plan and its files go into each brief without passing through this conversation; the one-reviewer route starts its reviewer with `start-reviewer.mjs` in the same way.";
+
 const SPECIAL = {
   "review-diff": [SUBAGENT_NOTE, REVIEWER_NOTE, SUBAGENT_MODEL_NOTE, PLAN_NOTE].join(" "),
   "review-plan": SUBAGENT_NOTE,
   "make-plan": [
     SUBAGENT_NOTE,
-    REVIEWER_NOTE,
+    WAVE_NOTE,
     "Save the plan folder under `$XDG_DATA_HOME/opencode/apana/plans/make-plan/` (default `~/.local/share/opencode/apana/plans/make-plan/`),",
     "not under `~/.claude/plans/`. The `model` of `subagent` is written `providerID/modelID` or `providerID/modelID#variant`;",
     "the settings line of `$ARGUMENTS` already gives it in that form. In `## Collection source` of `00-request.md`, write",

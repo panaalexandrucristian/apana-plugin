@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, statSy
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { attemptSetDigest, routeEvidence } from "./review-wave.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const NAME = "05-files-read.md";
@@ -370,7 +371,15 @@ function openCodeEvents(session, env) {
 }
 
 function openCodeSource(sessions, chainFrom, folder, env) {
-  const args = sessions.length ? sessions.flatMap((s) => ["--session", s]) : ["--chain", chainFrom, "--folder", folder];
+  // the run's folder is passed in both modes: its wave.json names the reviewers of a review wave, which no stdout is needed to find
+  // the database that the operator's route evidence names is the one that holds these histories (the reader's own default is the user's)
+  let route;
+  try {
+    route = routeEvidence({ ...process.env, ...env });
+  } catch (e) {
+    throw new CollectError(e.message);
+  }
+  const args = [...(sessions.length ? sessions.flatMap((s) => ["--session", s]) : ["--chain", chainFrom, "--folder", folder]), "--wave-run", folder, ...(route ? ["--db", route.db] : [])];
   let data;
   try {
     data = JSON.parse(execFileSync("python3", ["-B", join(HERE, "opencode-reads.py"), ...args], { encoding: "utf8", env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 30 }));
@@ -382,7 +391,7 @@ function openCodeSource(sessions, chainFrom, folder, env) {
     const s = launch.child && data.children[launch.child];
     return s && { id: s.id, events: openCodeEvents(s, env) };
   };
-  return { mains, child };
+  return { mains, child, gaps: (data.waveGaps || []).map((gap) => `missing reviewer attribution: ${gap}`), waveAttempts: data.waveAttempts || [] };
 }
 
 // ---- the list ------------------------------------------------------------------------------------------------------------
@@ -441,6 +450,7 @@ export function collect({ folder, project, env = process.env, now = Date.now(), 
   if (!sessions.length && platform === "claude-code" && current[platform]) sessions.push(current[platform]);
   const source = platform === "claude-code" ? claudeSource(sessions, env) : openCodeSource(sessions, current.opencode, dir, env);
   if (!source.mains.length) throw new CollectError(`no ${platform} session to read for this plan.`);
+  gaps.push(...(source.gaps ?? []));
   for (const s of source.mains) if (s.missing) gaps.push(`the history of session ${s.id} was not found`);
   if (source.mains.every((s) => s.missing)) throw new CollectError(`no transcript of ${sessions.join(", ")} under ${claudeProjects(env)}.`);
 
@@ -520,6 +530,7 @@ export function collect({ folder, project, env = process.env, now = Date.now(), 
     `From: ${local(from)} (${fromWhat}) to ${local(until)} (${until === now ? "collection" : "next make-plan start"})`,
     `Outside the project: ${outside.n} reads, not listed`,
     `Other subagents: ${launches.length - ours.length}, not listed`,
+    ...(source.waveAttempts?.length ? [`Review waves: ${source.waveAttempts.length} reviewer attempts committed (sha256 ${attemptSetDigest(source.waveAttempts)})`] : []),
     `Coverage: ${gaps.length ? `incomplete: ${[...new Set(gaps)].join("; ")}` : "complete"}`,
     ...sections.flatMap(({ title, lines }) => ["", `## ${title}`, ...(lines.length ? lines : ["None."])]),
   ].join("\n");

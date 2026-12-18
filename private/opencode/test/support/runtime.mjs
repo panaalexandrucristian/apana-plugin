@@ -64,12 +64,13 @@ export async function startRuntime({ dir, plugin, script = [], mode = script.len
     closed = new Promise((resolve) => child.once("close", resolve));
     child.stdout.on("data", collect);
     child.stderr.on("data", collect);
-    let password;
-    for (let i = 0; i < 100 && !password; i += 1) {
-      password = /server password (\S+)/.exec(log.slice(offset))?.[1];
-      if (!password) await sleep(200);
+    // a password given in `env` is the server's own: it prints none, so the line that says it listens is the sign that it is up
+    let password = childEnv.OPENCODE_SERVER_PASSWORD;
+    for (let i = 0; i < 100; i += 1) {
+      if (password ? /server listening/.test(log.slice(offset)) : (password = /server password (\S+)/.exec(log.slice(offset))?.[1])) break;
+      await sleep(200);
     }
-    if (!password) {
+    if (!password || !/server (listening|password)/.test(log.slice(offset))) {
       await stopServer();
       throw new Error(`OpenCode did not start:\n${log.slice(offset, offset + 1500)}`);
     }

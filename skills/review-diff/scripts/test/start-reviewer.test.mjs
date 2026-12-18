@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { markdownSection } from "../start-reviewer.mjs";
+import { briefOf, createChild, markdownSection, promptChild, Refused } from "../start-reviewer.mjs";
 
 const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "start-reviewer.mjs");
 const PREFIX = "You are a subagent spawned by another session.\n";
@@ -19,7 +19,7 @@ import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 const [, , , method, path, flag, body] = process.argv;
 const log = process.env.FAKE_LOG;
 appendFileSync(log, JSON.stringify({ method, path, body: flag === "-d" ? JSON.parse(body) : undefined }) + "\\n");
-if (process.env.FAKE_FAIL === method + " " + path) { console.error("HTTP 500"); process.exit(1); }
+if (process.env.FAKE_FAIL === method + " " + path) { console.error(process.env.FAKE_FAIL_TEXT ?? "HTTP 500"); process.exit(1); }
 const answer = (data) => console.log(JSON.stringify({ data }));
 if (method === "GET" && path === "/api/session/ses_parent") answer({ id: "ses_parent", model: { id: "sonnet", providerID: "claude-agent", variant: "xhigh" } });
 else if (method === "GET" && path === "/api/session/ses_other") answer({ id: "ses_other" });
@@ -266,5 +266,56 @@ describe("starting the reviewer", () => {
     const result = spawnSync(process.execPath, [SCRIPT, "--opencode", join(dir, "absent"), "--description", "d", "--text", file("t", "x\n")], { encoding: "utf8", env: { ...process.env, OPENCODE_SESSION_ID: "ses_parent" } });
     assert.equal(result.status, 3);
     assert.match(result.stderr, /not found on PATH/);
+  });
+});
+
+describe("the pieces the make-plan wave shares", () => {
+  it("briefOf returns the brief and the summary that the serial command writes, from parts in the command's own shape", () => {
+    const { file, dir } = workspace();
+    const parts = [
+      { name: "--text", values: [file("t", "Intro\n")] },
+      { name: "--section", values: ["Patch", file("p.patch", PATCH)] },
+    ];
+    const { brief, summary } = briefOf(parts);
+    assert.equal(brief, `${PREFIX}Intro\n\n## Patch\n\n${PATCH}`);
+    assert.equal(summary.chars, brief.length);
+    assert.equal(summary.sha256, sha256(brief));
+    assert.deepEqual(summary.parts.map((part) => part.sha256), [sha256("Intro\n"), sha256(PATCH)]);
+    assert.throws(() => briefOf([{ name: "--section", values: ["Gone", join(dir, "nope.md")] }]), Refused);
+  });
+
+  it("createChild and promptChild make exactly one POST each, with the reserved ids, and return the server's receipt without reading anything back", () => {
+    const { dir, calls } = workspace();
+    const program = join(dir, "fake-opencode.mjs");
+    process.env.FAKE_LOG = join(dir, "calls.jsonl");
+    try {
+      const child = createChild(program, { parent: "ses_parent", title: "Reviewer round 1 P1", model: { providerID: "p", id: "m", variant: "high" }, id: "ses_reserved" });
+      assert.equal(child.id, "ses_child");
+      const prompt = promptChild(program, { sessionID: "ses_child", text: "brief", id: "msg_reserved" });
+      assert.equal(prompt.id, "msg_1");
+    } finally {
+      delete process.env.FAKE_LOG;
+    }
+    assert.deepEqual(calls(), [
+      { method: "POST", path: "/api/session", body: { id: "ses_reserved", parentID: "ses_parent", agent: "general", title: "Reviewer round 1 P1", model: { providerID: "p", id: "m", variant: "high" } } },
+      { method: "POST", path: "/api/session/ses_child/prompt", body: { id: "msg_reserved", text: "brief" } },
+    ]);
+  });
+
+  it("a failed POST says whether the server answered with a client error (definitive) or not (uncertain)", () => {
+    const { dir } = workspace();
+    const program = join(dir, "fake-opencode.mjs");
+    process.env.FAKE_LOG = join(dir, "calls.jsonl");
+    try {
+      process.env.FAKE_FAIL = "POST /api/session";
+      assert.throws(() => createChild(program, { parent: "ses_parent", title: "t" }), (error) => error instanceof Refused && error.uncertain === true);
+      process.env.FAKE_FAIL = "POST /api/session"; process.env.FAKE_FAIL_TEXT = "HTTP 409";
+      assert.throws(() => createChild(program, { parent: "ses_parent", title: "t" }), (error) => error instanceof Refused && error.uncertain === false);
+      assert.throws(() => createChild(join(dir, "absent"), { parent: "ses_parent", title: "t" }), (error) => error instanceof Refused && error.uncertain === false && /not found on PATH/.test(error.message));
+    } finally {
+      delete process.env.FAKE_FAIL;
+      delete process.env.FAKE_FAIL_TEXT;
+      delete process.env.FAKE_LOG;
+    }
   });
 });

@@ -68,8 +68,15 @@ describe("the text of a skill in OpenCode", () => {
   });
   it("tells the skills that start a reviewer with start-reviewer.mjs not to use `subagent` for it", async () => {
     const byId = Object.fromEntries((await loadCatalog()).skills.map((s) => [s.id, s]));
-    for (const id of ["make-plan", "review-diff"]) assert.match(byId[id].content, /The reviewer is the exception: it is started with `start-reviewer\.mjs`, as the skill says, not with `subagent`/, id);
+    assert.match(byId["review-diff"].content, /The reviewer is the exception: it is started with `start-reviewer\.mjs`, as the skill says, not with `subagent`/);
+    assert.doesNotMatch(byId["review-diff"].content, /review-wave\.mjs/, "review-diff has no wave route");
     assert.doesNotMatch(byId["review-plan"].content, /start-reviewer\.mjs/);
+  });
+  it("tells make-plan that a round is a wave started with review-wave.mjs, and that the one-reviewer route keeps start-reviewer.mjs", async () => {
+    const { content } = (await loadCatalog()).skills.find((s) => s.id === "make-plan");
+    assert.match(content, /The reviewers are the exception: a round is started with `review-wave\.mjs`, as the skill says, not with `subagent`/);
+    assert.match(content, /the one-reviewer route starts its reviewer with `start-reviewer\.mjs` in the same way/);
+    assert.doesNotMatch(content, /The reviewer is the exception: it is started with `start-reviewer\.mjs`/, "the review-diff wording is not the make-plan one");
   });
   it("tells review-diff where the plans of make-plan are and what the session id is in OpenCode", async () => {
     const { content } = (await loadCatalog()).skills.find((s) => s.id === "review-diff");

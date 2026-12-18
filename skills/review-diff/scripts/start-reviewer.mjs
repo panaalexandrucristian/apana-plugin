@@ -32,9 +32,10 @@ const OPTIONS = new Set(["--description", "--model", "--parent", "--opencode", "
 const SUBAGENT_LINE = "You are a subagent spawned by another session.\n";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-class Refused extends Error {}
-const refuse = (message) => {
-  throw new Refused(message);
+/** A refusal. `uncertain` is set by a failed request: true when the server may have acted on it (no answer, a server error), false when it certainly did not. */
+export class Refused extends Error {}
+const refuse = (message, uncertain) => {
+  throw Object.assign(new Refused(message), uncertain === undefined ? {} : { uncertain });
 };
 const usage = (message) => {
   throw Object.assign(new Error(`${message}\n${USAGE}`), { usage: true });
@@ -139,24 +140,44 @@ function assemble(parts) {
   return texts.reduce((brief, text) => `${brief}${brief.endsWith("\n") ? "\n" : "\n\n"}${text}`);
 }
 
-function parseModel(ref) {
+export function parseModel(ref) {
   const match = /^([^/#\s]+)\/([^#\s]+)(?:#(\S+))?$/.exec(ref);
   if (!match) usage(`--model is providerID/modelID or providerID/modelID#variant: ${ref}`);
   return { providerID: match[1], id: match[2], ...(match[3] ? { variant: match[3] } : {}) };
 }
 
-function api(program, method, path, body) {
-  const run = spawnSync(program, ["api", method, path, ...(body === undefined ? [] : ["-d", JSON.stringify(body)])], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  if (run.error?.code === "ENOENT") refuse(`${program} not found on PATH`);
-  if (run.error?.code === "E2BIG") refuse("the brief is longer than one argument may be on this system; ask the owner before starting the reviewer with the subagent tool, which puts the brief in this conversation");
-  if (run.error) refuse(`${program} api ${method} ${path}: ${run.error.message}`);
-  if (run.status !== 0) refuse(`${program} api ${method} ${path} failed: ${`${run.stderr.trim()} ${run.stdout.trim()}`.trim().slice(0, 500)}`);
+/** `route` is the program, or `{ program, server }` when the wave must reach one explicit server (its password stays in the environment, never in an argument). */
+function api(route, method, path, body) {
+  const { program, server } = typeof route === "string" ? { program: route } : route;
+  const run = spawnSync(program, ["api", ...(server ? ["--server", server] : []), method, path, ...(body === undefined ? [] : ["-d", JSON.stringify(body)])], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (run.error?.code === "ENOENT") refuse(`${program} not found on PATH`, false);
+  if (run.error?.code === "E2BIG") refuse("the brief is longer than one argument may be on this system; ask the owner before starting the reviewer with the subagent tool, which puts the brief in this conversation", false);
+  if (run.error) refuse(`${program} api ${method} ${path}: ${run.error.message}`, true);
+  if (run.status !== 0) {
+    const said = `${run.stderr.trim()} ${run.stdout.trim()}`.trim();
+    refuse(`${program} api ${method} ${path} failed: ${said.slice(0, 500)}`, !/\bHTTP 4\d\d\b/.test(said));
+  }
   if (!run.stdout.trim()) return null;
   try {
     return JSON.parse(run.stdout).data ?? null;
   } catch {
-    return refuse(`${program} api ${method} ${path} did not answer with JSON`);
+    return refuse(`${program} api ${method} ${path} did not answer with JSON`, true);
   }
+}
+
+/** The session `id` as the server holds it (one read), or a `Refused` whose `uncertain` is false when the server answered that it has none. */
+export function readSession(route, id) {
+  return api(route, "GET", `/api/session/${id}`);
+}
+
+/** The one POST that creates a general child of `parent`; `id` makes a retry return the same session instead of a second one. Returns the server's receipt. */
+export function createChild(program, { parent, title, model, id }) {
+  return api(program, "POST", "/api/session", { ...(id ? { id } : {}), parentID: parent, agent: "general", title, ...(model ? { model } : {}) });
+}
+
+/** The one POST that sends `text` to a child; `id` makes a retry return the same message instead of a second one. Returns the server's receipt. */
+export function promptChild(program, { sessionID, text, id }) {
+  return api(program, "POST", `/api/session/${sessionID}/prompt`, { ...(id ? { id } : {}), text });
 }
 
 /** Stops the child and deletes its session; false when the delete failed, so that the caller does not say it is gone. */
@@ -186,19 +207,27 @@ function readBack(program, id, brief) {
   return users.length ? users.some((message) => message.text === brief) : null;
 }
 
-export function main(argv, { env = process.env, stdin = () => readFileSync(0), write = (line) => process.stdout.write(line) } = {}) {
-  const { options, parts } = parse(argv);
+/** The brief that the parts make (the line that `subagent` puts first, then the parts in order) and the summary the JSON line prints: sizes and digests, never text. `parts` is `[{ name, values }]` as the command line gives them. */
+export function briefOf(parts, stdin = () => readFileSync(0)) {
   const built = build(parts, stdin);
   const brief = `${SUBAGENT_LINE}${assemble(built)}`;
-  const summary = {
-    chars: brief.length,
-    sha256: sha256(Buffer.from(brief)),
-    parts: built.map(({ kind, heading, source, bytes, skipped }) =>
-      skipped
-        ? { kind, heading, source, skipped: true }
-        : { kind, ...(heading ? { heading } : {}), source, bytes: bytes.length, lines: bytes.toString("utf8").split("\n").length - (bytes.at(-1) === 10 ? 1 : 0), sha256: sha256(bytes) },
-    ),
+  return {
+    brief,
+    summary: {
+      chars: brief.length,
+      sha256: sha256(Buffer.from(brief)),
+      parts: built.map(({ kind, heading, source, bytes, skipped }) =>
+        skipped
+          ? { kind, heading, source, skipped: true }
+          : { kind, ...(heading ? { heading } : {}), source, bytes: bytes.length, lines: bytes.toString("utf8").split("\n").length - (bytes.at(-1) === 10 ? 1 : 0), sha256: sha256(bytes) },
+      ),
+    },
   };
+}
+
+export function main(argv, { env = process.env, stdin = () => readFileSync(0), write = (line) => process.stdout.write(line) } = {}) {
+  const { options, parts } = parse(argv);
+  const { brief, summary } = briefOf(parts, stdin);
   if (options["--dry-run"]) {
     writeFileSync(options["--dry-run"], brief);
     write(`${JSON.stringify({ ok: true, dryRun: options["--dry-run"], ...summary })}\n`);
@@ -210,10 +239,10 @@ export function main(argv, { env = process.env, stdin = () => readFileSync(0), w
   const found = api(program, "GET", `/api/session/${parent}`);
   if (!found?.id) refuse(`parent session ${parent} not found`);
   const model = options["--model"] ? parseModel(options["--model"]) : found.model;
-  const created = api(program, "POST", "/api/session", { parentID: parent, agent: "general", title: options["--description"], ...(model ? { model } : {}) });
+  const created = createChild(program, { parent, title: options["--description"], model });
   if (!created?.id) refuse("the server did not return the id of the new session");
   try {
-    api(program, "POST", `/api/session/${created.id}/prompt`, { text: brief });
+    promptChild(program, { sessionID: created.id, text: brief });
   } catch (error) {
     remove(program, created.id);
     throw error;

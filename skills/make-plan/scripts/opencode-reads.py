@@ -5,12 +5,17 @@
   opencode-reads.py --chain ID --folder PATH                 ID and the sessions before it in its handoff chain (each session whose
                                                              metadata.apana.next names the next one), back to the one that ran
                                                              `mkdir PATH` or wrote a file into PATH, oldest first
+  ... --wave-run PATH                                        with --session or --chain: also the reviewers of the review waves recorded in PATH/wave.json
+                                                             (each admitted attempt as a subagent launch of the wave's parent), and "waveGaps"
+  opencode-reads.py --attempt ID [--attempt ID ...]          review-wave.mjs collect: for each child, its row, its admitted-but-unpromoted prompts and its
+                                                             messages in order, as {"attempts": {id: {exists, parent, directory, model, inbox, messages}}}
 
 Output: {"sessions": [...], "children": {id: session}}. A session is {id, directory, title, parent, created, events}; the events,
 in transcript order, are the user messages (time, start of the text, attached skills) and the tool calls read, shell, subagent,
 skill and write with what they returned (a shell call keeps its workdir and the output the agent saw). "children" holds every session that a subagent call of a main session started, and every reviewer that a shell call of `start-reviewer.mjs` started (it counts as a subagent call, with the title the program printed).
 Stored parts and the inline tail are read with compact-handoff's opencode_source.message_rows; the database is opened read-only
 (opencode_source.connect) and read in one transaction. Exit 1 with one line on stderr when it cannot be read. Stdlib only."""
+import hashlib
 import json
 import os
 import re
@@ -103,6 +108,123 @@ def session(conn, sid):
     return {"id": row[0], "directory": row[1], "title": row[2], "parent": row[3], "created": row[4], "events": events(conn, sid)}
 
 
+def digest(text):
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def inbox_text(payload):
+    try:
+        found = json.loads(payload)
+    except (TypeError, ValueError):
+        return None
+    return found.get("text") if isinstance(found, dict) and isinstance(found.get("text"), str) else None
+
+
+def message_facts(mid, typ, msg):
+    """What a review wave needs of one stored message and nothing else: the digest of a user prompt, the finish, error and text parts of an
+    assistant reply (a part's phase is its `native.phase`), the outcome of an idle event. The brief itself is never returned, only its digest."""
+    out = {"id": mid, "type": typ}
+    if not isinstance(msg, dict):
+        return out
+    if typ in ("user", "synthetic"):
+        text = msg.get("text") if isinstance(msg.get("text"), str) else ""
+        out.update(sha256=digest(text), chars=len(text))
+    elif typ == "assistant":
+        times = msg.get("time") if isinstance(msg.get("time"), dict) else {}
+        parts = [p for p in msg.get("content") or [] if isinstance(p, dict)]
+        out.update(finish=msg.get("finish"), error=msg.get("error"), completed=times.get("completed"),
+                   texts=[{"text": p.get("text") if isinstance(p.get("text"), str) else "", "phase": (p.get("native") or {}).get("phase") if isinstance(p.get("native"), dict) else None}
+                          for p in parts if p.get("type") == "text"],
+                   tools=sum(1 for p in parts if p.get("type") == "tool"))
+    elif typ == "idle":
+        out.update(outcome=msg.get("outcome"), error=msg.get("error"))
+    return out
+
+
+def attempt(conn, sid):
+    """The stored facts of one child of a review wave: its row, the prompts admitted and not yet promoted (`session_inbox`) and its messages in order."""
+    row = conn.execute("select id, parent_id, directory, model from session_v2 where id = ?", (sid,)).fetchone()
+    if not row:
+        return {"exists": False}
+    try:
+        model = json.loads(row[3]) if row[3] else None
+    except ValueError:
+        model = None
+    inbox = []
+    if "session_inbox" in oc.tables(conn):
+        for rid, payload in conn.execute("select id, payload from session_inbox where session_id = ? order by enqueued_seq", (sid,)):
+            text = inbox_text(payload)
+            inbox.append({"id": rid, "sha256": digest(text) if text is not None else None})
+    messages = [message_facts(mid, typ, msg) for mid, typ, msg, _size in oc.message_rows(conn, sid)]
+    return {"exists": True, "parent": row[1], "directory": row[2], "model": model, "inbox": inbox, "messages": messages}
+
+
+def admission(facts, att, parent):
+    """Whether the stored history proves that this attempt of a review wave was admitted: (state, reason). `admitted`: the child's row names the parent
+    and holds the reserved prompt (a `user` message or an inbox row with the reserved id) whose digest is the reserved brief's. `contradicts`: the child
+    belongs to another session or holds something else under the reserved id. `absent`: nothing proves it, as after a launch that was refused."""
+    if not facts.get("exists"):
+        return "absent", None
+    if facts.get("parent") != parent:
+        return "contradicts", "the child belongs to %s, not to %s" % (facts.get("parent"), parent)
+    want = att.get("briefSha256")
+    for message in facts.get("messages") or []:
+        if message.get("id") == att.get("promptID"):
+            ok = message.get("type") == "user" and message.get("sha256") == want
+            return ("admitted", None) if ok else ("contradicts", "the stored prompt is not the brief that was reserved")
+    for row in facts.get("inbox") or []:
+        if row.get("id") == att.get("promptID"):
+            return ("admitted", None) if row.get("sha256") == want else ("contradicts", "the admitted prompt is not the brief that was reserved")
+    return "absent", None
+
+
+def wave_launches(conn, folder):
+    """The reviewers of the review waves that FOLDER/wave.json (review-wave.mjs) records, as ([{round, parent, events}], gaps, committed). The record names the
+    reserved child and prompt of each attempt, and this reads the same transaction as the sessions to see which of them OpenCode admitted: each admitted
+    attempt becomes one `subagent` launch of the wave's parent, whether or not its report was usable and whether or not the shell kept the output of the
+    start. What `start` and `collect` printed is never read here, so it cannot add a reviewer. A required lens with no admitted attempt is a gap. `committed`:
+    every attempt the record holds (admitted or not) as {round, lens, n, sessionID, promptID}, which the list names so that a later attempt outdates it."""
+    path = os.path.join(folder, "wave.json")
+    if not os.path.exists(path):
+        return [], [], []
+    try:
+        with open(path, encoding="utf-8") as f:
+            ledger = json.load(f)
+        if not isinstance(ledger, dict) or ledger.get("mode") != "wave" or not isinstance(ledger.get("waves"), dict):
+            raise ValueError("it is not a review wave record")
+    except (OSError, ValueError) as e:
+        return [], ["wave.json cannot be read (%s), so the reviewers of a wave are not listed" % e], []
+    found, gaps, seen, committed = [], [], set(), []
+    for round_, wave in sorted(ledger["waves"].items(), key=lambda item: (len(item[0]), item[0])):
+        parent = wave.get("parent") or ledger.get("parent")
+        lenses = wave.get("lenses") if isinstance(wave.get("lenses"), dict) else {}
+        events = []
+        required = wave.get("required") or list(lenses)
+        for lens in required + [name for name in lenses if name not in required]:
+            admitted = False
+            for att in (lenses.get(lens) or {}).get("attempts") or []:
+                sid = att.get("sessionID")
+                if not isinstance(sid, str):
+                    continue
+                committed.append({"round": round_, "lens": lens, "n": att.get("n"), "sessionID": sid, "promptID": att.get("promptID")})
+                state, reason = admission(attempt(conn, sid), att, parent)
+                if state == "contradicts":
+                    gaps.append("wave round %s lens %s attempt %s: %s (its reads are not listed)" % (round_, lens, att.get("n"), reason))
+                if state != "admitted":
+                    continue
+                admitted = True
+                if sid in seen:
+                    continue
+                seen.add(sid)
+                created = conn.execute("select time_created from session_v2 where id = ?", (sid,)).fetchone()[0]
+                events.append({"kind": "tool", "name": "subagent", "id": "wave:%s" % sid, "t": created, "status": "completed", "child": sid,
+                               "description": att.get("title") or "Reviewer", "planRun": folder})
+            if not admitted and lens in required:
+                gaps.append("wave round %s lens %s has no admitted reviewer attempt in the OpenCode history" % (round_, lens))
+        found.append({"round": round_, "parent": parent, "events": events})
+    return found, gaps, committed
+
+
 def made_folder(evs, folder):
     """`mkdir FOLDER`, or a completed write of a file directly in it (which creates it when mkdir was refused)."""
     return any((e.get("name") in ("shell", "bash") and isinstance(e.get("command"), str)
@@ -130,18 +252,24 @@ def chain(conn, last, folder):
 
 
 def main(argv):
-    sessions, last, folder, db = [], None, None, oc.default_db()
+    sessions, attempts, last, folder, wave_run, db, parent = [], [], None, None, None, oc.default_db(), None
     args = iter(argv)
     for a in args:
-        if a == "--session": sessions.append(next(args, None))
+        if a == "--parent": parent = next(args, None)
+        elif a == "--session": sessions.append(next(args, None))
+        elif a == "--attempt": attempts.append(next(args, None))
         elif a == "--chain": last = next(args, None)
         elif a == "--folder": folder = next(args, None)
+        elif a == "--wave-run": wave_run = next(args, None)
         elif a == "--db": db = next(args, None)
         else:
             print("unknown argument %s" % a, file=sys.stderr)
             return 2
-    if not sessions and not last or None in sessions:
-        print("usage: opencode-reads.py --session ID [...] | --chain ID --folder PATH", file=sys.stderr)
+    if parent is not None and (not parent or sessions or last or attempts or wave_run):
+        print("usage: opencode-reads.py --parent ID [--db PATH] (alone)", file=sys.stderr)
+        return 2
+    if parent is None and (not sessions and not last and not attempts or None in sessions or None in attempts or (wave_run is not None and not wave_run)):
+        print("usage: opencode-reads.py --session ID [...] [--wave-run PATH] | --chain ID --folder PATH [--wave-run PATH] | --attempt CHILD_ID [...] | --parent ID", file=sys.stderr)
         return 2
     if not os.path.exists(db):
         print("no OpenCode database at %s" % db, file=sys.stderr)
@@ -150,7 +278,32 @@ def main(argv):
         conn = oc.connect(db)
         try:
             conn.execute("begin")
+            if parent is not None:
+                row = conn.execute("select directory, model from session_v2 where id = ?", (parent,)).fetchone()
+                conn.execute("rollback")
+                model = None
+                if row and row[1]:
+                    try:
+                        model = json.loads(row[1])
+                    except ValueError:
+                        model = None
+                json.dump({"parent": {"exists": bool(row), "directory": row[0] if row else None, "model": model}}, sys.stdout, ensure_ascii=False)
+                return 0
+            if attempts and not sessions and not last:
+                found = {sid: attempt(conn, sid) for sid in attempts}
+                conn.execute("rollback")
+                json.dump({"attempts": found}, sys.stdout, ensure_ascii=False)
+                return 0
             mains = [session(conn, s) for s in sessions] if sessions else chain(conn, last, folder)
+            wave_gaps, wave_attempts = [], []
+            if wave_run:
+                waves, wave_gaps, wave_attempts = wave_launches(conn, wave_run)
+                for wave in waves:
+                    owner = next((s for s in mains if s["id"] == wave["parent"]), None)
+                    if owner:
+                        owner["events"].extend(wave["events"])
+                    else:
+                        wave_gaps.append("the reviewers of the wave of round %s were started by %s, which is not among the collected sessions" % (wave["round"], wave["parent"]))
             children = {}
             for s in mains:
                 for e in s["events"]:
@@ -166,7 +319,7 @@ def main(argv):
     except oc.OpenCodeError as e:
         print(str(e), file=sys.stderr)
         return 1
-    json.dump({"sessions": mains, "children": children}, sys.stdout, ensure_ascii=False)
+    json.dump({"sessions": mains, "children": children, **({"waveGaps": wave_gaps, "waveAttempts": wave_attempts} if wave_run else {})}, sys.stdout, ensure_ascii=False)
     return 0
 
 

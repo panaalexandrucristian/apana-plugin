@@ -1,18 +1,21 @@
-// The plugin on a real OpenCode 2.4.x: a private server (own HOME and XDG folders), a stand-in provider on 127.0.0.1 that records
+// The plugin on a real OpenCode 2.4.x or 2.5.x: a private server (own HOME and XDG folders), a stand-in provider on 127.0.0.1 that records
 // every request and calls the tools a test scripts, no credentials, no cost. Off unless APANA_OPENCODE_RUNTIME=1, and only for
 // the version it was written for: a run that skips proves nothing about OpenCode.
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { promisify } from "node:util";
+import { judgeAttempt, parseRound } from "../../../skills/make-plan/scripts/review-wave.mjs";
 import { CLAUDE_ONLY_SKILLS, OPENCODE_SKILLS, ROOT } from "../catalog.mjs";
 import { tempDir } from "./support/fake-ctx.mjs";
 import { opencodeVersion, startRuntime, textOfRole } from "./support/runtime.mjs";
+import { runWaveParent } from "./support/wave-parent.mjs";
 
 const version = process.env.APANA_OPENCODE_RUNTIME === "1" ? opencodeVersion() : null;
-const reason = process.env.APANA_OPENCODE_RUNTIME !== "1" ? "set APANA_OPENCODE_RUNTIME=1 to run the tests on a real OpenCode" : !/^v?2\.4\./.test(version ?? "") ? `written for OpenCode 2.4.x, found ${version}` : false;
+const reason = process.env.APANA_OPENCODE_RUNTIME !== "1" ? "set APANA_OPENCODE_RUNTIME=1 to run the tests on a real OpenCode" : !/^v?2\.[45]\./.test(version ?? "") ? `written for OpenCode 2.4.x and 2.5.x, found ${version}` : false;
 const JEV = join(ROOT, "skills", "jev-decision-loop", "scripts", "jev.mjs");
 const INSTALLER = join(ROOT, "skills", "install-opencode-plugin", "scripts", "install.mjs");
 
@@ -68,7 +71,14 @@ async function apanaFeatures(rt, directory = rt.ws) {
   return json.data.find(({ id }) => id === "apana")?.features;
 }
 
-describe("on a real OpenCode 2.4.x", { skip: reason, timeout: 600000 }, () => {
+// Right after a restart the workspace's plugin list was empty in two loaded full runs although `rt.ready()` had returned (cause
+// not identified; 8 parallel restarts did not reproduce it), so wait for the plugin instead of asserting at once.
+const loadedFeatures = (rt) => until(async () => {
+  const features = await apanaFeatures(rt);
+  return features?.tui ? features : undefined;
+}, "the plugin did not load in the workspace");
+
+describe("on a real OpenCode 2.4.x or 2.5.x", { skip: reason, timeout: 600000 }, () => {
   it("installs Apana into a clean profile and runs Advisor through the real palette across worktrees", { timeout: 250000 }, async () => {
     const delayed = Promise.withResolvers();
     let cancelling = false;
@@ -99,7 +109,7 @@ describe("on a real OpenCode 2.4.x", { skip: reason, timeout: 600000 }, () => {
       assert.doesNotMatch((await installApana(rt)).stdout, /Linking/);
       await rt.restart();
       await rt.ready();
-      assert.deepEqual(await apanaFeatures(rt), { server: true, tui: true });
+      assert.deepEqual(await loadedFeatures(rt), { server: true, tui: true });
       assert.equal(existsSync(join(rt.dir, "config/opencode/cli.json")), false);
       assert.equal((await rt.api("GET", `/api/session/${source}`)).json.data.id, source);
 
@@ -192,7 +202,7 @@ describe("on a real OpenCode 2.4.x", { skip: reason, timeout: 600000 }, () => {
     assert.deepEqual(JSON.parse(readFileSync(server, "utf8")), { ...config, skills: [] });
     await rt.restart();
     await rt.ready();
-    assert.deepEqual(await apanaFeatures(rt), { server: true, tui: true });
+    assert.deepEqual(await loadedFeatures(rt), { server: true, tui: true });
     assert.equal((await rt.api("GET", `/api/session/${source}`)).json.data.id, source);
     await advisorTerminal(rt, source, title, "palette");
   });
@@ -205,7 +215,7 @@ describe("on a real OpenCode 2.4.x", { skip: reason, timeout: 600000 }, () => {
     assert.match((await installApana(rt)).stdout, /Linking/);
     await rt.restart();
     await rt.ready();
-    assert.deepEqual(await apanaFeatures(rt), { server: true, tui: true });
+    assert.deepEqual(await loadedFeatures(rt), { server: true, tui: true });
     const { binary, base, env } = rt.terminal();
     await promisify(execFile)("python3", ["-B", join(ROOT, "private/opencode/test/support/make-plan-terminal.py"), binary, base, rt.ws, source, title, "x"],
       { env, timeout: 130_000 });
@@ -223,7 +233,7 @@ describe("on a real OpenCode 2.4.x", { skip: reason, timeout: 600000 }, () => {
     assert.match((await installApana(rt)).stdout, /Linking/);
     await rt.restart();
     await rt.ready();
-    assert.deepEqual(await apanaFeatures(rt), { server: true, tui: true });
+    assert.deepEqual(await loadedFeatures(rt), { server: true, tui: true });
     const { binary, base, env } = rt.terminal();
     await promisify(execFile)("python3", ["-B", join(ROOT, "private/opencode/test/support/make-plan-terminal.py"), binary, base, rt.ws, source, title, "x",
       "Review diff", "Reviewing", "Diff reviewer model", "Diff reviewer effort"], { env, timeout: 130_000 });
@@ -501,6 +511,530 @@ describe("on a real OpenCode 2.4.x", { skip: reason, timeout: 600000 }, () => {
     const request = rt.mainRequests().at(-1);
     assert.ok(textOfRole(request, "user").includes("Hello.") && textOfRole(request, "user").includes("and now?"), "the history is intact");
     assert.match(textOfRole(request, "system"), /Context unchanged: the verified replacement would not reduce context/);
+  });
+});
+
+// The make-plan wave on the real host: one slash command admitted to a persistent session, the reviewers started by `review-wave.mjs` from the
+// parent's own shell on the server's own route, their notices waking the parent, and the real checker deciding at the end. A stub provider plays
+// the parent and the reviewers; there is no credential and no cost.
+const WAVE_PHASE = "### Phase 1\nTest first: add the test in test/greet.test.mjs; run npm test; it fails with a missing export.\nThen: add the function in src/greet.mjs.\n";
+const WAVE_APPROACH = (x) => `## Approach ${x}\nFiles: src/greet.mjs (the function), test/greet.test.mjs (its test).\nNetwork: none added; greetAll is local, src/greet.mjs:1 sends no request before or after.\n${WAVE_PHASE}End-to-end: none possible, the repository has no CLI; the gap is a CLI.\n`;
+const WAVE_SOURCES = {
+  "00-request.md": "## Request\nAdd greetAll.\n\n## Owner decisions\nNo functional questions: the request is complete.\n\n## Collection source\nPlatform: opencode\nSession: {{SESSION}}\n",
+  "01-research.md": "## Standards\nAGENTS.md:3 says tests first.\n\n## Best practices\nhttps://nodejs.org/api/test.html\n\n## Precedents\ncommit 9617907 added greet.\n\n## Layers\nsrc and test.\n\n## How this project tests\nnpm test, package.json:5.\n",
+  "02-approaches.md": `${WAVE_APPROACH("A")}\n${WAVE_APPROACH("B")}\n<!-- SENTINEL-STRUCTURAL-ONLY-7f3a -->\n`,
+  "03-comparison.md": "## Approach A\nPros: one line (src/greet.mjs:1).\nCons: none.\n\n## Approach B\nPros: explicit.\nCons: longer.\n\n## Choice\nChosen: Approach A. B adds code for no gain.\n",
+  "plan.md": `# Plan\nApproach chosen: A (comparison in 03-comparison.md)\n\n## Phase 1\nTest first: add the test; run npm test; it fails.\nThen: add the function.\n\n## Network requests\nNone added: src/greet.mjs:1 sends no request before or after.\n\n## End-to-end\nNone possible: no CLI.\n\n## Acceptance criteria\nCriterion: greetAll(["Ana"]) gives ["Hello, Ana!"]; passes if equal. Check: npm test. Status: planned, not run\n\n## Decision needed from the user\nNone.\n`,
+};
+
+// The probe that gates the repair of a rejected reviewer report: does a finished child take a second prompt on this host? One parent, one child
+// created the way `start-reviewer.mjs` creates it, two prompts to that child, the stand-in provider as the model of both. Everything is read
+// from the stored histories (`opencode-reads.py --attempt`), the provider log and the parent's message history, never from the stub's own replies.
+const PROBE_READS = join(ROOT, "skills", "make-plan", "scripts", "opencode-reads.py");
+const PROBE_FIRST = "PROBE_FIRST_PROMPT";
+const PROBE_SECOND = "PROBE_SECOND_PROMPT";
+const PROBE_PARENT = "PROBE_PARENT_BASELINE";
+const PROBE_OBLIGATIONS = ["A:P1"];
+const probeReport = (verdictLine) => `## Review report\n${verdictLine}\n\n## Proposed plan edits\nNone\n\n## Questions for the owner\nNone.\n`;
+const PROBE_REJECTED = probeReport("The plan reads well; nothing to flag.");
+const PROBE_VALID = probeReport("- A:P1: holds - plan.md:1");
+const PROBE_TEXT_A = `${PROBE_FIRST}: review the plan and write the report, with one verdict line for A:P1.`;
+const PROBE_TEXT_B = `${PROBE_SECOND}: the report had no verdict line for A:P1; send the complete corrected report.`;
+const ID_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const MESSAGE_ID = /^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/;
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+/** A message id of the shape `review-wave.mjs` reserves (`newId`): the time in hex, then 14 random letters and digits. */
+const newMessageID = () => `msg_${Date.now().toString(16).padStart(12, "0")}${[...randomBytes(14)].map((byte) => ID_ALPHABET[byte % ID_ALPHABET.length]).join("")}`;
+const textOfMessage = (message) => (typeof message.content === "string" ? message.content : Array.isArray(message.content) ? message.content.map((part) => part?.text ?? JSON.stringify(part)).join("\n") : JSON.stringify(message.content));
+/** The messages of a provider request without the system prompt, as [role, text]. */
+const conversationOf = (request) => (request.body.messages ?? []).filter((message) => message.role !== "system").map((message) => [message.role, textOfMessage(message)]);
+/** What the request asks the model to answer now: the messages after its last assistant message (the older ones are context). */
+const currentInput = (request) => {
+  const messages = conversationOf(request);
+  return messages.slice(messages.findLastIndex(([role]) => role === "assistant") + 1).map(([, text]) => text).join("\n");
+};
+const childTurns = (requests) => requests.filter((request) => textOfRole(request, "user").includes(PROBE_FIRST));
+const parentTurns = (requests) => requests.filter((request) => textOfRole(request, "user").includes(PROBE_PARENT));
+const noticeFor = (text, child) => new RegExp(`<background-result\\b[^>]*\\bsessionID="${child}"`).test(text);
+/** The child a notice reports: the `metadata` of the message where the API returns it, the `sessionID` of its text otherwise. */
+function noticeChild(message) {
+  if (message.type !== "synthetic") return undefined;
+  const named = /<background-result\b[^>]*\bsessionID="([^"]+)"/.exec(message.text ?? "")?.[1];
+  const declared = message.metadata?.childID;
+  assert.ok(!declared || !named || declared === named, `harness: the notice ${message.id} names ${named} in its text and ${declared} in its metadata`);
+  return declared ?? named;
+}
+/** The idle row that ends the turn which the row `id` began, or undefined: another input before it means the turn is not that one. */
+function terminalAfter(messages, id) {
+  const at = messages.findIndex((message) => message.id === id);
+  if (at < 0) return undefined;
+  for (const message of messages.slice(at + 1)) {
+    if (message.type === "idle") return message;
+    if (message.type === "user" || message.type === "synthetic") return undefined;
+  }
+  return undefined;
+}
+/** The last notice row (synthetic) of `rows` that is not one of `known`. */
+const freshNotice = (rows, known) => rows.findLast((row) => row.type === "synthetic" && !known.has(row.id));
+/** The stored facts of one session from the runtime's database, asynchronously so that the event loop that serves the stand-in provider stays free. */
+async function storedFacts(rt, id) {
+  const { stdout } = await promisify(execFile)("python3", ["-B", PROBE_READS, "--db", join(rt.dir, "data", "opencode", "opencode.db"), "--attempt", id], { timeout: 20_000, maxBuffer: 1 << 26 });
+  const facts = JSON.parse(stdout).attempts[id];
+  return { ...facts, messages: facts.messages ?? [] };
+}
+/** The whole message history of a session through the authenticated API: `order=asc` on the first page, `cursor.next` after it, never both. */
+async function messageHistory(rt, session) {
+  const rows = [];
+  let path = `/api/session/${session}/message?order=asc`;
+  for (let page = 0; page < 20; page += 1) {
+    const { status, json, text } = await rt.api("GET", path);
+    assert.equal(status, 200, `harness: history page ${page} of ${session}: ${status} ${text.slice(0, 300)}`);
+    assert.ok(Array.isArray(json?.data), `harness: history page ${page} of ${session} holds no array of messages: ${text.slice(0, 300)}`);
+    rows.push(...json.data);
+    const next = json.cursor?.next;
+    if (!json.data.length || !next) {
+      assert.equal(new Set(rows.map(({ id }) => id)).size, rows.length, `harness: a message of ${session} came twice across the pages`);
+      return rows;
+    }
+    path = `/api/session/${session}/message?cursor=${encodeURIComponent(next)}`;
+  }
+  throw new Error(`harness: the history of ${session} did not end within 20 pages`);
+}
+/** Reads until `done(seen)`; a bounded wait whose failure says what was last seen. */
+async function probeWait(rt, label, read, done, ms = 30_000) {
+  const end = Date.now() + ms;
+  let seen;
+  while (Date.now() < end) {
+    seen = await read();
+    if (done(seen)) return seen;
+    await wait(150);
+  }
+  const errors = rt.log().split("\n").filter((line) => /ERROR/.test(line)).slice(-3).join("\n");
+  throw new Error(`${label}: not observed within ${ms / 1000} s; last observation: ${JSON.stringify(seen).slice(0, 1500)}\n${errors}`);
+}
+/** Waits for the parent's stored rows to satisfy `done(rows)` and for the provider log to stay quiet for a second after that. */
+async function settleParent(rt, parent, label, done) {
+  let count = -1;
+  let since = Date.now();
+  return probeWait(rt, label, async () => ({ rows: (await storedFacts(rt, parent)).messages, requests: rt.requests().length }), (seen) => {
+    if (seen.requests !== count) {
+      count = seen.requests;
+      since = Date.now();
+    }
+    return Boolean(done(seen.rows)) && Date.now() - since >= 1000;
+  });
+}
+
+// The wave scripts as the parent's shell runs them, against one runtime. Each runs as an asynchronous child process: the stand-in provider is served by
+// the event loop of this test, which a synchronous wait on a command would block for as long as the command lasts.
+const REVIEW_WAVE = join(ROOT, "skills", "make-plan", "scripts", "review-wave.mjs");
+const CHECK_PLAN = join(ROOT, "skills", "make-plan", "scripts", "check-plan.mjs");
+async function runScript(script, args, { env, cwd }) {
+  try {
+    const { stdout, stderr } = await promisify(execFile)(process.execPath, [script, ...args], { env, cwd, timeout: 120_000, maxBuffer: 1 << 26 });
+    return { status: 0, stdout, stderr };
+  } catch (error) {
+    if (typeof error.code !== "number") throw error;
+    return { status: error.code, stdout: error.stdout, stderr: error.stderr };
+  }
+}
+const jsonLines = (text) => text.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+/** The sessions that name `parent` as their parent in the runtime's own database, sorted: the child inventory that no ledger counter stands in for. */
+const CHILDREN_SQL = "import json, sqlite3, sys\nconn = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True, timeout=5)\nprint(json.dumps(sorted(row[0] for row in conn.execute('select id from session_v2 where parent_id = ?', (sys.argv[2],)))))";
+async function childSet(rt, parent) {
+  const { stdout } = await promisify(execFile)("python3", ["-B", "-c", CHILDREN_SQL, join(rt.dir, "data", "opencode", "opencode.db"), parent], { timeout: 20_000 });
+  return JSON.parse(stdout);
+}
+/** An idle parent with one finished turn, as the Advisor test and the probe establish it: the notices that follow must find it idle and wake it. */
+async function idleParent(rt, title) {
+  const parent = await rt.session(title);
+  const baseline = await rt.prompt(parent, PROBE_PARENT);
+  assert.equal((await rt.api("POST", `/api/experimental/session/${parent}/wait`, {})).status, 204);
+  const facts = await probeWait(rt, "harness: the parent baseline", () => storedFacts(rt, parent), ({ messages }) => terminalAfter(messages, baseline.id));
+  assert.deepEqual(facts.messages.map(({ type }) => type), ["user", "assistant", "idle"], "harness: the baseline is one turn of the parent");
+  assert.equal(facts.messages[2].outcome, "succeeded", "harness: the baseline turn did not succeed");
+  assert.equal(rt.mainRequests().length, 1, "harness: one provider turn for the baseline");
+  return { parent, baseline, facts };
+}
+
+// The lens that the repair test makes unusable: P1 of the plan of `WAVE_SOURCES`, with `RETRY_REJECTED` (no verdict line) as its first report. The
+// report that answers the repair proposes one refinement whose old text is in the plan exactly once and names it in the verdict of A:P1.
+const SUBAGENT_MARK = "You are a subagent spawned by another session";
+const RETRY_LENS = "P1";
+const RETRY_REJECTED = probeReport("The plan reads well; nothing to flag in this phase.");
+const RETRY_OLD = "Then: add the function.";
+const RETRY_NEW = "Then: add the function greetAll in src/greet.mjs.";
+const RETRY_EDITS = JSON.stringify({ edits: [{ id: "e1", label: "refinement", anchor: "## Phase 1", old: RETRY_OLD, new: RETRY_NEW, depends: [] }] }, null, 2);
+const RETRY_VALID = `## Review report\n- A:P1: edit e1 - plan.md:6\n- B:P1: holds - plan.md:5\n\n## Proposed plan edits\n\`\`\`json\n${RETRY_EDITS}\n\`\`\`\n\n## Questions for the owner\nNone.\n`;
+const holdsReport = (obligations) => `## Review report\n${obligations.map((id) => `- ${id}: holds - plan.md:1`).join("\n")}\n\n## Proposed plan edits\nNone\n\n## Questions for the owner\nNone.\n`;
+const lensOfRequest = (request) => /^## Your lens: ([^:\s]+):/m.exec(textOfRole(request, "user"))?.[1];
+const reviewerTurns = (requests, lens) => requests.filter((request) => textOfRole(request, "user").includes(SUBAGENT_MARK) && (!lens || lensOfRequest(request) === lens));
+
+describe("the make-plan wave on a real OpenCode 2.4.x or 2.5.x", { skip: reason, timeout: 600000 }, () => {
+  for (const mode of ["burst", "staggered"]) {
+    it(`reaches the final checker from one slash command with ${mode} wakeups: no acknowledgment per notice, a dry-run-only folder refused`, { timeout: 280000 }, async () => {
+      const out = await runWaveParent({ dir: join(realpathSync(tempDir(`apana-wave-${mode}-`)), "rt"), plugin: ROOT, sources: WAVE_SOURCES, mode, gapMs: 1500 });
+      const lenses = out.lenses.length;
+      assert.equal(out.commandStatus, 204, "the one slash admission");
+      assert.deepEqual(out.sessionModel, { id: "m", providerID: "stub", variant: "high" }, "the model and the variant were set when the session was created");
+      assert.equal(out.finalChecker?.status, 0, JSON.stringify(out.finalChecker));
+      assert.match(out.finalChecker.stdout, /OK: step all/);
+      assert.notEqual(out.dryRunOnlyChecker?.status, 0, "the folder as it was after the preview only is refused");
+      assert.match(out.dryRunOnlyChecker.stdout, /04-review-round-1\.md: the file does not exist/);
+      assert.deepEqual(out.lenses, ["P1", "V", "N", "O"]);
+      assert.equal(out.childRequests, lenses, "one provider request per reviewer, no retry");
+      assert.equal(out.briefs.length, lenses);
+      assert.equal(out.briefs.filter((brief) => brief.includes("SENTINEL")).length, 0, "a structural-only file never reaches a brief");
+      assert.equal(out.rowTypes.user, 1, "no resume prompt or acknowledgment was ever sent to the parent");
+      assert.equal(out.rowTypes.synthetic, lenses, "each reviewer's completion reached the parent as one notice");
+      assert.ok(out.idles.length >= 1 && out.idles.length <= lenses + 1, `idle rows: ${out.idles.length}`);
+      assert.ok(out.idles.every((idle) => idle.outcome === "succeeded"));
+      if (mode === "staggered") assert.equal(out.idles.length, lenses + 1, "each notice woke the parent once");
+      assert.equal(Object.keys(out.released).length, lenses);
+    });
+  }
+
+  it("refuses a server that is not the one the data root belongs to, before any child POST", { timeout: 200000 }, async () => {
+    const root = realpathSync(tempDir("apana-wave-pair-"));
+    const SCRIPT = join(ROOT, "skills", "make-plan", "scripts", "review-wave.mjs");
+    const A = await startRuntime({ dir: join(root, "A"), plugin: ROOT, env: {} });
+    const B = await startRuntime({ dir: join(root, "B"), plugin: ROOT, env: {} });
+    open.push(A, B);
+    await A.ready();
+    await B.ready();
+    const parent = await A.session("parent on A");
+    const sessionsOf = async (rt) => (await rt.api("GET", "/api/session")).json.data.length;
+    const phase = (n) => `## Phase ${n}: step ${n}\n\nTest first: ${"t".repeat(120)}\nThen: ${"d".repeat(120)}\n\n`;
+    const plan = ["# Plan: demo", "", "Plan run: /x", "", "## Requirement", "", "Request, verbatim: do it.", "", "## Files", "", "- `new-file.mjs` (new)", "", [1, 2, 3, 4].map(phase).join(""), "## Network requests", "", "None.", "", "## End-to-end", "", "Run the whole thing.", "", "## Acceptance criteria", "", "Criterion: it runs; passes if it does. Check: npm test. Status: planned, not run", "", "## Decision needed from the user", "", "None.", ""].join("\n");
+    const folder = join(root, "plan-run");
+    const snap = join(root, "snapshot");
+    mkdirSync(folder);
+    mkdirSync(snap);
+    writeFileSync(join(folder, "00-request.md"), "## Request\nDo the demo.\n\n## Owner decisions\nNone.\n");
+    writeFileSync(join(folder, "01-research.md"), "## Standards\nAGENTS.md:3 says tests first.\n");
+    writeFileSync(join(folder, "plan.md"), plan);
+    writeFileSync(join(snap, "plan.md"), plan);
+    writeFileSync(join(snap, "files-read.md"), "# Files read\n\nProject: x\n");
+    const budget = join(root, "budget.json");
+    writeFileSync(budget, JSON.stringify({ version: 1, approvals: [{ model: "stub/m", rounds: 1, maxAttempts: 32, maxCreatePosts: 32, maxPromptPosts: 32 }] }));
+    // the data root of A with the address and the password of B
+    const route = join(root, "route.json");
+    writeFileSync(route, JSON.stringify({ version: 1, server: new URL(B.terminal().base).origin, db: join(A.dir, "data", "opencode", "opencode.db") }));
+    const before = [await sessionsOf(A), await sessionsOf(B)];
+    const run = spawnSync(process.execPath, [SCRIPT, "start", folder, "--round", "1", "--snapshot", snap, "--checkout", A.ws, "--model", "stub/m", "--rounds", "1"], {
+      encoding: "utf8", cwd: A.ws,
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, OPENCODE_SESSION_ID: parent, APANA_WAVE_BUDGET_FILE: budget, APANA_WAVE_ROUTE_FILE: route, OPENCODE_SERVER_PASSWORD: B.terminal().env.OPENCODE_SERVER_PASSWORD },
+    });
+    assert.notEqual(run.status, 0, run.stdout);
+    assert.deepEqual([await sessionsOf(A), await sessionsOf(B)], before, "no child was created on either server");
+    assert.ok(!existsSync(join(folder, "wave.json")), "no wave record was written");
+  });
+
+  it("a finished reviewer child answers a second prompt", { timeout: 180000 }, async () => {
+    const rt = await start({
+      respond: ({ body, tools }) => {
+        if (!tools.length) return { text: "title" };
+        const users = (body.messages ?? []).filter((message) => message.role === "user").map(textOfMessage);
+        if ((users.at(-1) ?? "").includes(PROBE_SECOND)) return { text: PROBE_VALID };
+        return { text: users.some((text) => text.includes(PROBE_FIRST)) ? PROBE_REJECTED : "PARENT_TURN" };
+      },
+    });
+    const host = `OpenCode ${version}`;
+
+    // an idle parent first, as in the Advisor test: the later notices must find it idle and wake it
+    const parent = await rt.session("Reviewer probe parent");
+    const baseline = await rt.prompt(parent, PROBE_PARENT);
+    assert.equal((await rt.api("POST", `/api/experimental/session/${parent}/wait`, {})).status, 204);
+    const baselineFacts = await probeWait(rt, "harness: the parent baseline", () => storedFacts(rt, parent), ({ messages }) => terminalAfter(messages, baseline.id));
+    assert.deepEqual(baselineFacts.messages.map(({ type }) => type), ["user", "assistant", "idle"], "harness: the baseline is one turn of the parent");
+    assert.equal(baselineFacts.messages[2].outcome, "succeeded", "harness: the baseline turn did not succeed");
+    assert.equal(rt.mainRequests().length, 1, "harness: one provider turn for the baseline");
+
+    // the child, created with the body that `createChild` sends, through the authenticated client so that the parent receives its notices
+    const child = await rt.session("Reviewer probe", { parentID: parent, agent: "general", model: { providerID: "stub", id: "m" } });
+    const created = await storedFacts(rt, child);
+    assert.equal(created.exists, true, "harness: the child is not in the database");
+    assert.equal(created.parent, parent);
+    assert.deepEqual(created.model, { providerID: "stub", id: "m" }, "the stored model of a child asked for without a variant");
+    assert.equal(realpathSync(created.directory), realpathSync(rt.ws), "the stored directory of a child is the checkout, resolved");
+
+    // prompt A: admitted, answered with the report that lacks its verdict line, ended by a successful terminal row
+    const idA = newMessageID();
+    assert.match(idA, MESSAGE_ID);
+    const receiptA = await rt.prompt(child, PROBE_TEXT_A, { id: idA });
+    assert.deepEqual([receiptA.id, receiptA.sessionID, receiptA.type, receiptA.payload?.text], [idA, child, "user", PROBE_TEXT_A], "the receipt of A");
+    const factsA = await probeWait(rt, `${host}: the terminal row after prompt A`, () => storedFacts(rt, child), ({ messages }) => terminalAfter(messages, idA));
+    assert.deepEqual(factsA.messages.map(({ type }) => type), ["user", "assistant", "idle"]);
+    const [promptA, replyA, idleA] = factsA.messages;
+    assert.deepEqual([promptA.id, promptA.sha256], [idA, sha256(PROBE_TEXT_A)], "A is promoted with its own digest");
+    assert.deepEqual(factsA.inbox, [], "A left the inbox");
+    assert.equal(replyA.finish, "stop");
+    assert.equal(typeof replyA.completed, "number", "the reply of A is complete");
+    assert.ok(!replyA.error, "the reply of A carries no error");
+    assert.deepEqual(replyA.texts.map(({ text }) => text), [PROBE_REJECTED]);
+    assert.equal(idleA.outcome, "succeeded", "the terminal row of A is a success");
+    const rejected = judgeAttempt({ promptID: idA, briefSha256: sha256(PROBE_TEXT_A) }, PROBE_OBLIGATIONS, factsA, parent);
+    assert.equal(rejected.state, "unusable", JSON.stringify(rejected));
+    assert.equal(rejected.admitted, true);
+    assert.equal(rejected.reason, "not a usable report: no verdict line for A:P1", "A is rejected only for its missing verdict, not for a transport or execution failure");
+    assert.equal(rejected.text, PROBE_REJECTED);
+
+    // the first notice and the parent settling before B: the boundary of the provider log and of the parent's history
+    const settledA = await settleParent(rt, parent, `${host}: the parent settling after the notice of A`, (rows) => {
+      const notice = freshNotice(rows, new Set(baselineFacts.messages.map(({ id }) => id)));
+      return notice && terminalAfter(rows, notice.id);
+    });
+    const historyA = await messageHistory(rt, parent);
+    assert.equal(historyA[0].id, baseline.id, "harness: order=asc starts with the oldest message");
+    assert.deepEqual(historyA.map(({ id }) => id), settledA.rows.map(({ id }) => id), "harness: the API history and the stored rows of the parent differ");
+    const noticeA = historyA.find((message) => noticeChild(message) === child);
+    assert.ok(noticeA, `${host}: the parent history holds no completion notice of the child after A`);
+    const mainA = rt.mainRequests();
+    assert.equal(childTurns(mainA).length, 1, "one provider request for A");
+    assert.deepEqual(conversationOf(childTurns(mainA)[0]), [["user", PROBE_TEXT_A]]);
+    assert.equal(mainA.length, childTurns(mainA).length + parentTurns(mainA).length, "harness: a provider request belongs to neither the child nor the parent");
+    assert.ok(parentTurns(mainA).some((request) => noticeFor(currentInput(request), child)), `${host}: no parent turn consumed the first notice`);
+    const boundary = { n: rt.requests().at(-1).n, ids: new Set(historyA.map(({ id }) => id)), notice: noticeA };
+
+    // prompt B on the same child, with another id and other text
+    const idB = newMessageID();
+    assert.match(idB, MESSAGE_ID);
+    assert.notEqual(idB, idA);
+    const receiptB = await rt.prompt(child, PROBE_TEXT_B, { id: idB });
+    assert.deepEqual([receiptB.id, receiptB.sessionID, receiptB.type, receiptB.payload?.text], [idB, child, "user", PROBE_TEXT_B], "the receipt of B");
+    const factsB = await probeWait(rt, `${host}: the terminal row after prompt B`, () => storedFacts(rt, child), ({ messages }) => terminalAfter(messages, idB));
+    assert.deepEqual(factsB.messages.map(({ type }) => type), ["user", "assistant", "idle", "user", "assistant", "idle"], `${host}: the history of the child after B`);
+    assert.deepEqual([factsB.messages[0].id, factsB.messages[3].id], [idA, idB]);
+    assert.deepEqual(factsB.messages.slice(0, 3), factsA.messages, "the turn of A is untouched by B");
+    assert.deepEqual(factsB.messages.filter(({ type }) => type === "idle").map(({ outcome }) => outcome), ["succeeded", "succeeded"]);
+    assert.deepEqual(factsB.inbox, []);
+    const accepted = judgeAttempt({ promptID: idB, briefSha256: sha256(PROBE_TEXT_B) }, PROBE_OBLIGATIONS, factsB, parent);
+    assert.equal(accepted.state, "accepted", JSON.stringify(accepted));
+    assert.equal(accepted.text, PROBE_VALID);
+    assert.deepEqual(accepted.report.verdicts, { "A:P1": "holds" });
+
+    // the request for B carries the original brief and the rejected answer as context
+    const mainB = rt.mainRequests();
+    assert.equal(childTurns(mainB).length, 2, "one provider request for each prompt of the child");
+    assert.deepEqual(conversationOf(childTurns(mainB)[1]), [["user", PROBE_TEXT_A], ["assistant", PROBE_REJECTED], ["user", PROBE_TEXT_B]], `${host}: the request for B`);
+
+    // the completion of B: a distinct notice for the same child beyond the boundary, a parent turn that consumes it, a successful terminal row after it
+    const settledB = await settleParent(rt, parent, `${host}: the parent settling after the notice of B`, (rows) => {
+      const notice = freshNotice(rows, boundary.ids);
+      return notice && terminalAfter(rows, notice.id);
+    });
+    const historyB = await messageHistory(rt, parent);
+    assert.deepEqual(historyB.slice(0, historyA.length).map(({ id }) => id), historyA.map(({ id }) => id), "the history before the boundary is unchanged");
+    assert.deepEqual(historyB.map(({ id }) => id), settledB.rows.map(({ id }) => id), "harness: the API history and the stored rows of the parent differ");
+    const noticeB = historyB.filter(({ id }) => !boundary.ids.has(id)).find((message) => noticeChild(message) === child);
+    assert.ok(noticeB, `${host}: no completion notice of the child after B`);
+    assert.notEqual(noticeB.id, boundary.notice.id, "the notice of B is not the notice of A");
+    assert.ok(noticeB.time.created > boundary.notice.time.created, "the notice of B was created after the notice of A");
+    const parentAfter = parentTurns(rt.mainRequests().filter((request) => request.n > boundary.n));
+    const woke = parentAfter.find((request) => noticeFor(currentInput(request), child));
+    assert.ok(woke, `${host}: no parent provider turn beyond the boundary has the child's notice as its current input (turns beyond it: ${parentAfter.length})`);
+    assert.ok(woke.n > childTurns(mainB)[1].n, "the parent turn came after the request for B");
+    const terminal = terminalAfter(settledB.rows, noticeB.id);
+    assert.equal(terminal?.outcome, "succeeded", `${host}: the parent has no successful terminal row after the notice of B`);
+    assert.ok(settledB.rows.findIndex(({ id }) => id === terminal.id) > settledB.rows.findIndex(({ id }) => id === noticeB.id));
+  });
+
+  // The repair branch of the retry (the host passed the probe above): a lens whose complete reply fails only the report check gets one more prompt on the same
+  // child, no new session. `start` and `collect` are the real command lines against one runtime; the publication and the checker follow the round to its end.
+  it("wave retry publication: a report without a verdict line is repaired by its own child, then collected, published and checked", { timeout: 280000 }, async () => {
+    const root = realpathSync(tempDir("apana-wave-retry-"));
+    const rt = await start({
+      dir: join(root, "rt"),
+      respond: ({ body, tools }) => {
+        if (!tools.length) return { text: "title" };
+        const conversation = conversationOf({ body });
+        const brief = conversation.find(([role, text]) => role === "user" && text.includes(SUBAGENT_MARK))?.[1];
+        if (!brief) return { text: "PARENT_TURN" };
+        const lens = /^## Your lens: ([^:\s]+):/m.exec(brief)?.[1];
+        if (lens !== RETRY_LENS) return { text: holdsReport(/^Your obligation ids: (.+)\.$/m.exec(brief)[1].split(", ")) };
+        // the selected lens answers its brief with the report that lacks the verdict line, and whatever is asked after that report is given back to it as context
+        return { text: conversation.some(([role, text]) => role === "assistant" && text === RETRY_REJECTED) ? RETRY_VALID : RETRY_REJECTED };
+      },
+    });
+    const host = `OpenCode ${version}`;
+    const { binary, base, env } = rt.terminal();
+    const { parent } = await idleParent(rt, "Wave retry parent");
+
+    // the plan folder, the operator's budget and the route file of this server and its own database, as the parent's shell would have them
+    const folder = join(root, "plan-run");
+    const snapshot = join(root, "snapshot");
+    mkdirSync(folder);
+    for (const [name, text] of Object.entries(WAVE_SOURCES)) writeFileSync(join(folder, name), text.replaceAll("{{SESSION}}", parent));
+    const budget = join(root, "budget.json");
+    const route = join(root, "route.json");
+    writeFileSync(budget, JSON.stringify({ version: 1, approvals: [{ model: "stub/m", rounds: 1, maxAttempts: 32, maxCreatePosts: 32, maxPromptPosts: 32 }] }));
+    writeFileSync(route, JSON.stringify({ version: 1, server: new URL(base).origin, db: join(rt.dir, "data", "opencode", "opencode.db") }));
+    const cli = { ...env, OPENCODE_SESSION_ID: parent, APANA_WAVE_BUDGET_FILE: budget, APANA_WAVE_ROUTE_FILE: route };
+    const script = (file, args) => runScript(file, args, { env: cli, cwd: rt.ws });
+    const wave = (command, ...rest) => script(REVIEW_WAVE, [command, folder, "--round", "1", ...rest]);
+    const SNAPSHOT = ["--snapshot", snapshot];
+    const START = [...SNAPSHOT, "--checkout", rt.ws, "--rounds", "1", "--model", "stub/m", "--opencode", binary];
+    const ledgerOf = () => JSON.parse(readFileSync(join(folder, "wave.json"), "utf8"));
+    const attemptsOf = (ledger, lens) => ledger.waves["1"].lenses[lens].attempts;
+    const saved = await script(CHECK_PLAN, [folder, "snapshot", "--out", snapshot]);
+    assert.equal(saved.status, 0, `${saved.stdout}${saved.stderr}`);
+    assert.equal(WAVE_SOURCES["plan.md"].split(RETRY_OLD).length, 2, "harness: the old text of the refinement is in the plan exactly once");
+
+    // the wave: four reviewers; every original prompt has its terminal row before the first full collect (a pending exit 4 right after admission is not a host failure)
+    const started = await wave("start", ...START);
+    assert.equal(started.status, 0, `${started.stdout}${started.stderr}`);
+    const startSummary = jsonLines(started.stdout).find((line) => line.summary);
+    assert.deepEqual([startSummary.lenses, startSummary.started, startSummary.complete], [4, 4, true], started.stdout);
+    const ledgerStarted = ledgerOf();
+    const required = ledgerStarted.waves["1"].required;
+    assert.deepEqual(required, ["P1", "V", "N", "O"]);
+    const originals = required.map((lens) => {
+      assert.equal(attemptsOf(ledgerStarted, lens).length, 1, `one attempt for ${lens}`);
+      return { lens, ...attemptsOf(ledgerStarted, lens)[0] };
+    });
+    const original = originals.find(({ lens }) => lens === RETRY_LENS);
+    const originalFacts = await probeWait(rt, `${host}: the terminal rows of the four original prompts`, () => Promise.all(originals.map(({ sessionID }) => storedFacts(rt, sessionID))),
+      (all) => all.every(({ messages }, i) => terminalAfter(messages, originals[i].promptID)));
+    for (const [i, facts] of originalFacts.entries()) {
+      assert.deepEqual(facts.messages.map(({ type }) => type), ["user", "assistant", "idle"], `the history of ${originals[i].lens}`);
+      assert.deepEqual([facts.messages[0].id, facts.messages[0].sha256, facts.messages[2].outcome], [originals[i].promptID, originals[i].briefSha256, "succeeded"], `the first turn of ${originals[i].lens}`);
+    }
+    const collected = await wave("collect", ...SNAPSHOT);
+    assert.equal(collected.status, 3, `${host}: the first full collect\n${collected.stdout}${collected.stderr}`);
+    const collectedLines = jsonLines(collected.stdout);
+    const collectedSummary = collectedLines.find((line) => line.summary);
+    assert.deepEqual([collectedSummary.accepted, collectedSummary.unusable, collectedSummary.pending, collectedSummary.uncertain, collectedSummary.failed, collectedSummary.mismatch, collectedSummary.notStarted, collectedSummary.complete],
+      [["V", "N", "O"], [RETRY_LENS], [], [], [], [], [], false], collected.stdout);
+    assert.equal(collectedLines.find(({ lens }) => lens === RETRY_LENS).reason, "not a usable report: no verdict line for A:P1, B:P1");
+    const ledgerCollected = ledgerOf();
+    const [rejected] = attemptsOf(ledgerCollected, RETRY_LENS);
+    assert.deepEqual([rejected.outcome, rejected.error, rejected.candidateSha256], ["unusable", "not a usable report: no verdict line for A:P1, B:P1", sha256(RETRY_REJECTED)]);
+
+    // before the repair: all four original completions reached the parent and it settled after them, so none can stand in for the wakeup of the repair
+    const settledOriginal = await settleParent(rt, parent, `${host}: the parent settling after the notices of the four original reviewers`, (rows) => {
+      const notices = rows.filter(({ type }) => type === "synthetic");
+      return notices.length >= originals.length && terminalAfter(rows, notices.at(-1).id)?.id === rows.at(-1).id;
+    });
+    const historyOriginal = await messageHistory(rt, parent);
+    assert.deepEqual(historyOriginal.map(({ id }) => id), settledOriginal.rows.map(({ id }) => id), "harness: the API history and the stored rows of the parent differ");
+    const noticesOriginal = originals.map(({ lens, sessionID }) => {
+      const notice = historyOriginal.find((message) => noticeChild(message) === sessionID);
+      assert.ok(notice, `${host}: the parent history holds no completion notice of the original reviewer ${lens}`);
+      return notice;
+    });
+    assert.equal(new Set(noticesOriginal.map(({ id }) => id)).size, originals.length, "one distinct notice for each original reviewer");
+    const originalNotice = noticesOriginal[required.indexOf(RETRY_LENS)];
+    const boundary = { n: rt.requests().at(-1).n, ids: new Set(historyOriginal.map(({ id }) => id)) };
+    const mainOriginal = rt.mainRequests();
+    assert.equal(reviewerTurns(mainOriginal).length, originals.length, "one provider request for each original prompt");
+    assert.equal(mainOriginal.length, originals.length + parentTurns(mainOriginal).length, "harness: a provider request belongs to neither a reviewer nor the parent");
+
+    // the retry: its result, the reserved ids, the counters and the child inventory of the database are read before anything waits for a notification
+    const childrenBefore = await childSet(rt, parent);
+    assert.deepEqual(childrenBefore, originals.map(({ sessionID }) => sessionID).sort(), "harness: the four reviewers are the only children of the parent");
+    const retried = await wave("start", ...START, "--only", RETRY_LENS);
+    const retriedLines = jsonLines(retried.stdout);
+    const childrenAfter = await childSet(rt, parent);
+    const ledgerRetried = ledgerOf();
+    assert.equal(retried.status, 0, `${host}: the retry start\n${retried.stdout}${retried.stderr}`);
+    const retryLine = retriedLines.find((line) => line.lens === RETRY_LENS);
+    assert.ok(retryLine?.ok, retried.stdout);
+    assert.deepEqual(childrenAfter, childrenBefore, `a repair adds no child session to the parent: the retry added ${childrenAfter.filter((id) => !childrenBefore.includes(id)).join(", ")} (its line: ${JSON.stringify(retryLine)})`);
+    const retriedAttempts = attemptsOf(ledgerRetried, RETRY_LENS);
+    assert.equal(retriedAttempts.length, 2, "the retry is the second attempt of the lens");
+    const [source, repair] = retriedAttempts;
+    assert.deepEqual([source.sessionID, source.promptID, source.outcome, source.error, source.candidateSha256], [original.sessionID, original.promptID, "unusable", rejected.error, rejected.candidateSha256], "the source attempt keeps its ids, its outcome, its reason and its candidate");
+    assert.equal(repair.sessionID, original.sessionID, "the repair goes to the same child");
+    assert.match(repair.promptID, MESSAGE_ID);
+    assert.notEqual(repair.promptID, original.promptID, "the repair is a new prompt");
+    assert.deepEqual([repair.n, repair.repairOf, repair.title, repair.create, repair.prompt, repair.createSends, repair.promptSends], [2, 1, original.title, "ok", "ok", 0, 1], "the record of the repair");
+    assert.notEqual(repair.briefSha256, original.briefSha256, "the repair text is not the original brief");
+    assert.deepEqual([retryLine.sessionID, retryLine.attempt, retryLine.sha256], [original.sessionID, 2, repair.briefSha256], "the line that start printed");
+    assert.deepEqual({ attempts: ledgerRetried.used.attempts - ledgerCollected.used.attempts, createPosts: ledgerRetried.used.createPosts - ledgerCollected.used.createPosts, promptPosts: ledgerRetried.used.promptPosts - ledgerCollected.used.promptPosts },
+      { attempts: 1, createPosts: 0, promptPosts: 1 }, "a repair is one attempt and one prompt and no create");
+    for (const lens of required.filter((id) => id !== RETRY_LENS)) assert.deepEqual(attemptsOf(ledgerRetried, lens), attemptsOf(ledgerCollected, lens), `${lens} is not restarted`);
+
+    // the repair prompt in the child: the stored turns, then the request that the provider received
+    const repairFacts = await probeWait(rt, `${host}: the terminal row after the repair prompt`, () => storedFacts(rt, original.sessionID), ({ messages }) => terminalAfter(messages, repair.promptID));
+    assert.deepEqual(repairFacts.messages.map(({ type }) => type), ["user", "assistant", "idle", "user", "assistant", "idle"], `${host}: the history of the repaired child`);
+    assert.deepEqual([repairFacts.messages[0].id, repairFacts.messages[3].id, repairFacts.messages[3].sha256], [original.promptID, repair.promptID, repair.briefSha256], "the stored prompts are the reserved ones");
+    assert.deepEqual(repairFacts.messages.slice(0, 3), originalFacts[required.indexOf(RETRY_LENS)].messages, "the first turn is untouched by the repair");
+    assert.deepEqual(repairFacts.messages.filter(({ type }) => type === "idle").map(({ outcome }) => outcome), ["succeeded", "succeeded"]);
+    assert.deepEqual(repairFacts.messages[4].texts.map(({ text }) => text), [RETRY_VALID], "the reply to the repair is the corrected report");
+    assert.deepEqual(repairFacts.inbox, []);
+    for (const { lens, sessionID } of originals.filter(({ lens }) => lens !== RETRY_LENS)) assert.equal((await storedFacts(rt, sessionID)).messages.length, 3, `${lens} got no second prompt`);
+    const mainRepair = rt.mainRequests();
+    assert.equal(reviewerTurns(mainRepair).length, originals.length + 1, "one more provider request, the one for the repair");
+    const [turnFirst, turnRepair] = reviewerTurns(mainRepair, RETRY_LENS);
+    assert.equal(reviewerTurns(mainRepair, RETRY_LENS).length, 2);
+    const asked = conversationOf(turnRepair);
+    assert.deepEqual(asked.map(([role]) => role), ["user", "assistant", "user"], `${host}: the request for the repair`);
+    assert.deepEqual(conversationOf(turnFirst), [asked[0]], "the repair request starts with the original brief");
+    assert.equal(sha256(asked[0][1]), original.briefSha256);
+    assert.equal(asked[1][1], RETRY_REJECTED, "the rejected report is context of the repair");
+    assert.equal(sha256(asked[2][1]), repair.briefSha256, "the last message is the repair text that the ledger reserved");
+    assert.ok(asked[2][1].includes("no verdict line for A:P1, B:P1"), "the repair text names what was wrong");
+
+    // the completion of the repair: its own notice, for the same child, beyond the boundary; a parent turn that has it as its current input; a successful terminal row after it
+    const settledRepair = await settleParent(rt, parent, `${host}: the parent settling after the notice of the repair`, (rows) => {
+      const notice = freshNotice(rows, boundary.ids);
+      return notice && terminalAfter(rows, notice.id);
+    });
+    const historyRepair = await messageHistory(rt, parent);
+    assert.deepEqual(historyRepair.slice(0, historyOriginal.length).map(({ id }) => id), historyOriginal.map(({ id }) => id), "the history before the boundary is unchanged");
+    assert.deepEqual(historyRepair.map(({ id }) => id), settledRepair.rows.map(({ id }) => id), "harness: the API history and the stored rows of the parent differ");
+    const noticesRepair = historyRepair.filter(({ id, type }) => !boundary.ids.has(id) && type === "synthetic");
+    assert.deepEqual(noticesRepair.map(noticeChild), [original.sessionID], `${host}: the notices beyond the boundary are one, the repaired child's`);
+    const [repairNotice] = noticesRepair;
+    assert.notEqual(repairNotice.id, originalNotice.id, "the notice of the repair is not the notice of the first execution");
+    assert.ok(repairNotice.time.created > originalNotice.time.created, "the notice of the repair was created after the first one");
+    const parentAfter = parentTurns(rt.mainRequests().filter((request) => request.n > boundary.n));
+    const woke = parentAfter.find((request) => noticeFor(currentInput(request), original.sessionID));
+    assert.ok(woke, `${host}: no parent provider turn beyond the boundary has the repaired child's notice as its current input (turns beyond it: ${parentAfter.length})`);
+    assert.ok(woke.n > turnRepair.n, "the parent turn came after the request for the repair");
+    const terminalRepair = terminalAfter(settledRepair.rows, repairNotice.id);
+    assert.equal(terminalRepair?.outcome, "succeeded", `${host}: the parent has no successful terminal row after the notice of the repair`);
+
+    // the second full collect reads the repair from the history: the same session, another prompt, the reply to the repair byte for byte
+    const recollected = await wave("collect", ...SNAPSHOT);
+    assert.equal(recollected.status, 0, `${recollected.stdout}${recollected.stderr}`);
+    const recollectedLines = jsonLines(recollected.stdout);
+    const recollectedSummary = recollectedLines.find((line) => line.summary);
+    assert.deepEqual([recollectedSummary.accepted, recollectedSummary.unusable, recollectedSummary.complete], [required, [], true], recollected.stdout);
+    const acceptedLine = recollectedLines.find(({ lens }) => lens === RETRY_LENS);
+    assert.deepEqual([acceptedLine.state, acceptedLine.cached, acceptedLine.sessionID, acceptedLine.attempt, acceptedLine.edits, acceptedLine.sha256], ["accepted", undefined, original.sessionID, 2, 1, sha256(RETRY_VALID)]);
+    assert.deepEqual(readFileSync(join(snapshot, "reports", `${RETRY_LENS}.md`)), Buffer.from(RETRY_VALID), "the saved report is the reply to the repair");
+    const acceptedAttempts = attemptsOf(ledgerOf(), RETRY_LENS);
+    assert.deepEqual([acceptedAttempts.length, acceptedAttempts[0].outcome, acceptedAttempts[1].outcome, acceptedAttempts[1].sessionID, acceptedAttempts[1].promptID, acceptedAttempts[1].reportSha256],
+      [2, "unusable", "accepted", original.sessionID, repair.promptID, sha256(RETRY_VALID)]);
+    assert.equal(reviewerTurns(rt.mainRequests()).length, originals.length + 1, "the second collect asked the model for nothing");
+
+    // the publication: the preview, a decision bound to it, the decision, the retained identity and the checker
+    const previewed = await wave("apply", ...SNAPSHOT, "--dry-run");
+    assert.equal(previewed.status, 0, `${previewed.stdout}${previewed.stderr}`);
+    const [preview] = jsonLines(previewed.stdout);
+    assert.deepEqual([preview.preview, preview.complete, preview.missing, preview.applied, preview.refused, preview.deferred], [true, true, [], [{ id: "P1/e1", label: "refinement", depends: [] }], [], []], previewed.stdout);
+    assert.equal(preview.reports.find(({ lens }) => lens === RETRY_LENS).sha256, sha256(RETRY_VALID), "the preview binds the report of the repair");
+    const decision = join(root, "decision.json");
+    writeFileSync(decision, JSON.stringify({ preview: preview.digest, skip: [], select: [] }));
+    const applied = await wave("apply", ...SNAPSHOT, "--decision", decision);
+    assert.equal(applied.status, 0, `${applied.stdout}${applied.stderr}`);
+    const published = jsonLines(applied.stdout).find((line) => line.published);
+    assert.deepEqual(published.applied, [{ id: "P1/e1", label: "refinement" }], "the refinement is applied once, under its lens-qualified id");
+    const plan = readFileSync(join(folder, "plan.md"));
+    assert.equal(plan.toString("utf8"), WAVE_SOURCES["plan.md"].replace(RETRY_OLD, RETRY_NEW), "the plan holds the refinement and nothing else changed");
+    assert.equal(sha256(plan), published.planSha256);
+    const { record } = parseRound(readFileSync(join(folder, "04-review-round-1.md"), "utf8"));
+    assert.ok(record, "the round file is a wave record");
+    const retained = record.reports.find(({ lens }) => lens === RETRY_LENS);
+    assert.deepEqual([retained.attempt, retained.sessionID, retained.promptID, retained.sha256, retained.path], [2, original.sessionID, repair.promptID, sha256(RETRY_VALID), "wave/round-1/reports/P1.md"], "the record keeps the identity of the accepted prompt");
+    assert.deepEqual(record.applied.map(({ id, lens, label, old, new: replacement }) => ({ id, lens, label, old, new: replacement })), [{ id: "P1/e1", lens: RETRY_LENS, label: "refinement", old: RETRY_OLD, new: RETRY_NEW }]);
+    assert.equal(record.planSha256, sha256(plan));
+    assert.deepEqual(readFileSync(join(folder, "wave", "round-1", "reports", `${RETRY_LENS}.md`)), Buffer.from(RETRY_VALID), "the retained report is the reply to the repair");
+    const checked = await script(CHECK_PLAN, [folder, "review", "--round", "1", "--mode", "wave"]);
+    assert.equal(checked.status, 0, `${checked.stdout}${checked.stderr}`);
+    assert.match(checked.stdout, /OK: step review/);
+    assert.doesNotMatch(checked.stdout, /^warning:/m);
   });
 });
 

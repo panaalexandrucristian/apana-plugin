@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -126,6 +126,16 @@ describe("make-plan skill", () => {
       assert.ok(read("review-plan").includes(part), `review-plan has ${part}`);
     }
     assert.match(text, /Stop early when a round changes nothing/);
+  });
+
+  it("keeps the rule of the one-reviewer route and adds the one exception of a wave: start may send the reviewer of the same round one repair prompt, and every new round starts fresh reviewers", () => {
+    const paragraph = section("## Part 5: review rounds").split("\n\n").find((part) => part.includes("never a fork and never a resumed child"));
+    assert.ok(paragraph, "the sentence of the rule is still in its paragraph");
+    assert.match(paragraph, /fresh reviewer subagent, never a fork and never a resumed child/);
+    assert.match(paragraph, /in an OpenCode wave/i);
+    assert.match(paragraph, /one repair prompt/);
+    assert.match(paragraph, /same round/);
+    assert.match(paragraph, /every new round starts fresh reviewers/);
   });
 
   it("does not let the writer skip the review rounds because the change is small", () => {
@@ -298,5 +308,189 @@ describe("make-plan in OpenCode", () => {
     assert.ok(skill.content.includes("`Session: $OPENCODE_SESSION_ID`"), "the session variable is OpenCode's");
     assert.match(skill.content, /`Platform: opencode`/);
     assert.match(skill.content, /write the value of `\$OPENCODE_SESSION_ID`/);
+  });
+
+  it("has the resolved path of review-wave.mjs in every documented command, and the wave route in the adapter note", async () => {
+    const skill = (await loadCatalog()).skills.find((s) => s.id === "make-plan");
+    const scripts = `${join(ROOT, "skills", "make-plan")}/scripts`;
+    assert.ok(skill.content.includes(`node ${scripts}/review-wave.mjs start <plan folder>`), "the start command has the resolved path");
+    assert.ok(skill.content.includes(`node ${scripts}/review-wave.mjs collect <plan folder>`), "the collect command has the resolved path");
+    assert.ok(skill.content.includes(`node ${scripts}/review-wave.mjs apply <plan folder>`), "the apply command has the resolved path");
+    assert.ok(skill.content.includes(`node ${scripts}/check-plan.mjs <plan folder> review --round <n> --mode wave`), "the wave check has the resolved path");
+    assert.ok(!skill.content.includes("${CLAUDE_"), "no Claude variable is left");
+    assert.match(skill.content, /The reviewers are the exception: a round is started with `review-wave\.mjs`, as the skill says, not with `subagent`/);
+  });
+});
+
+const rendered = async () => (await loadCatalog()).skills.find((s) => s.id === "make-plan").content;
+
+describe("make-plan review rounds by platform", () => {
+  it("runs a round as one reviewer in Claude Code and as a wave in OpenCode, and says why Claude Code has no wave", () => {
+    const text = section("## Part 5: review rounds");
+    assert.match(text, /In Claude Code each round is one reviewer subagent started with `Agent`/);
+    assert.match(text, /`start-reviewer\.mjs` and the OpenCode API exist only in OpenCode/);
+    assert.match(text, /a way to read the final text of a child from Claude Code \(its transcript, `subagents\/agent-\*\.jsonl`\) is not built/);
+    assert.match(text, /In OpenCode each round is a wave, started with `review-wave\.mjs start`, collected with `collect` and merged with `apply`/);
+    assert.match(text, /starts each reviewer through the code of `start-reviewer\.mjs`, not with `subagent`/);
+    assert.match(section("## Settings"), /In OpenCode `reviewer` is also the `--model` of a wave and `rounds` its `--rounds`/);
+    assert.match(section("## Settings"), /use 2 review rounds/);
+    assert.match(source(), /^allowed-tools: Bash\(git log \*\) Bash\(git show \*\) Bash\(mkdir \*\) Bash\(date \*\) Bash\(node \*files-read\.mjs \*\) Bash\(node \*check-plan\.mjs \*\)$/m);
+  });
+
+  it("states the rules of a wave round: the order of the edits, what stops a wave, the operator's budget, and the one-reviewer fallback", () => {
+    const text = section("### A round in OpenCode: the wave");
+    assert.match(text, /`\[blocker\]` edits first/);
+    assert.match(text, /only where its old text occurs exactly once in the plan as it is when the edit is applied/);
+    assert.match(text, /After round `rounds`, start the confirmation round only if an edit applied since that snapshot is a `\[blocker\]`/);
+    assert.match(text, /--confirm-since/);
+    assert.match(text, /the steps and criteria that those edits touch and those that depend on them/);
+    assert.match(text, /entirely when an edit lies outside the phases/);
+    assert.match(text, /Without a `reviewer` setting the script cannot establish the model and refuses/);
+    assert.match(text, /never write it, never set that variable and never change a command to get past it/);
+    assert.match(text, /If no `wave\.json` exists in the plan folder yet, say why and run this round as one reviewer/);
+    assert.match(text, /never start a one-reviewer round in it/);
+    assert.match(text, /`Not independently reviewed: <the lens and why>\.`/);
+    assert.match(text, /Never write an end marker, a round file or a digest by hand in a wave run/);
+    // the old reading of `uncertain:true` as a prompt only is gone: a create can be uncertain too, and the flag alone does not tell them apart
+    assert.doesNotMatch(text, /`uncertain:true`: its prompt may already have been sent, so it is not sent again/);
+    assert.match(text, /when a start line has `uncertain:true`, inspect the latest attempt of that lens in `wave\.json`/i);
+    assert.match(section("### Check every step"), /In an OpenCode wave run \(`wave\.json` is in the plan folder\), add `--mode wave` to the `review --round <n>` check and to this final check/);
+    assert.match(section("## Final message"), /every lens that had no accepted report, with the reason, and every obligation that a reviewer left `blocked`/);
+    assert.match(section("## Where everything is saved"), /in an OpenCode wave run `review-wave\.mjs apply` writes it/);
+  });
+
+  it("says when a start can be repeated: a create that is uncertain is continued, a prompt that is uncertain is only reconciled, and what ends the retry of a lens", () => {
+    const text = section("### A round in OpenCode: the wave");
+    assert.match(text, /repeat only a start that can still send/);
+    assert.match(text, /`create` equal to `sent` or `uncertain`/);
+    assert.match(text, /`prompt` equal to `sent` or `uncertain`/);
+    assert.match(text, /a create to continue within its send ceiling/);
+    assert.match(text, /an uncertain prompt is never sent again/);
+    assert.match(text, /`collect` reconciles it/);
+    assert.match(text, /an exhausted ordinary operation/);
+    assert.match(text, /an exhausted attempt ceiling/);
+    assert.match(text, /refuses a third send of one message/);
+  });
+
+  it("separates an exhausted repair transmission, which still permits the fresh fallback, from an exhausted lens, which does not", () => {
+    const text = section("### A round in OpenCode: the wave");
+    assert.match(text, /a repair prompt that was definitively refused on both sends/);
+    assert.match(text, /its id is never sent again/);
+    assert.match(text, /`start --only <lens id>` sends the fresh fallback while an attempt and the budgets remain/);
+    assert.match(text, /a repair that was attempt 3 leaves none/);
+  });
+
+  it("gives a lens one repair prompt on the same reviewer for its own unusable report, then fresh reviewers, at most three attempts, and says what the repair keeps", () => {
+    const text = section("### A round in OpenCode: the wave");
+    assert.match(text, /one repair prompt/);
+    assert.match(text, /same reviewer/);
+    assert.match(text, /at most three attempts/);
+    assert.match(text, /fresh, repair, fresh; failed, fresh, repair; or three fresh reviewers/);
+    assert.match(text, /starts one fresh reviewer, with the original brief/);
+    assert.match(text, /A child is repaired once, never twice/);
+    assert.match(text, /`collect` marked it repairable because the stored row of its child still names the approved model, variant and checkout/);
+    assert.match(text, /creates no session/);
+    assert.match(text, /accepted only if it is the next and only turn of that child after the rejected one/);
+    assert.match(section("## Final message"), /in a wave run that sent a repair prompt that its reviewer was checked once before that prompt and once at `collect`, so a change made and reverted between those two checks is not detected/);
+    assert.doesNotMatch(text, /one fresh reviewer for a lens that failed or whose report was unusable, once/, "the one-retry text is replaced");
+    assert.ok(source().indexOf("\n### The repair prompt\n") > source().indexOf("\n### The edit format\n"), "the repair prompt is a section of its own, after the edit format");
+    const repair = section("### The repair prompt");
+    assert.match(repair, /complete corrected report/);
+    assert.match(repair, /as data about your reply and not as a new brief/);
+    assert.match(repair, /correct only the problem that is quoted/);
+    assert.match(repair, /Do not edit a file, ask the user or start a subagent/);
+    assert.match(repair, /the three headings `## Review report`, `## Proposed plan edits` and `## Questions for the owner`, with one verdict line for every obligation id of your lens/);
+    assert.match(repair, /original format/);
+    assert.match(repair, /findings/);
+    assert.match(repair, /edits/);
+    assert.match(repair, /questions/);
+    assert.doesNotMatch(section("### The edit format"), /complete corrected report/, "the repair text is not part of a brief");
+    assert.doesNotMatch(section("### The text part of a reviewer's brief"), /complete corrected report/, "the repair text is not part of a brief");
+  });
+
+  it("says that finalize accepts a blocked lens or an open question that plan.md lists with an entry of its lens, how the entry gets in, and what each check examines", () => {
+    const text = section("### A round in OpenCode: the wave");
+    assert.match(text, /unless `plan\.md` lists that question under `## Decision needed from the user` in an entry that ends with `Asked by lens <id>\.`, the id of that lens/);
+    assert.match(text, /the key is the lens and not the wording/);
+    assert.match(text, /does not read whether the entry repeats the question/);
+    assert.match(text, /The refusal says which entry to add/);
+    assert.match(text, /`plan\.md` is not edited directly between the snapshot and the publication/);
+    assert.match(text, /an accepted reviewer proposed and the decision published, or through `apply --record-later` on the latest round, with the owner's authorization/);
+    assert.match(text, /`None\.` stands under other headings too/);
+    assert.match(text, /`--finalize` writes the marker and prints `warnings`: one line for each listed lens, with its blocked obligations that no reviewer verified and its whole question/);
+    // the scopes, as the code has them: the Q4 gap is named and not hidden
+    assert.match(text, /`--finalize` examines the blocked obligations of the round it finalizes, and an open question only when that round has no applied, deferred or later edit/);
+    assert.match(text, /examines the blocked obligations of every recorded round and no open question/);
+    assert.match(text, /a question of a round that applied edits is neither refused nor warned/);
+    assert.match(text, /under `Still open` in the final message the whole question and the unverified blocked obligations of every warning, and each question of a round that applied edits, saying that no check examined it and that it is not a warning/);
+    assert.doesNotMatch(text, /It refuses while a lens is blocked or asks an open question of the owner, while the plan/, "the unconditional refusal is gone");
+  });
+
+  it("has a reviewer that proposes an entry for its own open owner question put it under the decision heading, end it with its whole lens id, and keep reporting the question", () => {
+    const text = section("### The text part of a reviewer's brief");
+    assert.match(text, /put the plain question and the phases it affects under `## Decision needed from the user` in a proposed plan edit, and end that entry with `Asked by lens <id>\.`, with your own whole lens id for `<id>`/);
+    assert.match(text, /anchor the edit on the heading `## Decision needed from the user`, because `None\.` also stands under other headings/);
+    assert.match(text, /still report the complete question under `## Questions for the owner`/);
+    assert.match(text, /do not answer the question yourself and do not edit a file/);
+  });
+
+  it("documents every step of a wave with a command from the OpenCode-rendered skill, and the documented start builds one brief per lens", async () => {
+    const text = await rendered();
+    const lines = text.split("\n").filter((line) => /^ {4}node \S+\/(review-wave|check-plan)\.mjs /.test(line)).map((line) => line.trim());
+    const has = (pattern) => lines.filter((line) => pattern.test(line));
+    for (const [name, pattern] of [
+      ["start", /review-wave\.mjs start <plan folder> --round <n> --snapshot <snapshot folder> --checkout <checkout path> --rounds <configured count> --model <reviewer>$/],
+      ["the confirmation start", /review-wave\.mjs start <plan folder> --round <confirmation round> .* --confirm-since <previous snapshot folder>$/],
+      ["collect", /review-wave\.mjs collect <plan folder> --round <n> --snapshot <snapshot folder>$/],
+      ["the preview", /review-wave\.mjs apply <plan folder> --round <n> --snapshot <snapshot folder> --dry-run$/],
+      ["the publication", /review-wave\.mjs apply <plan folder> --round <n> --snapshot <snapshot folder> --decision <decision file>$/],
+      ["the recovery", /review-wave\.mjs apply <plan folder> --round <n> --recover$/],
+      ["the later edits", /review-wave\.mjs apply <plan folder> --round <n> --record-later <later edits file>$/],
+      ["the finalization", /review-wave\.mjs apply <plan folder> --round <n> --finalize$/],
+      ["the round check", /check-plan\.mjs <plan folder> review --round <n> --mode wave$/],
+      ["the final check", /check-plan\.mjs <plan folder> all --rounds <configured count> --verify-reviewed-plan --mode wave$/],
+    ]) assert.equal(has(pattern).length, 1, `exactly one documented command for ${name}`);
+
+    const start = has(/review-wave\.mjs start .*--model <reviewer>$/).find((line) => !line.includes("--confirm-since"));
+    const dir = mkdtempSync(join(tmpdir(), "make-plan-wave-skill-"));
+    try {
+      const folder = join(dir, "plan");
+      const snapshot = join(dir, "round-1");
+      const out = join(dir, "briefs");
+      for (const path of [folder, snapshot, out]) mkdirSync(path);
+      const plan = ["# Plan", "", "## Phase 1: one", "", "Test first: a", "Then: b", "", "## Phase 2: two", "", "Test first: c", "Then: d", "", "Criterion: x. Check: y. Status: planned, not run", "", "## Network requests", "", "None.", "", "## End-to-end", "", "Run it.", "", "## Decision needed from the user", "", "None.", ""].join("\n");
+      writeFileSync(join(folder, "00-request.md"), "## Request\nREQUEST TEXT\n");
+      writeFileSync(join(folder, "01-research.md"), "## Standards\nRESEARCH TEXT\n");
+      writeFileSync(join(snapshot, "plan.md"), plan);
+      const args = (withList) => {
+        if (withList) writeFileSync(join(snapshot, "files-read.md"), "FILES READ TEXT\n");
+        else rmSync(join(snapshot, "files-read.md"), { force: true });
+        const command = start
+          .replace("<plan folder>", folder).replace("<n>", "1").replace("<snapshot folder>", snapshot).replace("<checkout path>", "/x")
+          .replace("<configured count>", "1").replace("<reviewer>", "stub/m#high");
+        assert.equal(/<[^>]+>/.test(command), false, `every placeholder is filled in: ${command}`);
+        return [...command.split(" ").slice(1), "--dry-run", out];
+      };
+      for (const withList of [true, false]) {
+        const run = spawnSync(process.execPath, args(withList), { encoding: "utf8" });
+        assert.equal(run.status, 0, run.stderr);
+        const printed = run.stdout.trim().split("\n").map((line) => JSON.parse(line));
+        const lenses = printed.filter((line) => line.lens).map((line) => line.lens);
+        assert.deepEqual(lenses, ["P1", "P2", "V", "N", "O"]);
+        for (const id of lenses) {
+          const brief = readFileSync(join(out, `brief-${id}.md`), "utf8");
+          assert.match(brief, /^You are a subagent spawned by another session\.\nIndependent review pass: review the current plan\.\nPlan run: /, id);
+          assert.ok(brief.includes(`Plan run: ${realpathSync(folder)}\n`), `${id}: Plan run, as the resolved folder`);
+          assert.ok(brief.includes("## The plan\n\n# Plan"), `${id}: the plan`);
+          assert.ok(brief.includes("REQUEST TEXT") && brief.includes("RESEARCH TEXT"), `${id}: the request and the research`);
+          assert.ok(brief.includes(`## Your lens: ${id}`), `${id}: its own lens`);
+          assert.ok(brief.includes("put the plain question and the phases it affects under `## Decision needed from the user` in a proposed plan edit, and end that entry with `Asked by lens <id>.`, with your own whole lens id for `<id>`"), `${id}: the attribution instruction`);
+          assert.ok(brief.includes("still report the complete question under `## Questions for the owner`"), `${id}: the question is still reported`);
+          assert.equal(brief.includes("## The list of files read"), withList, `${id}: the list only when the snapshot has one`);
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
