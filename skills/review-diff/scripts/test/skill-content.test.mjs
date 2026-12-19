@@ -83,10 +83,10 @@ describe("SKILL.md", () => {
       assert.ok(order.every((index) => index >= 0), `every part is in the brief: ${order}`);
       assert.deepEqual(order, [...order].sort((a, b) => a - b), "in the order of the command, the patch last");
       assert.ok(brief.endsWith("-old\n+new\n"), "the patch ends the brief");
-      for (const reviewerText of ["| test (file:line) | hunk labels | realistic change that fails it (file:line) | verdict | action |", "`guaranteed by construction`"]) {
+      for (const reviewerText of ["| test (file:line) | hunk labels | reachability | contract evidence | realistic change that fails it (file:line) | verdict | action |", "Useful tests:", "No test rows.", "No added or changed tests.", "Passing hunks:", "Passing classes/files:", "`guaranteed by construction`"]) {
         assert.ok(brief.includes(reviewerText), `the brief holds the test rule: ${reviewerText}`);
       }
-      for (const mainAgentOnly of ["relay the reviewer's report", "Do not stage or commit", "Wait for the reviewer's final result", "expect sha256", "one test row for every added or changed test definition"]) {
+      for (const mainAgentOnly of ["relay the reviewer's report", "Do not stage or commit", "Wait for the reviewer's final result", "expect sha256", "Reject grouped, missing, duplicate, out-of-inventory or misplaced entries", "The script prints no declaration labels", "Validate a nested or companion row separately", "require every eligible test (see Part A) to have a row", "| test (file:line) | hunk labels | reachability | contract evidence | action |", "| test (file:line) | hunk labels | realistic change that fails it (file:line) | verdict | action |"]) {
         assert.ok(!brief.includes(mainAgentOnly), `the brief holds no instruction meant for the main agent: ${mainAgentOnly}`);
       }
     } finally {

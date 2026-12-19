@@ -135,7 +135,8 @@ describe("review-diff skill", () => {
     assert.match(pass, /A pass reviews one snapshot: Part C for every changed behavior first, then Part A for every hunk, then Part B for every new class, on the same snapshot/);
     assert.match(pass, /A part with nothing to report is stated in one line and does not end the pass either/);
     assert.match(pass, /A finding that needs a fix does not end the pass: record it with its fix specification or test action and go on, so that one report covers all three parts/);
-    assert.match(pass, /Reuse what you already gathered in this pass on the same verified snapshot \(file contents, `file:line` citations, completed contract traces\) instead of reading or tracing it again; still do every distinct check of Part C, Part A and Part B, read more whenever the evidence is not enough, and never take a verdict over without its own evidence/);
+    assert.match(pass, /Reuse what you already gathered in this pass on the same verified snapshot \(complete source ranges and complete search results of the same scope and revision, `file:line` citations, completed contract traces\) instead of reading, searching or tracing it again, and batch independent reads and searches where the platform allows it/);
+    assert.match(pass, /Read again or widen the range when an earlier output was truncated, ambiguous or not enough; a read of another revision, or of a whole file where the brief requires it, is a distinct read\. Still do every distinct check of Part C, Part A and Part B, and never take a verdict over without its own evidence/);
     assert.match(pass, /A "right place" finding is not a fix: note it and go on/);
     assert.match(pass, /if something the review needs is missing \(the requirement, access to the snapshot\), the reviewer stops and says why, without verdicts/);
     assert.match(pass, /if a fix depends on a decision of the owner, it returns that as a question, without assuming the answer or moving code/);
@@ -168,7 +169,8 @@ describe("review-diff skill", () => {
     const start = section("### Start a fresh reviewer");
     assert.match(start, /Give it the current snapshot \(the target, the `files` and `hunks` lists, the digest and the manifest\), how to read and verify it \(see "The snapshot"\), the whole patch of that snapshot \(the `patch` command of "The snapshot"\),/);
     assert.match(start, /Put the patch last in the brief, under the heading `## Patch`, verbatim and without a code fence \(it may hold fences of its own\), so that nothing after it can be taken for part of it/);
-    assert.match(start, /The reviewer reads the patch in the brief and the files itself, and cites a `file:line` it read for every defect, every Part C trace, every test row and every failing or uncertain check \(a passing Part A or Part B check is a bare `yes`\)/);
+    assert.match(start, /The reviewer reads the patch in the brief and the files itself, and cites a `file:line` it read for every defect, every Part C trace, every test row or `Useful tests:` entry and every failing or uncertain check\./);
+    assert.doesNotMatch(start, /a passing Part A or Part B check is a bare `yes`/);
   });
 
   it("starts the reviewer in OpenCode with one command that takes the patch, the plan's files and the skill's sections from their files, so that none passes through the conversation", () => {
@@ -263,8 +265,10 @@ describe("review-diff skill", () => {
     const out = section("### What the reviewer returns");
     const heads = ["## Review report", "## Proposed code edits", "## Questions for the owner"].map((h) => out.indexOf(`\`${h}\``));
     assert.ok(heads.every((i) => i >= 0) && heads[0] < heads[1] && heads[1] < heads[2], "the three headings, in order");
-    assert.match(out, /the `verify` results, then the confirmed defects, highest impact first.*then the tables of "Report" for the parts it reached/);
-    assert.match(out, /severity high, medium or low; `file:line`; the triggering sequence; expected and actual result; the user or caller impact; why the tests miss it; the proposed action/);
+    assert.match(out, /the `verify` results, then the confirmed defects, highest impact first.*then the tables and lists of "Report" for the parts it reached/);
+    assert.match(out, /severity high, medium or low; `file:line`; the triggering sequence; expected and actual result; the user or caller impact; why the tests miss it; the proposed action, which is only the ids of its fix specifications, for example `e1, e2`, because the fix and its regression test are written once, in their `change`\)/);
+    assert.match(out, /a defect with no safe specification keeps its action in words, with that blocker and any regression test that no safe specification can carry/);
+    assert.match(out, /Omit a recap that only repeats a finding already in the report; conflicts, blockers, open questions, uncovered scope and every unique finding stay, once, in their own section/);
     assert.match(out, /Report a demonstrated defect even when no safe edit exists, and say what blocks the fix/);
     assert.match(out, /Do not invent findings to fill a quota; a pass with no defect says so explicitly/);
     assert.match(out, /Never count unread work as reviewed/);
@@ -276,8 +280,9 @@ describe("review-diff skill", () => {
     assert.match(out, /for a confirmed defect it includes the regression test that the fix needs/);
     assert.match(out, /`depends` lists the ids that must be applied with this edit; the parts of one fix list each other/);
     assert.match(out, /Give each specification one evidence entry: a finding or table row that names its id, its anchor and its evidence, or, when none does, one standalone line/);
-    assert.match(out, /A pure `coverage gap` is not a specification: its action cell states the setup or event sequence of the missing test and the production change that must make it fail/);
-    assert.match(out, /Write each confirmed defect out once, in that list; the Part C row of the behavior and every related row refer to it by its position in the list, and cite its edit ids only when it has any, instead of retelling the defect\. The trace, the test evidence and the action of a row stay in that row, or are referred to at the exact place where they are stated once\. Report a demonstrated defect even when no safe edit exists, and say what blocks the fix; a regression test that no safe specification can carry goes into the defect's action together with that blocker/);
+    assert.match(out, /A pure `coverage gap` is not a specification: its action follows the `coverage gap` rule of Part C/);
+    assert.doesNotMatch(out, /its action cell states the setup or event sequence/);
+    assert.match(out, /Write each confirmed defect out once, in that list; the Part C row of the behavior and every related row refer to it by its position in the list \(`see #N`\), and cite its edit ids only when it has any, instead of retelling the defect\. The trace, the test evidence and the action of a row stay in that row, or are referred to at the exact place where they are stated once\. Report a demonstrated defect even when no safe edit exists, and say what blocks the fix: a defect with no safe specification keeps its action in words/);
     assert.match(out, /Write `None` if there are no fix specifications/);
     assert.match(out, /marked as a blocker or a place question/);
     assert.match(out, /actions described as proposed, not applied/);
@@ -362,7 +367,9 @@ describe("review-diff skill", () => {
     assert.match(report, /under `## Requirement given to the reviewer`/);
     assert.match(report, /Give the worktree path and ask what to do with the fixes/);
     const rows = report.split("\n");
-    assert.ok(rows.includes("| `a.kt:12 change old 12,1 new 12,1` | login fix | yes | yes | yes | yes | none |"));
+    assert.ok(rows.includes("| `a.kt:12 change old 12,1 new 12,1` | login fix | yes | no: `b.kt:8` names it differently | yes | yes | rename (e3) |"));
+    assert.ok(rows.includes("Passing hunks: `a.kt:40 change old 40,2 new 40,3`; `b.kt:7 add new 7,2`"));
+    assert.ok(rows.includes("Useful tests: `AStoreTest.kt:70` -> `Store.kt:90`; `ATest.kt:80` -> `A.kt:12`"));
     assert.ok(rows.includes("| `a.kt:30 add new 30,1` | no reason | no: nothing in the requirement needs it | n/a | n/a | n/a | propose reverting (e2) |"));
     assert.doesNotMatch(report, /\| reverted \|/);
   });
@@ -374,7 +381,7 @@ describe("review-diff skill", () => {
   it("traces every changed behavior from its entry point and asks whether the test would pass with the defect", () => {
     const partC = section("### Part C: changed behavior");
     assert.match(partC, /^\nRun this part first, on the same snapshot\./);
-    assert.match(partC, /Part A's reachability row for that test reuses this finding and its action/);
+    assert.match(partC, /Part A's test row for that test points to this finding and reuses its action/);
     assert.match(partC, /For each changed behavior, trace the real entry point to the observable result, including unchanged callers and producers when they determine whether the changed code is reached/);
     assert.match(partC, /A refactor that changes no behavior is not a changed behavior/);
     assert.match(partC, /Ask whether the test would still pass if the suspected defect were present/);
@@ -397,19 +404,41 @@ describe("review-diff skill", () => {
     assert.match(source(), /^description: ".*first hunt for defects in every changed behavior from its entry point.*then challenge every changed hunk and every new class/m);
   });
 
-  it("reports each hunk and each eligible test separately against the real contract", () => {
+  it("gives a table row only to a hunk with a finding or an action, lists the passing hunks once with their full labels, and still makes every comparison", () => {
     const partA = section("### Part A: every changed hunk");
-    assert.match(partA, /one row per hunk.*full label/);
-    assert.match(partA, /one reachability row per changed or added test.*whose contract is in the diff.*mock, fake or stub/);
+    assert.match(partA, /Make every comparison below for every hunk\. Give a table row, with the full label \(the exact inventory label, including the path, the change type and the displayed range\), only to a hunk with a finding, a non-passing or uncertain check, or an action; a valid requirement in `Why` is not a reason for a row/);
+    assert.match(partA, /Put every other hunk on one `Passing hunks:` line, each as its exact full label in its own code span, separated by `; `, without a written `why`/);
+    assert.match(partA, /In a targeted confirmation, take the hunks and changes the brief names as affected, and the affected test definitions/);
+    assert.doesNotMatch(partA, /an answer that is not a plain `yes`/);
+    assert.match(partA, /Use no ordinals, path abbreviations, grouped labels or all-pass rows; every label of the inventory is in exactly one row or entry/);
+    assert.match(partA, /Leave out an empty line or table; say so when no hunk applies/);
+    assert.doesNotMatch(partA, /Report one row per hunk/);
+    const partB = section("### Part B: every new class");
+    assert.match(partB, /one entry for every added file, with its exact label from the `files` list \(a file can have no hunk or several\), and one for every new top-level declaration \(class, object, interface, enum, sealed type or composable\), also one added to an existing file, as `path:line Name`, qualified as needed to tell declarations apart/);
+    assert.match(partB, /Check a companion object or nested type the diff adds under its actual parent in the reviewed source, also a parent that already existed and also when the diff adds no file or top-level declaration; it gets a row of its own, as `path:line Parent\.Nested`, only when it has a problem, and a passing one gets no entry; an existing parent gets no entry of its own\. If that problem makes a check of a new parent non-passing, the parent gets a row too, which can point to that row\. If the diff adds only nested types or companion objects and all their checks pass, state that the nested checks found no problem; no table or passing line is needed/);
+    assert.match(partB, /Give a table row only to an entry with a finding, a non-passing or uncertain check, or an action; a valid requirement is not a reason for a row\. Put every other entry, as its full identity in its own code span, on one `Passing classes\/files:` line, separated by `; `, without a written `why`/);
+    assert.match(section("### The reviewer's tables"), /^Passing hunks: `a\.kt:40 change old 40,2 new 40,3`; `b\.kt:7 add new 7,2`$/m);
+  });
+
+  it("reports each eligible test against the real contract in the one test table", () => {
+    const partA = section("### Part A: every changed hunk");
+    assert.match(partA, /A test that replaces a collaborator whose contract is in the diff with a mock, fake or stub is eligible: reachability applies to it too/);
     assert.match(partA, /whole sequence of simulated values, stream completion and errors.*real implementation.*under the test's input and conditions/);
     assert.match(partA, /unverified contract/);
     assert.match(partA, /unnecessary.*remove or rewrite.*inside the hunks.*blocker/);
-    assert.match(section("## Report"), /^\| test \(file:line\) \| hunk labels \| reachability \| contract evidence \| action \|$/m);
+    assert.match(partA, /look for the collaborator's contract in the full snapshot comparison/);
+    assert.match(partA, /with exactly one row for every eligible test and for every other test with a problem \(`unnecessary`, `name overstates`\) or an action\. Link all the applicable hunk labels of the inventory for this pass in the row/);
+    assert.doesNotMatch(partA, /one reachability row per/);
+    assert.doesNotMatch(section("## Report"), /^\| test \(file:line\) \| hunk labels \| reachability \| contract evidence \| action \|$/m);
   });
 
   it("gives every added or changed test a row with one realistic change that would fail it, and judges tests that the language already guarantees", () => {
     const partA = section("### Part A: every changed hunk");
-    assert.match(partA, /4\. Give one test row per added or changed test, including tests that use no double/);
+    assert.match(partA, /3\. Check every added or changed test, including tests that use no double/);
+    assert.doesNotMatch(partA, /\n4\. /);
+    assert.match(partA, /Put every other `useful` test exactly once on one `Useful tests:` line as `` `test file:line` -> `prod file:line` ``, entries separated by `; `\. In the table and on the line alike, identify a test by its `file:line`, adding its name only when that location alone is ambiguous/);
+    assert.match(partA, /If no test needs a row, leave out the empty table and state `No test rows\.` alongside `Useful tests:`; if no tests were added or changed, state `No added or changed tests\.` and leave out the empty line and table/);
+    assert.match(partA, /In a targeted confirmation, cover the affected test definitions in both representations; reachability eligibility still uses the full snapshot comparison/);
     assert.match(partA, /one realistic change to the production code under test that would make the test fail, with its `file:line`/);
     assert.match(partA, /ruled out by the language, the compiler, the framework or the structure of the code.*`unnecessary`/);
     assert.match(partA, /`name overstates`.*rename edit inside the hunks.*blocker outside them/);
@@ -418,29 +447,48 @@ describe("review-diff skill", () => {
     assert.match(partC, /`ok`: right, and a test would fail if a realistic change broke it/);
     assert.match(partC, /whether that defect is a change a developer could realistically make, or one the language or framework already rules out/);
     assert.match(partC, /A test that only verifies a call on a double covers that call, not the observable result behind it: cite it for the wiring, and name the test that checks the result separately/);
-    assert.match(section("### The reviewer's tables"), /^\| test \(file:line\) \| hunk labels \| realistic change that fails it \(file:line\) \| verdict \| action \|$/m);
-    assert.match(section("### Accept the report"), /one test row for every added or changed test definition \(not only the eligible ones\), matched to that test's own hunk labels/);
+    const tables = section("### The reviewer's tables");
+    assert.match(tables, /^\| test \(file:line\) \| hunk labels \| reachability \| contract evidence \| realistic change that fails it \(file:line\) \| verdict \| action \|$/m);
+    assert.equal((tables.match(/^\| test \(file:line\) \|/gm) ?? []).length, 1, "one test table");
+    assert.match(tables, /`reachability` and `contract evidence` are `n\/a` for a test that is not eligible/);
+    assert.match(tables, /^Useful tests: `AStoreTest\.kt:70` -> `Store\.kt:90`; `ATest\.kt:80` -> `A\.kt:12`$/m);
+    assert.ok(tables.includes("| `AStoreTest.kt:20` | `AStoreTest.kt:20 add new 20,5` | reachable |"), "the hunk label of an example row belongs to its test");
+    assert.ok(tables.includes("| `ATest.kt:50` | `ATest.kt:50 add new 50,4` | n/a |"), "the hunk label of an example row belongs to its test");
+    assert.match(section("### Accept the report"), /Require every added or changed test definition exactly once, either as a row of the test table or as an entry of the `Useful tests:` line, identified in a row or an entry alike by its test `file:line` \(adding the name only when that location alone is ambiguous\), and require every eligible test \(see Part A\) to have a row/);
   });
 
   it("lets a passing Part A or Part B check be a bare yes, keeps every row, and asks for evidence only when a check fails or is uncertain", () => {
     const partA = section("### Part A: every changed hunk");
-    assert.match(partA, /make every comparison below and answer five questions\. A passing answer is a bare `yes`; `why` names the requirement in a few words and is never bare\. Write the evidence \(the `file:line` compared, the alternative, a short explanation\) when an answer is `no`, `no reason`, `not optimal` or uncertain/);
-    assert.match(partA, /one row per hunk with its full label/);
+    assert.match(partA, /make every comparison below and answer five questions\. Answers, cells and pointers follow "The reviewer's tables"; in a retained row `why` names the requirement in a few words and is never bare\. Write the evidence \(the `file:line` compared, the alternative, a short explanation\) when an answer is `no`, `no reason`, `not optimal` or uncertain/);
+    assert.doesNotMatch(partA, /A passing answer is a bare `yes`/);
+    assert.match(partA, /A valid requirement satisfies this question, and only a retained row prints it/);
+    assert.match(partA, /If it belongs elsewhere, say where and why, with the `file:line`, in one sentence, or point to the place where they are already written/);
+    assert.doesNotMatch(partA, /two plain sentences/);
     assert.doesNotMatch(partA, /not with a bare yes or no/);
     assert.match(section("### Part B: every new class"), /- \*\*Is this the best available design\?\*\* A `yes` means no alternative is better\. Consider an alternative design; when one is better, the answer is `not optimal`: name it with its evidence and say why this one is worse/);
     assert.doesNotMatch(section("### Part B: every new class"), /more optimal variant/);
-    assert.match(section("### Part B: every new class"), /make every check below\. A passing answer is a bare `yes` \(`why` names the requirement in a few words\); write the evidence when an answer is `no`, `no reason`, `not optimal`, `not correct` or uncertain/);
+    assert.match(section("### Part B: every new class"), /make every check below, and write the evidence when an answer is `no`, `no reason`, `not optimal`, `not correct` or uncertain\./);
+    assert.match(section("### Part B: every new class"), /Answers, cells and pointers follow "The reviewer's tables":/);
+    assert.doesNotMatch(section("### Part B: every new class"), /A passing answer is a bare `yes`/);
     const tables = section("### The reviewer's tables");
-    assert.match(tables, /a passing answer is a bare `yes` \(`why` names the requirement in a few words, `action` is `none`\), any other answer is a few words with its `file:line`/);
-    assert.match(tables, /its passing cells are as short/);
-    assert.match(section("### Part C: changed behavior"), /The Part C row of a `defect` refers to its position in the confirmed-defects list and cites its edit ids only when it has any; its entry point, test evidence and action stay in the row or point to the exact place where they are stated once/);
-    assert.match(section("### Part C: changed behavior"), /`coverage gap`: the behavior is right, but no test would fail if it broke\. Its action cell states the setup or event sequence of the missing test and the production change that must make it fail; it is not a fix specification/);
+    assert.match(tables, /a passing answer is a bare `yes` \(`why` names the requirement in a few words, the same phrase wherever the same requirement applies; `action` is `none` only when there is no action\), and any other answer is one sentence at most with its `file:line`/);
+    assert.match(tables, /When the same finding is already written in the report \(a confirmed defect, an edit id or another row\), the cell holds only that pointer \(`#2`, `e2`, the row\); a cell with other evidence holds at most one sentence, and every distinct fact and `file:line` stays in the cell or at the exact place the cell points to/);
+    assert.match(tables, /hold only the hunks and the classes or files with a finding, a non-passing or uncertain check, or an action; a valid requirement in `why` does not make a row\. Every other one goes on the `Passing hunks:` or the `Passing classes\/files:` line, as its exact full label and without a written `why`/);
+    assert.doesNotMatch(tables, /an answer that is not a plain `yes`/);
+    assert.match(section("### Part C: changed behavior"), /The Part C row of a `defect` says `see #N` \(its position in the confirmed-defects list\), keeps the category and cites its edit ids, or its blocker, and adds only a trace step or test evidence that #N does not hold; an edit id alone is no pointer to evidence that its target only describes as a fix/);
+    assert.ok(tables.includes("| retry after a failure | see #1 | `StoreTest.kt:60` asserts the faulty result | defect | e1, e2 |"));
+    const gap = section("### Part C: changed behavior");
+    assert.match(gap, /`coverage gap`: the behavior is right, but no test would fail if it broke\. Its action is never a fix specification\. If the missing test can be drafted entirely inside the reviewed hunks \(decide by the changed lines of the proposed test, not by the production citation\), the action states its full setup or event sequence and the production change that must make it fail/);
+    assert.match(gap, /If it lies outside them, write `<missing scenario> \(<file:line of the uncovered production behavior>\)`\. If you cannot verify that it can be drafted inside the hunks, leave the gap open and ask the owner rather than guess/);
+    assert.match(gap, /Write the trace as a compact chain of cited steps from the entry point to the observable result.*an exact reference to the row or place where a shared segment is already stated instead of writing it again\. The investigation is not shorter than before/);
+    assert.match(gap, /`ok`: right, and a test would fail if a realistic change broke it; write the row as a compact cited chain/);
   });
 
   it("does not take text added in the same diff for a requirement", () => {
     const partA = section("### Part A: every changed hunk");
     assert.match(partA, /A KDoc, a comment, a test name or a test added in the same diff is not a requirement: if the only justification is text from the same diff, the answer is "no reason"/);
-    assert.match(partA, /does not by itself justify a test of that change; the test needs the realistic change of step 4/);
+    assert.match(partA, /does not by itself justify a test of that change; the test needs the realistic change of step 3/);
+    assert.doesNotMatch(partA, /step 4/);
     assert.match(section("### Part B: every new class"), /Text added in the same diff does not justify it \(see "Why" in Part A\)/);
     assert.match(section("### Part C: changed behavior"), /not with text added in the same diff, see "Why" in Part A/);
   });
@@ -451,7 +499,9 @@ describe("review-diff skill", () => {
     assert.match(partC, /must fail when only that guard is removed, and its path must reach the guard/);
     assert.match(partC, /a cancellation that throws before the guarded code, does not count/);
     assert.match(partC, /the category is `coverage gap` and the action proposes a test for that scenario/);
-    assert.match(partC, /Removing an added guard is such a defect/);
+    assert.match(partC, /Removing the guard is a defect a developer can realistically make: try it for every guard/);
+    assert.doesNotMatch(partC, /Removing an added guard is such a defect/);
+    assert.match(partC, /within the scope rule of `coverage gap` above/);
   });
 
   it("hunts for defects by trying to break the invariant of every changed behavior, and keeps a list on a large diff", () => {
@@ -467,7 +517,11 @@ describe("review-diff skill", () => {
   });
 
   it("searches for contradictory tests on every changed behavior and audits doubles on restriction", () => {
-    assert.match(section("### Part B: every new class"), /if there are none, say so and finish the pass/);
+    const partBExit = section("### Part B: every new class");
+    assert.match(partBExit, /If the diff adds no file, top-level declaration, nested type or companion object, say so and finish the pass/);
+    assert.doesNotMatch(partBExit, /to tell declarations apart; if there are none, say so and finish the pass/);
+    const nestedOnly = "also when the diff adds no file or top-level declaration";
+    assert.ok(partBExit.includes(nestedOnly) && partBExit.indexOf(nestedOnly) < partBExit.indexOf("say so and finish the pass"), "the nested-only check precedes the exit");
     const partC = section("### Part C: changed behavior");
     assert.match(partC, /^For each changed behavior, search.*same input and conditions but an expected result that contradicts the requirement\..*even outside the diff\.\n\nOnly when the producer's contract narrows.*test doubles.*inside and outside the diff/m);
     assert.ok(partC.includes("Check each double's whole sequence of values, stream completion and errors against the new contract under that test's input and conditions"));
@@ -479,16 +533,24 @@ describe("review-diff skill", () => {
 
   it("rejects incomplete coverage on the same snapshot before expect or closure, including inline", () => {
     const acceptance = section("### Accept the report");
-    assert.match(acceptance, /one-to-one.*hunk rows.*snapshot inventory/);
-    assert.match(acceptance, /grouped, missing, duplicate or out-of-inventory/);
+    assert.match(acceptance, /Check the hunks and Part B separately, each as an exact one-to-one match across the findings rows and the passing entries of the reviewer/);
+    assert.match(acceptance, /- Hunks: the full labels in the snapshot inventory \(the `hunks` list of `diff-target\.mjs`\) against the union of the Part A hunk rows and the `Passing hunks:` entries/);
+    assert.match(acceptance, /- Part B: the added files \(the `files` list of `diff-target\.mjs`\) and the new top-level declarations against the union of the Part B rows and the `Passing classes\/files:` entries, each file and each declaration exactly once/);
+    assert.match(acceptance, /The script prints no declaration labels: independently identify the new top-level declarations \(classes, objects, interfaces, enums, sealed types and composables\), also those added to an existing file, and the nested types and companion objects the diff adds, with scoped reads of the affected files at the reviewed revisions \(see the next paragraph\), comparing with the old side when needed, and match each new top-level declaration to its `path:line Name` entry\. A passing nested type or companion object needs no entry\. Validate a nested or companion row separately/);
+    assert.match(acceptance, /Read the declarations of Part B the same way, as scoped reads of the affected source files only, never the whole patch: `git show <new>:<path>` and, for the old side, `git show <base>:<path>` for a commit or a PR, and the checkout and `git show <base>:<path>` for `uncommitted` and `ref`\. For a renamed file read the old side at the old path of its `files` entry \(`<old> -> <new>`\) and the new side at the new path; an added file has no old side to read/);
+    assert.match(acceptance, /run `verify` before and after the main agent's checkout-dependent reads \(tests, setup and Part B declarations\) against the same snapshot/);
+    assert.match(acceptance, /Validate a nested or companion row separately, against its actual parent in the reviewed source, also a parent that already existed\. When such a finding makes a check of a new parent non-passing, require a row for that parent, which can point to the finding/);
+    assert.match(acceptance, /Reject grouped, missing, duplicate, out-of-inventory or misplaced entries, also an entry that appears both in a row and in a list\. A test row that mentions a hunk does not cover that hunk/);
     assert.match(acceptance, /Parts B and C.*nothing applies/);
+    assert.match(acceptance, /When the diff adds only nested types or companion objects, an explicit Part B statement that their checks found no problem is a complete result, with no entries/);
     assert.match(acceptance, /Independently.*test definitions.*untracked.*shared setup/);
     assert.match(acceptance, /`verify` before and after.*same snapshot/);
     assert.match(acceptance, /If either check fails.*snapshot blocker.*without retrying/);
     assert.match(acceptance, /`new`/);
-    assert.match(acceptance, /one reachability row per eligible test/);
-    assert.match(acceptance, /each reachability row to that test's own hunk labels.*every relevant label and no others/);
+    assert.match(acceptance, /require every eligible test \(see Part A\) to have a row/);
+    assert.match(acceptance, /Match each test row to that test's own full hunk labels in the inventory for this pass, every relevant label and no others\. Reject a test that is missing or appears twice, in two rows or in a row and on the line/);
     assert.match(acceptance, /targeted confirmation.*affected inventory/);
+    assert.match(acceptance, /select and match hunks, files, declarations and the affected test definitions across both the test table and `Useful tests:`, and check contract eligibility against the full snapshot comparison/);
     assert.match(acceptance, /no `expect`, edits or closure/);
     assert.match(acceptance, /For a delegated result, follow "Inline fallback"/);
     assert.match(acceptance, /If the inline result still fails coverage.*without starting another reviewer/);
@@ -500,5 +562,7 @@ describe("review-diff skill", () => {
     assert.ok(partA.includes("With no Node, use the manual inventory"));
     assert.ok(partA.includes("look for the collaborator's contract in the full snapshot comparison"));
     assert.match(section("### Inline fallback"), /fails the coverage check/);
+    assert.match(section("### Inline fallback"), /one without the headings, the applicable results or the coverage that "Accept the report" requires, or one that fails the coverage check/);
+    assert.doesNotMatch(section("### Inline fallback"), /verdicts or tables/);
   });
 });
