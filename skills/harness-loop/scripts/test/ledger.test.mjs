@@ -3,7 +3,7 @@
 // at a chosen call (as a crash does) and read what the "server" holds. Node stdlib only; nothing here reaches a real server.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -173,6 +173,8 @@ describe("save and the frozen inputs", () => {
   it("writes ledger.json through a temporary file and a rename: the file is replaced, never rewritten in place, and no temporary file is left", () => {
     const { dir } = started();
     const ledger = Ledger.resume(dir);
+    // A second hard link keeps the first file's inode in use: on Linux a freed inode number is handed out again at once, so two writes could end on the number they began with.
+    linkSync(join(dir, "ledger.json"), join(dir, "first-ledger"));
     const before = statSync(join(dir, "ledger.json")).ino;
     ledger.reserve("base1", "rollout", { model: "stub/m", directory: "/w" });
     ledger.save();
