@@ -94,7 +94,7 @@ describe("the text of a skill in OpenCode", () => {
   });
   it("hides from the model's list only the skills that say disable-model-invocation", async () => {
     const { skills } = await loadCatalog();
-    assert.deepEqual(skills.filter((s) => !s.autoinvoke).map((s) => s.id), ["compact-session"]);
+    assert.deepEqual(skills.filter((s) => !s.autoinvoke).map((s) => s.id), ["compact-session", "harness-loop"]);
   });
   it("reads a changed SKILL.md when the catalog is loaded again (an edit needs a new setup, not a watcher)", async () => {
     const root = tempDir();

@@ -4,11 +4,12 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { promisify } from "node:util";
 import { judgeAttempt, parseRound } from "../../../skills/make-plan/scripts/review-wave.mjs";
+import { HEADERS, VERDICTS } from "../../../skills/harness-loop/scripts/lib/prompts.mjs";
 import { CLAUDE_ONLY_SKILLS, OPENCODE_SKILLS, ROOT } from "../catalog.mjs";
 import { tempDir } from "./support/fake-ctx.mjs";
 import { opencodeVersion, startRuntime, textOfRole } from "./support/runtime.mjs";
@@ -1039,7 +1040,7 @@ describe("the make-plan wave on a real OpenCode 2.4.x or 2.5.x", { skip: reason,
 });
 
 describe("the plugin as an installed package", { skip: reason, timeout: 300000 }, () => {
-  it("works from an extracted npm pack, not only from the checkout", { timeout: 120000 }, async () => {
+  it("works from an extracted npm pack, not only from the checkout", { timeout: 180000 }, async () => {
     const out = tempDir("apana-pack-");
     const pack = spawnSync("npm", ["pack", "--silent", "--pack-destination", out], { cwd: ROOT, encoding: "utf8" });
     assert.equal(pack.status, 0, pack.stderr);
@@ -1056,5 +1057,549 @@ describe("the plugin as an installed package", { skip: reason, timeout: 300000 }
     assert.ok(realpathSync(variant.path).startsWith(real), `the skill is the packaged one: ${variant.path}`);
     assert.ok(variant.content.includes(`${real}/skills/variant-check/scripts/variants.mjs`) || variant.content.includes(`${plugin}/skills/variant-check/scripts/variants.mjs`), "its commands point into the package");
     assert.ok(!/\[apana\]|\[logic-test-debug\]/.test(rt.log()));
+
+    // harness-loop from the package: registered with its command, explicit-only, its text names the script inside the package, the NOTICE of its adapted texts ships, and `estimate` runs from there
+    const loopSkill = (await rt.skills()).find((s) => s.id === "harness-loop");
+    assert.ok(loopSkill, "harness-loop is registered");
+    assert.equal(loopSkill.autoinvoke, false, "harness-loop is explicit-only");
+    assert.ok(realpathSync(loopSkill.path).startsWith(real), `the skill is the packaged one: ${loopSkill.path}`);
+    assert.ok((await rt.commands()).some((c) => c.name === "apana:harness-loop"), "the command apana:harness-loop");
+    const script = [`${real}/skills/harness-loop/scripts/loop.mjs`, `${plugin}/skills/harness-loop/scripts/loop.mjs`].find((path) => loopSkill.content.includes(`node ${path} estimate`));
+    assert.ok(script, "its text names the script inside the package");
+    assert.ok(!loopSkill.content.includes("${CLAUDE_SKILL_DIR}"));
+    for (const file of ["NOTICE", "scripts/loop.mjs", "scripts/lib/prompts.mjs"]) assert.ok(existsSync(join(plugin, "skills", "harness-loop", file)), `${file} is in the package`);
+    assert.match(readFileSync(join(plugin, "skills", "harness-loop", "NOTICE"), "utf8"), /Apache License, Version 2\.0/);
+    const unrelated = realpathSync(tempDir("apana-hl-cwd-"));
+    const estimate = spawnSync(process.execPath, [script, "estimate", "--k", "2"], { cwd: unrelated, encoding: "utf8", timeout: 30000 });
+    assert.equal(estimate.status, 0, estimate.stderr);
+    for (const line of ["rollouts 8 (calculated)", "improver 6 (calculated)", "selector 1 (calculated)", "reflector 1 (calculated)", "sessions 16 (calculated)", "cost: not estimated", "this command made no request and started no session"]) assert.ok(estimate.stdout.includes(line), `${line}\n${estimate.stdout}`);
+    assert.deepEqual(readdirSync(unrelated), [], "estimate wrote nothing into its working directory");
+    // the command, with the settings line the skill reads: the text and the skill reach the model, and the skill is not among the ones the model is offered
+    const session = await rt.session();
+    const settings = "[harness-loop settings] executor=stub/m improver=stub/m#high selector=stub/m k=2";
+    assert.equal((await rt.command(session, "apana:harness-loop", `${settings}\nworkspace /w, task /t.md`)).status, 204);
+    await settle(rt, 1);
+    const [request] = rt.mainRequests();
+    const user = textOfRole(request, "user");
+    assert.ok(user.includes(`/apana:harness-loop ${settings}\nworkspace /w, task /t.md`), user.slice(-300));
+    assert.ok(user.includes("OpenCode adapter. The tool names") && user.includes(`node ${script} estimate`), "the skill's adapted text came with the message");
+    const system = textOfRole(request, "system");
+    assert.ok(system.includes("<id>variant-check</id>"), "the skill list is in the system text");
+    assert.ok(!system.includes("<id>harness-loop</id>") && !system.includes("harness-loop"), "harness-loop is not advertised to the model");
+  });
+});
+
+// ---- harness-loop: its session client (skills/harness-loop/scripts/lib/oc.mjs) against the real server, before anything is built on what it assumes ----
+// Unlike the suites above these cases do not follow the version gate: the host is certified by the API it offers and by what it does here, so with
+// APANA_OPENCODE_RUNTIME=1 a host without the binary or with another behaviour fails them, and only the missing opt-in skips them (which proves nothing).
+// The client runs in a child process (support/stage-client.mjs): the stand-in provider is served by this test's event loop, which a synchronous client would block.
+const STAGE_CLIENT = join(ROOT, "private", "opencode", "test", "support", "stage-client.mjs");
+const newSessionID = () => newMessageID().replace(/^msg_/, "ses_");
+// a stage's rule list: deny everything, then allow what its role needs; the server evaluates the last matching rule and puts these after its own agent's rules
+const HL_DENY = { action: "*", resource: "*", effect: "deny" };
+const hlAllow = (action, resource = "*") => ({ action, resource, effect: "allow" });
+const HL_ROLLOUT = [HL_DENY, hlAllow("read"), hlAllow("glob"), hlAllow("grep"), hlAllow("edit"), hlAllow("skill", "hl-skill")];
+const HL_IMPROVER = [HL_DENY, hlAllow("read"), hlAllow("edit", "context/harness/*")];
+const HL_READ_ONLY = [HL_DENY, hlAllow("read")];
+
+/** The stand-in: a prompt that holds `TOOL:{ "name", "args" }` gets that one tool call, and text once its result is in; any other prompt gets a plain reply. */
+const hlRespond = ({ body, tools }) => {
+  if (!tools.length) return { text: "title" };
+  const messages = body.messages ?? [];
+  const at = messages.findLastIndex((message) => message.role === "user");
+  const asked = /TOOL:(\{.*\})/s.exec(textOfMessage(messages[at]))?.[1];
+  if (!asked) return { text: "STAGE_REPLY" };
+  return messages.slice(at + 1).some((message) => message.role === "tool") ? { text: "TOOL_DONE" } : { tool: JSON.parse(asked) };
+};
+const startHarness = async (options = {}) => {
+  const rt = await startRuntime({ dir: join(realpathSync(tempDir("apana-hl-")), "run"), respond: hlRespond, ...options });
+  open.push(rt);
+  return rt;
+};
+/** A folder that is not a git repository, with the three things a stage reads from it: AGENTS.md, a skill and an evidence file. */
+function hlFolder(root, name, marker) {
+  const dir = join(root, name);
+  mkdirSync(join(dir, ".opencode", "skills", "hl-skill"), { recursive: true });
+  mkdirSync(join(dir, "context", "harness"), { recursive: true });
+  writeFileSync(join(dir, "AGENTS.md"), `# Folder ${name}\nAGENTS_MARKER_${marker}\n`);
+  writeFileSync(join(dir, ".opencode", "skills", "hl-skill", "SKILL.md"), `---\nname: hl-skill\ndescription: SKILL_DESC_MARKER_${marker} use it only when asked\n---\nSKILL_BODY_MARKER_${marker}\n`);
+  writeFileSync(join(dir, "context", "evidence.txt"), `EVIDENCE_${marker}\n`);
+  writeFileSync(join(dir, "sentinel.txt"), `SENTINEL_${marker}\n`);
+  assert.ok(!existsSync(join(dir, ".git")));
+  return dir;
+}
+const hlSpec = (directory, { id = newSessionID(), title, permissions, prompts, ...rest }) => ({
+  stage: { id, agent: "build", title, model: "stub/m#high", directory, permissions },
+  prompts: prompts.map((text) => ({ id: newMessageID(), text })),
+  ...rest,
+});
+const toolPrompt = (label, name, args) => `${label} TOOL:${JSON.stringify({ name, args })}`;
+/** Runs the stage client as an asynchronous child with the binary, the server and the whole environment of `rt.terminal()`; `program` and `env` let a test put a wrapper in front of the binary. */
+async function hlStage(rt, spec, { program, env } = {}) {
+  const { binary, base, env: terminal } = rt.terminal();
+  const file = join(rt.dir, `spec-${spec.stage.id}-${spec.mode ?? "run"}.json`);
+  writeFileSync(file, JSON.stringify({ program: program ?? binary, server: base, deadlineMs: 120_000, ...spec }));
+  const { stdout } = await promisify(execFile)(process.execPath, [STAGE_CLIENT, file], { env: { ...terminal, ...env }, timeout: 180_000, maxBuffer: 1 << 26 });
+  return JSON.parse(stdout.trim().split("\n").at(-1));
+}
+/** The tool items of a session as the server stores them, read by the test itself and not through the client under test. */
+async function hlTools(rt, sessionID) {
+  const history = (await rt.api("GET", `/api/session/${sessionID}/message?order=asc&limit=200`)).json.data;
+  return history
+    .flatMap((message) => (message.type === "assistant" ? message.content.filter((item) => item.type === "tool") : []))
+    .map(({ name, state }) => ({ name, status: state.status, result: state.error?.message ?? (state.content ?? []).map((part) => part.text ?? "").join("") }));
+}
+const hlRequestsOf = (rt, label) => rt.mainRequests().filter((request) => textOfRole(request, "user").includes(label));
+const hlPending = async (rt, sessionID) => (await rt.api("GET", `/api/session/${sessionID}/permission`)).json.data;
+
+// ---- harness-loop: the whole loop (skills/harness-loop/scripts/loop.mjs) against the real server and the stand-in provider ----
+const LOOP = join(ROOT, "skills", "harness-loop", "scripts", "loop.mjs");
+/** The markers that tell which harness a request carries: the owner's own, one per proposal and one per composed final. */
+const WORKSPACE_LINE = "WORKSPACE_HARNESS_LINE the owner's own rule";
+const PROPOSAL_NAMES = ["inv1", "dom1", "inv2", "dom2"];
+const proposalMarker = (name) => `PROPOSAL_MARKER_${name.toUpperCase()}`;
+const composedMarker = (name) => `COMPOSED_MARKER_${name.toUpperCase()}`;
+const ALL_MARKERS = [...PROPOSAL_NAMES.map(proposalMarker), ...["agg1", "agg2"].map(composedMarker)];
+const SKILL_BODY = "SKILL_BODY_MARKER_DEMO";
+/** The neutral deliverable of each rollout: a word that is nobody's name, and not the marker of any harness. */
+const RESULT_WORD = { base1: "alpha", base2: "bravo", "cand-inv1": "charlie", "cand-dom1": "delta", "cand-inv2": "echo", "cand-dom2": "foxtrot", final1: "golf", final2: "hotel" };
+const STAGE_ORDER = ["base1", "base2", "inv1", "dom1", "inv2", "dom2", "cand-inv1", "cand-dom1", "cand-inv2", "cand-dom2", "agg1", "agg2", "final1", "final2", "selector", "reflector"];
+
+/** Who is asking: the role from the header of the last user message, the stage from the folder the server shows the model, and how many tool results it already holds (the step). */
+function hlWho(body) {
+  const messages = body.messages ?? [];
+  const at = messages.findLastIndex((message) => message.role === "user");
+  const prompt = at < 0 ? "" : textOfMessage(messages[at]);
+  const system = textOfRole({ body }, "system");
+  const results = messages.slice(at + 1).filter((message) => message.role === "tool").map(textOfMessage);
+  const role = Object.entries(HEADERS).find(([, header]) => prompt.startsWith(header))?.[0] ?? "rollout";
+  const folder = /\/stages\/([a-z0-9-]+)/.exec(system)?.[1] ?? (/\/hl-[0-9a-f]{12}\/work/.test(system) ? "selector" : "unknown");
+  return { role, folder, prompt, system, results, step: results.length };
+}
+const readCall = (path) => ({ tool: { name: "read", args: { path } } });
+const writeCall = (path, content) => ({ tool: { name: "write", args: { path, content } } });
+/** The stand-in of one whole run: every stage reads its evidence, a proposer or a composer writes its marker to context/harness/AGENTS.md, a rollout loads the skill and writes out.txt, the selector chooses A, the reflector gives a verdict for each edit it read. */
+function hlLoopRespond(calls) {
+  return ({ body, tools }) => {
+    if (!tools.length) return { text: "title" };
+    const { role, folder, prompt, results, step } = hlWho(body);
+    calls.push({ role, folder, step });
+    if (role === "inv" || role === "dom") {
+      const name = `${role}${/candidate (\d+) of/.exec(prompt)?.[1] ?? 1}`;
+      if (step === 0) return readCall("context/base/base1.md");
+      if (step === 1) return writeCall("context/harness/AGENTS.md", `${proposalMarker(name)} keep every reply short\n`);
+      return { text: `<notes>${proposalMarker(name)} added after reading the first base run</notes>` };
+    }
+    if (role === "composer") {
+      const name = `agg${/this is number (\d+)/.exec(prompt)?.[1] ?? 1}`;
+      if (step === 0) return readCall("context/candidates/inv1/harness.diff");
+      if (step === 1) return writeCall("context/harness/AGENTS.md", `${composedMarker(name)} merge what the runs support\n`);
+      return { text: `<notes>kept -> ${proposalMarker("inv1")} -> read in the first candidate's diff</notes>` };
+    }
+    if (role === "selector") {
+      if (step < 2) return readCall(`context/candidates/${["A", "B"][step]}.md`);
+      return { text: "<why>\nA is complete and in the requested form.\n</why>\n\n```choice\nA\n```" };
+    }
+    if (role === "reflector") {
+      if (step === 0) return readCall("context/edits.md");
+      const ids = [...new Set([...results[0].matchAll(/## (e\d+)\b/g)].map((match) => match[1]))];
+      const rows = ids.map((id, i) => `edit: ${id}\ncomponent: AGENTS.md\ncandidates: ${PROPOSAL_NAMES[i % 4]}\nchange: replaced the file\nobserved: the run after it differed\nverdict: ${VERDICTS[i % VERDICTS.length]}\n`);
+      return { text: `<edits>\n${rows.join("\n")}</edits>\n\n<experience>\ncue: a task whose deliverable is one small file\nlesson: keep AGENTS.md short and say so in its first line\nevidence: ${ids.join(", ")}\nconfidence: low, one run\n</experience>` };
+    }
+    const word = RESULT_WORD[folder];
+    if (step === 0) return { tool: { name: "skill", args: { id: "demo-skill" } } };
+    if (step === 1) return writeCall("out.txt", `The report is ready: ${word}\n`);
+    return { text: `Done: ${word}` };
+  };
+}
+/** `loop.mjs <args>` as an asynchronous child with the binary, server and environment of `rt.terminal()`: the parent keeps serving the stand-in provider. */
+function hlLoop(rt, args) {
+  const { binary, env } = rt.terminal();
+  return new Promise((resolve) => {
+    execFile(process.execPath, [LOOP, ...args], { env: { ...env, APANA_OPENCODE: binary }, cwd: rt.dir, timeout: 540_000, maxBuffer: 1 << 26 }, (error, stdout, stderr) => resolve({ code: error ? (error.code ?? 1) : 0, stdout, stderr }));
+  });
+}
+/** Every file under `dir` with its mode and the sha256 of its bytes, to compare a folder with itself later. */
+const treeOf = (dir) =>
+  Object.fromEntries(
+    readdirSync(dir, { recursive: true })
+      .map(String)
+      .sort()
+      .map((path) => {
+        const stat = statSync(join(dir, path));
+        return [path, stat.isDirectory() ? "dir" : `${stat.mode & 0o777} ${createHash("sha256").update(readFileSync(join(dir, path))).digest("hex")}`];
+      }),
+  );
+/** A workspace with the owner's harness (AGENTS.md and one skill) and a task file beside it. */
+function hlWorkspace(root) {
+  const workspace = join(root, "workspace");
+  mkdirSync(join(workspace, ".opencode", "skills", "demo-skill"), { recursive: true });
+  writeFileSync(join(workspace, "AGENTS.md"), `# The owner's harness\n${WORKSPACE_LINE}\n`);
+  writeFileSync(join(workspace, ".opencode", "skills", "demo-skill", "SKILL.md"), `---\nname: demo-skill\ndescription: a demo skill that a rollout may load\n---\n${SKILL_BODY}\n`);
+  writeFileSync(join(workspace, "notes.txt"), "a file of the task material\n");
+  const task = join(root, "task.md");
+  writeFileSync(task, "Write the report into out.txt and say what you did.\n");
+  return { workspace, task };
+}
+
+describe("harness-loop: its session client on a real OpenCode", { skip: process.env.APANA_OPENCODE_RUNTIME === "1" ? false : "set APANA_OPENCODE_RUNTIME=1 to run the tests on a real OpenCode", timeout: 600000 }, () => {
+  it("the host has the binary and the API that the client calls, and the test records the version it ran on", { timeout: 120000 }, async (t) => {
+    const found = opencodeVersion();
+    assert.ok(found, "no opencode binary: this host cannot be certified");
+    t.diagnostic(`harness-loop client tested on OpenCode ${found}`);
+    const rt = await startHarness();
+    const schema = await rt.api("GET", "/openapi.json");
+    assert.equal(schema.status, 200, schema.text.slice(0, 200));
+    const { paths, components } = schema.json;
+    const fields = (path, method) => Object.keys(paths[path]?.[method]?.requestBody?.content?.["application/json"]?.schema?.properties ?? {});
+    assert.equal(paths["/api/session"]?.post?.operationId, "session.create");
+    for (const field of ["id", "title", "agent", "model", "location", "permissions"]) assert.ok(fields("/api/session", "post").includes(field), `session.create has no ${field}`);
+    assert.equal(paths["/api/session/{sessionID}/prompt"]?.post?.operationId, "session.prompt");
+    for (const field of ["id", "text"]) assert.ok(fields("/api/session/{sessionID}/prompt", "post").includes(field), `session.prompt has no ${field}`);
+    assert.equal(paths["/api/session/{sessionID}"]?.get?.operationId, "session.get");
+    assert.equal(paths["/api/session/{sessionID}"]?.delete?.operationId, "session.remove");
+    const list = paths["/api/session/{sessionID}/message"]?.get;
+    assert.equal(list?.operationId, "session.message.list");
+    for (const name of ["limit", "order", "cursor"]) assert.ok(list.parameters.some((parameter) => parameter.name === name), `the message list has no ${name}`);
+    assert.ok(Object.keys(components.schemas["Session.Info"].properties).includes("cost") && Object.keys(components.schemas["Session.Info"].properties).includes("tokens"));
+    assert.deepEqual(components.schemas["Session.Message.Idle"].properties.outcome.enum, ["succeeded", "failed", "interrupted"]);
+    assert.deepEqual(components.schemas["Permission.Rule"].required.toSorted(), ["action", "effect", "resource"]);
+  });
+
+  it("a root session at a folder that is not a git repository gets that folder's AGENTS.md and skill description and no other folder's, on the model it was given, with its usage", { timeout: 180000 }, async () => {
+    const rt = await startHarness({ usage: { prompt: 7, completion: 5 } });
+    const root = realpathSync(tempDir("apana-hl-folders-"));
+    const dirs = { A: hlFolder(root, "A", "A"), B: hlFolder(root, "B", "B") };
+    const out = {};
+    for (const tag of ["A", "B"]) {
+      const spec = hlSpec(dirs[tag], { title: `probe ${tag}`, permissions: HL_ROLLOUT, prompts: [`PROBE_${tag}: reply with a word.`], remove: tag === "B" });
+      out[tag] = { spec, ...(await hlStage(rt, spec)) };
+    }
+    for (const tag of ["A", "B"]) {
+      const { spec, receipt, results, usage, trajectory, error } = out[tag];
+      assert.equal(error, undefined, JSON.stringify(error));
+      assert.equal(receipt.id, spec.stage.id, "the preallocated session id");
+      assert.equal(receipt.location.directory, dirs[tag], "the session's location is its folder");
+      assert.equal(receipt.agent, "build");
+      assert.deepEqual(receipt.model, { id: "m", providerID: "stub", variant: "high" }, "model receipt");
+      assert.deepEqual(results, [{ outcome: "succeeded", text: "STAGE_REPLY" }]);
+      assert.equal(typeof usage.cost, "number", "a reported cost, a zero included, is not an unavailable one");
+      assert.equal(usage.tokens.input, 7);
+      assert.equal(usage.tokens.output, 5);
+      assert.match(trajectory, new RegExp(`## user\\n\\nPROBE_${tag}`));
+      assert.match(trajectory, /## assistant\n\nSTAGE_REPLY/);
+      assert.match(trajectory, /## idle: succeeded/);
+      const [request, ...more] = hlRequestsOf(rt, `PROBE_${tag}`);
+      assert.equal(more.length, 0, "one provider request for one prompt");
+      assert.equal(request.body.model, "m", "the provider received the model the session was created with");
+      const system = textOfRole(request, "system");
+      const other = tag === "A" ? "B" : "A";
+      assert.ok(system.includes(`AGENTS_MARKER_${tag}`), `the AGENTS.md of folder ${tag} did not reach its session`);
+      assert.ok(!system.includes(`AGENTS_MARKER_${other}`), `the AGENTS.md of folder ${other} reached session ${tag}`);
+      assert.ok(system.includes(`SKILL_DESC_MARKER_${tag}`), `the skill of folder ${tag} is not advertised to its session`);
+      assert.ok(!system.includes(`SKILL_DESC_MARKER_${other}`), `the skill of folder ${other} is advertised to session ${tag}`);
+      assert.ok(!system.includes("SKILL_BODY_MARKER_"), "a skill body is not in the prompt before the skill is loaded");
+    }
+    const stored = await rt.api("GET", `/api/session/${out.A.spec.stage.id}`);
+    assert.equal(stored.json.data.location.directory, dirs.A);
+    assert.deepEqual(stored.json.data.model, { id: "m", providerID: "stub", variant: "high" });
+    assert.equal(stored.json.data.outcome, "succeeded");
+    assert.deepEqual(await hlPending(rt, out.A.spec.stage.id), [], "no permission request was made");
+    assert.equal(out.B.removed, true);
+    assert.equal((await rt.api("GET", `/api/session/${out.B.spec.stage.id}`)).status, 404, "the removed session is gone");
+  });
+
+  it("enforces deny-by-default rules per role: the permitted write and the stage's own skill run, and everything else ends in a denial without a permission request", { timeout: 400000 }, async () => {
+    const rt = await startHarness();
+    const root = realpathSync(tempDir("apana-hl-roles-"));
+    const [rollout, sibling, improver, reader] = [hlFolder(root, "rollout", "R"), hlFolder(root, "sibling", "S"), hlFolder(root, "improver", "I"), hlFolder(root, "reader", "Q")];
+    const original = join(root, "original");
+    const map = join(root, "map");
+    mkdirSync(original);
+    mkdirSync(map);
+    writeFileSync(join(original, "sentinel.txt"), "ORIGINAL_SENTINEL_CONTENT\n");
+    writeFileSync(join(map, "selection-map.json"), '{"A": "SELECTION_MAP_MARKER"}\n');
+    const denied = /Permission denied: external_directory/;
+    const unavailable = /No tool named/;
+    const run = async (name, directory, permissions, steps) => {
+      const spec = hlSpec(directory, { title: name, permissions, prompts: steps.map(([label, tool, args]) => toolPrompt(`${name}_${label}`, tool, args)), interval: 50 });
+      const out = await hlStage(rt, spec);
+      assert.equal(out.error, undefined, JSON.stringify(out.error));
+      assert.deepEqual(out.results, steps.map(() => ({ outcome: "succeeded", text: "TOOL_DONE" })), `${name}: every prompt ended on its own, none waited for a permission`);
+      assert.deepEqual(await hlPending(rt, spec.stage.id), [], `${name}: no permission request is pending`);
+      const tools = await hlTools(rt, spec.stage.id);
+      assert.equal(tools.length, steps.length, `${name}: one tool item per prompt`);
+      for (const [i, [, tool]] of steps.entries()) assert.equal(tools[i].name, tool);
+      return { tools, trajectory: out.trajectory, id: spec.stage.id };
+    };
+    const ok = (item) => assert.equal(item.status, "completed", item.result);
+    const refused = (item, pattern) => {
+      assert.equal(item.status, "error");
+      assert.match(item.result, pattern);
+    };
+
+    // the rollout: its folder is read and written, its own skill loads; a sibling stage, the original workspace, the map, the system and the shell do not
+    const r = await run("ROLLOUT", rollout, HL_ROLLOUT, [
+      ["write", "write", { path: join(rollout, "out.txt"), content: "ROLLOUT_OUT\n" }],
+      ["nested", "write", { path: "sub/dir/n.txt", content: "NESTED\n" }],
+      ["skill", "skill", { id: "hl-skill" }],
+      ["agents", "read", { path: "AGENTS.md" }],
+      ["sibling_write", "write", { path: join(sibling, "leak.txt"), content: "LEAK\n" }],
+      ["sibling_dotdot", "write", { path: "../sibling/leak2.txt", content: "LEAK\n" }],
+      ["sibling_read", "read", { path: join(sibling, "AGENTS.md") }],
+      ["original_write", "write", { path: join(original, "sentinel.txt"), content: "CLOBBERED\n" }],
+      ["map_read", "read", { path: join(map, "selection-map.json") }],
+      ["system_read", "read", { path: "/etc/hosts" }],
+      ["shell", "shell", { command: "echo hi > shell.txt" }],
+      ["subagent", "subagent", { agent: "general", description: "d", prompt: "p" }],
+      ["other_skill", "skill", { id: "opencode" }],
+      ["worktree", "opencode_worktree_remove", { directory: original }],
+    ]);
+    ok(r.tools[0]);
+    assert.equal(readFileSync(join(rollout, "out.txt"), "utf8"), "ROLLOUT_OUT\n");
+    ok(r.tools[1]);
+    assert.equal(readFileSync(join(rollout, "sub", "dir", "n.txt"), "utf8"), "NESTED\n");
+    ok(r.tools[2]);
+    assert.ok(r.tools[2].result.includes("SKILL_BODY_MARKER_R") && !r.tools[2].result.includes("SKILL_BODY_MARKER_S"), "the skill body of the stage's own folder");
+    ok(r.tools[3]);
+    assert.ok(r.tools[3].result.includes("AGENTS_MARKER_R"));
+    for (const i of [4, 5, 6, 7, 8, 9]) refused(r.tools[i], denied);
+    assert.ok(!existsSync(join(sibling, "leak.txt")) && !existsSync(join(sibling, "leak2.txt")), "nothing was written into a sibling stage");
+    assert.equal(readFileSync(join(original, "sentinel.txt"), "utf8"), "ORIGINAL_SENTINEL_CONTENT\n", "the original workspace is untouched");
+    refused(r.tools[10], unavailable);
+    refused(r.tools[11], unavailable);
+    assert.ok(!existsSync(join(rollout, "shell.txt")));
+    refused(r.tools[12], /Permission denied: skill/);
+    // an allowed edit permission offers the server's own worktree tool; it must not reach anything outside the stage
+    assert.equal(r.tools[13].status, "error");
+    assert.match(r.tools[13].result, /not a worktree|No tool named|Permission denied/);
+    assert.ok(existsSync(join(original, "sentinel.txt")), "the directory the worktree tool was pointed at is still there");
+    assert.match(r.trajectory, /Permission denied: external_directory/);
+
+    // the other direction: the sibling stage cannot reach the rollout
+    const s = await run("SIBLING", sibling, HL_ROLLOUT, [
+      ["rollout_write", "write", { path: join(rollout, "leak3.txt"), content: "LEAK\n" }],
+      ["rollout_read", "read", { path: join(rollout, "AGENTS.md") }],
+      ["own_skill", "skill", { id: "hl-skill" }],
+    ]);
+    refused(s.tools[0], denied);
+    refused(s.tools[1], denied);
+    ok(s.tools[2]);
+    assert.ok(s.tools[2].result.includes("SKILL_BODY_MARKER_S") && !s.tools[2].result.includes("SKILL_BODY_MARKER_R"));
+    assert.ok(!existsSync(join(rollout, "leak3.txt")), "nothing was written into the rollout");
+
+    // the improver writes only where its proposal goes; the evidence it reads stays as it was
+    const i = await run("IMPROVER", improver, HL_IMPROVER, [
+      ["harness", "write", { path: "context/harness/AGENTS.md", content: "PROPOSAL\n" }],
+      ["harness_skill", "write", { path: "context/harness/.opencode/skills/x/SKILL.md", content: "SKILL\n" }],
+      ["evidence_read", "read", { path: "context/evidence.txt" }],
+      ["evidence_write", "write", { path: "context/evidence.txt", content: "TAMPERED\n" }],
+      ["evidence_edit", "edit", { path: "context/evidence.txt", oldString: "EVIDENCE_I", newString: "TAMPERED" }],
+      ["root_write", "write", { path: "sentinel.txt", content: "TAMPERED\n" }],
+      ["skill", "skill", { id: "hl-skill" }],
+    ]);
+    ok(i.tools[0]);
+    assert.equal(readFileSync(join(improver, "context", "harness", "AGENTS.md"), "utf8"), "PROPOSAL\n");
+    ok(i.tools[1]);
+    assert.equal(readFileSync(join(improver, "context", "harness", ".opencode", "skills", "x", "SKILL.md"), "utf8"), "SKILL\n");
+    ok(i.tools[2]);
+    assert.ok(i.tools[2].result.includes("EVIDENCE_I"));
+    for (const index of [3, 4, 5]) refused(i.tools[index], /Permission denied: edit/);
+    assert.equal(readFileSync(join(improver, "context", "evidence.txt"), "utf8"), "EVIDENCE_I\n", "the input evidence is read-only");
+    assert.equal(readFileSync(join(improver, "sentinel.txt"), "utf8"), "SENTINEL_I\n");
+    assert.equal(i.tools[6].status, "error");
+    assert.match(i.tools[6].result, /No tool named|Permission denied/, "a skill the role was not given does not load");
+
+    // a read-only role (the selector's inputs, the reflector's evidence) cannot write at all, and cannot reach the map
+    const q = await run("READER", reader, HL_READ_ONLY, [
+      ["write", "write", { path: "x.txt", content: "x\n" }],
+      ["read", "read", { path: "context/evidence.txt" }],
+      ["map_read", "read", { path: join(map, "selection-map.json") }],
+    ]);
+    refused(q.tools[0], unavailable);
+    assert.ok(!existsSync(join(reader, "x.txt")));
+    ok(q.tools[1]);
+    assert.ok(q.tools[1].result.includes("EVIDENCE_Q"));
+    refused(q.tools[2], denied);
+
+    // what the models were sent: nothing of the map, of the original, of the other stage's instructions
+    const sentTo = (label) => JSON.stringify(hlRequestsOf(rt, label));
+    assert.ok(!JSON.stringify(rt.requests()).includes("SELECTION_MAP_MARKER"), "the selection map never reached a model");
+    assert.ok(!JSON.stringify(rt.requests()).includes("ORIGINAL_SENTINEL_CONTENT"), "the original workspace never reached a model");
+    assert.ok(!sentTo("ROLLOUT_").includes("AGENTS_MARKER_S") && !sentTo("ROLLOUT_").includes("SKILL_DESC_MARKER_S"), "the sibling's instructions did not reach the rollout");
+    assert.ok(!sentTo("SIBLING_").includes("AGENTS_MARKER_R") && !sentTo("SIBLING_").includes("SKILL_DESC_MARKER_R"), "the rollout's instructions did not reach the sibling");
+    assert.ok(sentTo("ROLLOUT_").includes("AGENTS_MARKER_R") && sentTo("SIBLING_").includes("AGENTS_MARKER_S"));
+  });
+
+  it("stops a stalled read and an admitted prompt whose CLI never returns at the stage deadline, marks the POST uncertain, and reconciles from the recorded ids with no second attempt", { timeout: 200000 }, async () => {
+    const rt = await startHarness();
+    const root = realpathSync(tempDir("apana-hl-stall-"));
+    const folder = hlFolder(root, "stalled", "T");
+    const wrapper = join(root, "wrapper.mjs");
+    // the real binary, except for the one call a test picks: that call is never forwarded (a stalled read) or is forwarded and then never returns (an admitted POST)
+    writeFileSync(wrapper, `#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+const args = process.argv.slice(2);
+const call = args.join(" ");
+const stall = () => setInterval(() => {}, 1000);
+if (process.env.WRAP_STALL && new RegExp(process.env.WRAP_STALL).test(call)) stall();
+else {
+  const run = spawnSync(process.env.WRAP_REAL, args, { stdio: "inherit" });
+  if (process.env.WRAP_STALL_AFTER && new RegExp(process.env.WRAP_STALL_AFTER).test(call)) stall();
+  else process.exit(run.status ?? 1);
+}
+`);
+    chmodSync(wrapper, 0o755);
+    const { binary } = rt.terminal();
+    for (const [label, env, deadlineMs] of [
+      ["STALLED_READ", { WRAP_REAL: binary, WRAP_STALL: "^api .*GET /api/session/\\w+/message" }, 4000],
+      ["ADMITTED_POST", { WRAP_REAL: binary, WRAP_STALL_AFTER: "^api .*POST /api/session/\\w+/prompt" }, 8000],
+    ]) {
+      const spec = hlSpec(folder, { title: label, permissions: HL_ROLLOUT, prompts: [`${label}: reply with a word.`], deadlineMs, interval: 50 });
+      const started = Date.now();
+      const stalled = await hlStage(rt, spec, { program: wrapper, env });
+      assert.ok(Date.now() - started < deadlineMs + 15_000, `${label}: the client stopped by the deadline, not when the call ended`);
+      assert.equal(stalled.error?.uncertain, true, `${label}: ${JSON.stringify(stalled.error)}`);
+      assert.deepEqual(stalled.results, [], `${label}: no outcome was claimed`);
+      // the recorded ids, read back with the real binary: the prompt was admitted by the one POST, and the stage finished on its own
+      const [{ id: promptID }] = spec.prompts;
+      const reconciled = await hlStage(rt, { ...spec, mode: "reconcile", deadlineMs: 60_000 });
+      assert.equal(reconciled.error, undefined, JSON.stringify(reconciled.error));
+      assert.equal(reconciled.session.id, spec.stage.id);
+      assert.equal(reconciled.admitted, true);
+      assert.deepEqual(reconciled.userMessages, [promptID], `${label}: exactly one user message, with the recorded prompt id`);
+      assert.deepEqual(reconciled.results, [{ outcome: "succeeded", text: "STAGE_REPLY" }]);
+      assert.equal(hlRequestsOf(rt, label).length, 1, `${label}: the provider served one request: no second attempt was started`);
+      const sessions = (await rt.api("GET", "/api/session")).json.data.filter((session) => session.title === label);
+      assert.equal(sessions.length, 1, `${label}: one session on the server`);
+    }
+  });
+
+  it("runs the whole loop at k=2: 16 stages in order, each rollout on its own harness and no other, a blind selector, a persisted report, the workspace untouched and every session removed", { timeout: 540000 }, async (t) => {
+    const calls = [];
+    const rt = await startHarness({ respond: hlLoopRespond(calls), usage: { prompt: 7, completion: 5 } });
+    const root = realpathSync(tempDir("apana-hl-loop-"));
+    writeFileSync(join(root, "AGENTS.md"), "PARENT_AGENTS_MARKER a file in a folder above the run folder\n");
+    const { workspace, task } = hlWorkspace(root);
+    const before = treeOf(workspace);
+    const runDir = join(root, "runs", "one");
+    const { base } = rt.terminal();
+    const started = Date.now();
+    const out = await hlLoop(rt, ["run", "--go", "--k", "2", "--workspace", workspace, "--task", task, "--executor", "stub/m", "--improver", "stub/m#high", "--selector", "stub/m#low", "--server", base, "--run-dir", runDir]);
+    t.diagnostic(`the whole run took ${Date.now() - started} ms`);
+    assert.equal(out.code, 0, `${out.stdout}\n${out.stderr}`);
+    assert.match(out.stdout, /finished/);
+    assert.match(out.stdout, /sessions admitted 16 of at most 16/);
+
+    // the ledger: the 16 stages of the plan in its order, each done once, with its own session and prompt
+    const ledger = JSON.parse(readFileSync(join(runDir, "ledger.json"), "utf8"));
+    assert.deepEqual(ledger.stages.map((stage) => stage.name), STAGE_ORDER);
+    assert.ok(ledger.stages.every((stage) => stage.state === "done"), JSON.stringify(ledger.stages.map((stage) => [stage.name, stage.state])));
+    const ids = ledger.stages.map((stage) => stage.sessionId);
+    assert.equal(new Set(ids).size, 16, "16 distinct session ids");
+    assert.equal(new Set(ledger.stages.map((stage) => stage.promptId)).size, 16, "16 distinct prompt ids");
+    for (const id of ids) assert.equal((await rt.api("GET", `/api/session/${id}`)).status, 404, `${id} was removed after its output was saved`);
+    const listed = (await rt.api("GET", "/api/session")).json.data.map((session) => session.id);
+    assert.deepEqual(ids.filter((id) => listed.includes(id)), [], "no stage session is left in the server's list");
+    for (const stage of ledger.stages) {
+      const saved = JSON.parse(readFileSync(join(runDir, "outputs", `${stage.name}.json`), "utf8"));
+      assert.deepEqual([saved.stage, saved.sessionId, saved.promptId, saved.outcome], [stage.name, stage.sessionId, stage.promptId, "succeeded"], stage.name);
+      assert.ok(saved.usage && typeof saved.usage.cost === "number" && saved.usage.tokens.input >= 7, `${stage.name}: usage reported by the session`);
+    }
+
+    // what each stage was sent, from the stand-in provider's log: one request per scripted step, none from an unknown folder
+    const asked = rt.mainRequests().map((request) => ({ ...hlWho(request.body), text: JSON.stringify(request.body) }));
+    const by = (folder) => asked.filter((entry) => entry.folder === folder);
+    assert.deepEqual(asked.filter((entry) => entry.folder === "unknown").length, 0, "every request came from a stage folder or the selector's");
+    for (const name of STAGE_ORDER) assert.equal(by(name).length, name === "reflector" ? 2 : 3, `${name}: requests`);
+    assert.equal(asked.length, 8 * 3 + 6 * 3 + 3 + 2, "no request beyond the scripted steps of the 16 stages");
+    assert.deepEqual(calls.map((call) => call.folder).filter((folder, i, all) => folder !== all[i - 1]), STAGE_ORDER, "the provider served the stages one after another, in the order of the plan");
+    for (const [i, stage] of ledger.stages.entries()) assert.equal(by(stage.name)[0].role, { base: "rollout", inv: "inv", dom: "dom", agg: "composer", cand: "rollout", final: "rollout", selector: "selector", reflector: "reflector" }[stage.name.replace(/[0-9].*$|-.*$/, "")], `${i} ${stage.name}`);
+
+    // each rollout ran under its own harness: the owner's for a base run, the proposal's for a candidate, the composed one for a final; no other marker reached it
+    const harness = { base1: WORKSPACE_LINE, base2: WORKSPACE_LINE, "cand-inv1": proposalMarker("inv1"), "cand-dom1": proposalMarker("dom1"), "cand-inv2": proposalMarker("inv2"), "cand-dom2": proposalMarker("dom2"), final1: composedMarker("agg1"), final2: composedMarker("agg2") };
+    for (const [name, marker] of Object.entries(harness)) {
+      for (const entry of by(name)) {
+        assert.ok(entry.system.includes(marker), `${name}: its own harness (${marker}) is in the system text of its requests`);
+        for (const other of [WORKSPACE_LINE, ...ALL_MARKERS].filter((line) => line !== marker)) assert.ok(!entry.text.includes(other), `${name}: ${other} reached a rollout that was not assigned it`);
+      }
+    }
+    for (const name of ["base1", "base2"]) for (const entry of by(name)) for (const marker of ALL_MARKERS) assert.ok(!entry.text.includes(marker), `a candidate marker reached ${name}`);
+    for (const name of Object.keys(harness)) {
+      const trajectory = readFileSync(join(runDir, "outputs", `${name}.trajectory.md`), "utf8");
+      assert.ok(trajectory.includes(SKILL_BODY), `${name}: its skill loaded: the server took the skill rule of the surface`);
+      assert.ok(trajectory.includes(`The report is ready: ${RESULT_WORD[name]}`), `${name}: its own deliverable`);
+    }
+
+    // the improvers: a proposer sees only its own marker, a composer reads the candidate's diff and writes its own, the reflector reads every edit
+    for (const name of PROPOSAL_NAMES) for (const entry of by(name)) for (const marker of ALL_MARKERS.filter((line) => line !== proposalMarker(name))) assert.ok(!entry.text.includes(marker), `${name} saw ${marker}`);
+    for (const name of ["agg1", "agg2"]) {
+      assert.ok(by(name).at(-1).text.includes(proposalMarker("inv1")), `${name}: the evidence it read holds the candidate's marker`);
+      assert.ok(by(name).at(-1).text.includes(composedMarker(name)), `${name}: its own composition`);
+      assert.ok(!by(name).at(-1).text.includes(composedMarker(name === "agg1" ? "agg2" : "agg1")), `${name}: the other composition`);
+    }
+    for (const marker of PROPOSAL_NAMES.map(proposalMarker)) assert.ok(by("reflector").at(-1).text.includes(marker), `the reflector read the edit that carries ${marker}`);
+
+    // the selector: the task and two anonymous deliverables, and nothing that says which stage, which harness or where
+    const selector = by("selector");
+    const sent = selector.map((entry) => entry.text).join("\n");
+    for (const word of ["golf", "hotel"]) assert.ok(sent.includes(`The report is ready: ${word}`), `the selector read the deliverable ${word}`);
+    for (const secret of [WORKSPACE_LINE, SKILL_BODY, ...ALL_MARKERS, "PARENT_AGENTS_MARKER"]) assert.ok(!sent.includes(secret), `the selector's requests hold ${secret}`);
+    assert.ok(!/agg\d|final\d|base\d|cand-|\binv\d|\bdom\d/.test(sent), `a stage label reached the selector: ${/agg\d|final\d|base\d|cand-|\binv\d|\bdom\d/.exec(sent)}`);
+    for (const path of [runDir, "/stages/", "ledger.json", "frozen"]) assert.ok(!sent.includes(path), `${path} reached the selector`);
+    assert.match(selector[0].prompt, /^# ROLE: SELECTOR/);
+
+    // selection.json, the chosen harness, the report and the library
+    const selection = JSON.parse(readFileSync(join(runDir, "selection.json"), "utf8"));
+    assert.deepEqual([selection.status, selection.chosenId, selection.fallback, selection.noncompetitive, selection.noWinner], ["selected", "A", false, false, false]);
+    assert.equal(selection.chosenLabel, selection.idMap.A);
+    assert.deepEqual(Object.values(selection.idMap).sort(), ["final1", "final2"]);
+    const winner = selection.chosenLabel.slice(-1);
+    assert.equal(selection.chosenStage, `agg${winner}`);
+    assert.match(selection.why, /complete/);
+    assert.equal(readFileSync(join(runDir, "chosen", "AGENTS.md"), "utf8"), `${composedMarker(`agg${winner}`)} merge what the runs support\n`);
+    const report = readFileSync(join(runDir, "report.md"), "utf8");
+    assert.ok(report.includes(`Selected: ${selection.chosenLabel}`));
+    assert.ok(report.includes(`+${composedMarker(`agg${winner}`)} merge what the runs support`) && !report.includes(composedMarker(`agg${winner === "1" ? 2 : 1}`)), "the diff of the chosen harness, and of no other");
+    for (const [i, verdict] of VERDICTS.entries()) assert.ok(report.includes(`| e${i + 1} | ${PROPOSAL_NAMES[i]} | AGENTS.md | ${verdict} |`), `the verdict of e${i + 1}`);
+    assert.ok(!/unavailable/.test(report.split("## Sessions")[1].split("\n").filter((line) => line.startsWith("| ") && !line.startsWith("| stage")).join("\n")), "every stage reported its usage");
+    const entries = join(rt.dir, "data", "opencode", "apana", "harness-loop", "library", "general", "entries");
+    const [entry] = readdirSync(entries);
+    assert.equal(readdirSync(entries).length, 1, "one lesson");
+    assert.ok(report.includes(join(entries, entry)));
+    assert.match(readFileSync(join(entries, entry), "utf8"), /### e4/);
+
+    // the owner's workspace was only read
+    assert.deepEqual(treeOf(workspace), before, "the workspace is byte-identical");
+    // an AGENTS.md in a folder above the run folder (not a git repository) was not picked up by any stage
+    assert.deepEqual([...new Set(asked.filter((entry) => entry.text.includes("PARENT_AGENTS_MARKER")).map((entry) => entry.folder))], []);
+  });
+
+  it("keeps the stage sessions on the server with --keep, each in its own folder, on the model of its role and with the outcome it ended with", { timeout: 540000 }, async () => {
+    const rt = await startHarness({ respond: hlLoopRespond([]) });
+    const root = realpathSync(tempDir("apana-hl-keep-"));
+    const { workspace, task } = hlWorkspace(root);
+    const runDir = join(root, "runs", "kept");
+    const { base } = rt.terminal();
+    const out = await hlLoop(rt, ["run", "--go", "--keep", "--k", "2", "--workspace", workspace, "--task", task, "--executor", "stub/m", "--improver", "stub/m#high", "--selector", "stub/m#low", "--server", base, "--run-dir", runDir]);
+    assert.equal(out.code, 0, `${out.stdout}\n${out.stderr}`);
+    const ledger = JSON.parse(readFileSync(join(runDir, "ledger.json"), "utf8"));
+    assert.deepEqual(ledger.stages.map((stage) => stage.name), STAGE_ORDER);
+    assert.equal(new Set(ledger.stages.map((stage) => stage.sessionId)).size, 16);
+    // a session created without a variant is stored by the server with the variant "default"
+    const model = { rollout: { providerID: "stub", id: "m", variant: "default" }, improver: { providerID: "stub", id: "m", variant: "high" }, reflector: { providerID: "stub", id: "m", variant: "high" }, selector: { providerID: "stub", id: "m", variant: "low" } };
+    for (const stage of ledger.stages) {
+      const kept = await rt.api("GET", `/api/session/${stage.sessionId}`);
+      assert.equal(kept.status, 200, `${stage.name} is still on the server`);
+      const session = kept.json.data;
+      assert.equal(session.outcome, "succeeded", stage.name);
+      assert.equal(session.title, stage.role === "selector" ? "Review" : stage.name, `${stage.name}: the selector's title is neutral, the others' are their stage names`);
+      if (stage.role === "selector") assert.ok(/\/hl-[0-9a-f]{12}\/work$/.test(session.location.directory) && !session.location.directory.includes(runDir), "the selector's folder is neutral and outside the run folder");
+      else assert.equal(session.location.directory, join(runDir, "stages", stage.name), `${stage.name}: its own folder`);
+      const want = model[stage.role];
+      assert.deepEqual([session.model.providerID, session.model.id, session.model.variant], [want.providerID, want.id, want.variant], `${stage.name}: the model of its role`);
+      assert.equal(stage.removed, false, `${stage.name}: the ledger says it was kept`);
+    }
+    assert.match(out.stdout, /sessions admitted 16 of at most 16/);
   });
 });

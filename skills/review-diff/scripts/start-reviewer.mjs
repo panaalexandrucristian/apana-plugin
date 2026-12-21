@@ -146,10 +146,14 @@ export function parseModel(ref) {
   return { providerID: match[1], id: match[2], ...(match[3] ? { variant: match[3] } : {}) };
 }
 
-/** `route` is the program, or `{ program, server }` when the wave must reach one explicit server (its password stays in the environment, never in an argument). */
-function api(route, method, path, body) {
-  const { program, server } = typeof route === "string" ? { program: route } : route;
-  const run = spawnSync(program, ["api", ...(server ? ["--server", server] : []), method, path, ...(body === undefined ? [] : ["-d", JSON.stringify(body)])], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+/**
+ * `route` is the program, or `{ program, server }` when the wave must reach one explicit server (its password stays in the environment, never in an argument).
+ * A route may also set `timeout` (milliseconds, finite: a call that outlasts it is killed and refused as uncertain, like any call that gives no answer) and
+ * `raw` (return the whole answer, `{ data, cursor }`, instead of its `data`). Neither is set by the callers that predate them.
+ */
+export function api(route, method, path, body) {
+  const { program, server, timeout, raw } = typeof route === "string" ? { program: route } : route;
+  const run = spawnSync(program, ["api", ...(server ? ["--server", server] : []), method, path, ...(body === undefined ? [] : ["-d", JSON.stringify(body)])], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...(timeout ? { timeout } : {}) });
   if (run.error?.code === "ENOENT") refuse(`${program} not found on PATH`, false);
   if (run.error?.code === "E2BIG") refuse("the brief is longer than one argument may be on this system; ask the owner before starting the reviewer with the subagent tool, which puts the brief in this conversation", false);
   if (run.error) refuse(`${program} api ${method} ${path}: ${run.error.message}`, true);
@@ -159,7 +163,8 @@ function api(route, method, path, body) {
   }
   if (!run.stdout.trim()) return null;
   try {
-    return JSON.parse(run.stdout).data ?? null;
+    const answer = JSON.parse(run.stdout);
+    return raw ? answer : (answer.data ?? null);
   } catch {
     return refuse(`${program} api ${method} ${path} did not answer with JSON`, true);
   }
