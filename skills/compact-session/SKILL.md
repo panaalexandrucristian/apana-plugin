@@ -17,7 +17,7 @@ Replace the active session's context with a verified, deterministic compact tran
 
 ## This turn
 
-Check this skill's **current expanded prompt** for the bridge's appended `compact-session-native-ready` confirmation. A reference to that text in old history is not confirmation. The `Stop` hook is declared in this skill's frontmatter, like `jev-decision-loop`; `once: true` makes it a one-shot request, not an automatic compaction on every later turn. A minimal native module is still required to install replacement messages: classic command hooks alone cannot do that.
+Check this skill's **current expanded prompt** for the bridge's appended `compact-session-native-ready` confirmation. A reference to that text in old history is not confirmation. The `Stop` hook is declared in this skill's frontmatter; `once: true` makes it a one-shot request, not an automatic compaction on every later turn. A minimal native module is still required to install replacement messages: classic command hooks alone cannot do that.
 
 - If present, reply briefly that compaction is pending, then **finish this turn without calling tools**. Do not say compaction has succeeded yet. The native hook runs at `turn.complete` and reports the actual result afterward.
 - If absent, report that the native handler is unavailable and context has not been replaced. This skill requires the Apana function-hook module and a Claude Code build supporting custom `session.compact` results. Do not emulate the operation with shell commands.

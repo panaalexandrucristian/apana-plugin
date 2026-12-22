@@ -8,9 +8,9 @@
   "plugins": [
     {
       "name": "apana",
-      "version": "0.53.0",
+      "version": "0.54.0",
       "source": "./",
-      "description": "Commands, skills and hooks that do not need the jev plugin: explica-optiuni, compact-handoff, compact-session, class-graph, logic-test-debug, explica-clar, Android helpers, claude-auto, claude-openai, claude-copilot, legacy claude-scope uninstall and jev-decision-loop (Jev over its direct API, the user's own key).",
+      "description": "Commands, skills and hooks that do not need the jev plugin: explica-optiuni, compact-handoff, compact-session, class-graph, logic-test-debug, explica-clar, Android helpers (android-navigate calls Jev over its direct API with the user's own key), claude-auto and legacy claude-scope uninstall.",
       "category": "productivity"
     }
   ]

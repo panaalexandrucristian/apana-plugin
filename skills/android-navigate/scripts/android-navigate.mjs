@@ -314,7 +314,7 @@ export async function main(args, {
       stdout(usage);
       return 0;
     }
-    // Unlike the decision-loop CLI, the navigator uses Keychain only.
+    // The navigator takes its key from the Keychain only.
     provider = resolveProvider({ JEV_PROVIDER: env.JEV_PROVIDER, JEV_MODEL: env.JEV_MODEL }, readKeychain);
   } catch (error) {
     stderr(error.message);

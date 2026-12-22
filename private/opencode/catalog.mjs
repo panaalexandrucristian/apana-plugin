@@ -10,14 +10,13 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** Skills that run in OpenCode. A new directory under skills/ must be added here or to CLAUDE_ONLY_SKILLS (a test enforces it). */
 export const OPENCODE_SKILLS = Object.freeze([
   "android-emulator-tuning", "android-navigate", "android-ui-step", "class-graph", "compact-handoff", "compact-session",
-  "explica-clar", "harness-loop", "install-opencode-auto", "install-opencode-plugin", "jev-decision-loop", "logic-test-debug", "make-plan", "opencode-claude-mem", "opencode-claude-rules", "opencode-plugin-skills-sync", "opencode-rust-read", "opencode-setup", "opencode-shell-guard", "opencode-tool-mask",
+  "explica-clar", "install-opencode-auto", "install-opencode-plugin", "logic-test-debug", "make-plan", "opencode-claude-mem", "opencode-claude-rules", "opencode-plugin-skills-sync", "opencode-rust-read", "opencode-setup", "opencode-shell-guard", "opencode-tool-mask",
   "openrouter-connector", "pr-convention-check", "raspuns-50", "review-diff", "review-plan", "uninstall-opencode-auto", "variant-check", "write-evals",
 ]);
 
 /** Skills that manage Claude Code itself (launchers, wrappers, its transcripts and sessions). They are never registered here. */
 export const CLAUDE_ONLY_SKILLS = Object.freeze([
-  "claude-copilot", "claude-openai", "install-claude-auto", "uninstall-claude-auto", "uninstall-claude-copilot",
-  "uninstall-claude-openai", "uninstall-claude-scope", "update-sessions",
+  "install-claude-auto", "uninstall-claude-auto", "uninstall-claude-scope", "update-sessions",
 ]);
 
 /** The skill whose own adapter (private/logic-test-debug/opencode.mjs) registers it and delivers its directive. */
@@ -86,13 +85,6 @@ const SPECIAL = {
     "the settings line of `$ARGUMENTS` already gives it in that form. In `## Collection source` of `00-request.md`, write",
     "`Platform: opencode` instead of `Platform: claude-code`, and write the value of `$OPENCODE_SESSION_ID` (`printenv OPENCODE_SESSION_ID`),",
     "not the variable's name.",
-  ].join(" "),
-  "jev-decision-loop": [
-    "The Apana adapter enforces this mode, not frontmatter hooks: every direct tool call needs a fresh `GO` from `jev.mjs`",
-    "(one `GO`, one call), and the end of a turn is checked once. It starts with the command `/apana:jev-decision-loop`, an",
-    "`@jev-decision-loop` mention, or when you load this skill because the user asked for it. Code Mode (`execute`) is refused",
-    "while it is on: use the direct tools. `jev.mjs --off` ends the mode.",
-    "Run `jev.mjs` with the `shell` tool, as one command.",
   ].join(" "),
 };
 

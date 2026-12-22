@@ -29,12 +29,6 @@ jobs:
         run: npm run test:opencode-auto
       - name: Legacy scope launcher uninstall
         run: npm run test:claude-scope
-      # Offline bridge tests; the real proxy lifecycle case skips when CLIProxyAPI is not installed.
-      - name: subscription bridge (offline Python suite)
-        run: npm run test:claude-openai
-      # Copilot bridge uses only offline fixtures: no native download, login or inference.
-      - name: Copilot bridge (offline Python suite)
-        run: npm run test:claude-copilot
       # Throw-away homes only: job files for all three systems, no launchctl, systemctl or schtasks.
       - name: OpenCode plugin skills sync (offline Python suite)
         run: npm run test:opencode-plugin-skills-sync

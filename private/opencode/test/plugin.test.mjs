@@ -15,8 +15,8 @@ describe("setup", () => {
     const fake = fakeCtx();
     await setupApana(fake.ctx, envFor());
     assert.deepEqual(fake.order, [
-      "session.hook:prompt", "session.hook:context", "tool.hook:execute.before", "tool.hook:execute.after",
-      "session.hook:experimental.idle", "session.hook:compaction", "skill.transform", "command.transform",
+      "session.hook:prompt", "session.hook:context", "tool.hook:execute.before", "session.hook:compaction",
+      "skill.transform", "command.transform",
     ]);
   });
   it("adds the skills of the catalog except the one whose own adapter registers it, and a command for each registered skill", async () => {
@@ -36,7 +36,7 @@ describe("setup", () => {
   it("does not register removed skills or their commands", async () => {
     const fake = fakeCtx();
     await setupApana(fake.ctx, envFor());
-    for (const id of ["assess-complexity", "code-rag", "code-rag-setup", "harness2", "improve-skill", "scope"]) {
+    for (const id of ["assess-complexity", "claude-copilot", "claude-openai", "code-rag", "code-rag-setup", "harness-loop", "harness2", "improve-skill", "jev-decision-loop", "scope", "uninstall-claude-copilot", "uninstall-claude-openai"]) {
       assert.ok(!fake.registry.has(id), id);
       assert.ok(!command(fake, `apana:${id}`), id);
     }
@@ -63,8 +63,8 @@ describe("setup", () => {
 
 describe("a setup that fails leaves nothing registered", () => {
   const points = [
-    "session.hook:prompt", "session.hook:context", "tool.hook:execute.before", "tool.hook:execute.after",
-    "session.hook:experimental.idle", "session.hook:compaction", "skill.transform", "command.transform",
+    "session.hook:prompt", "session.hook:context", "tool.hook:execute.before", "session.hook:compaction",
+    "skill.transform", "command.transform",
   ];
   for (const failAt of points) {
     it(`when ${failAt} fails`, async () => {
@@ -76,7 +76,7 @@ describe("a setup that fails leaves nothing registered", () => {
       for (const callbacks of fake.hooks.values()) assert.equal(callbacks.length, 0);
     });
   }
-  for (const path of ["session.hook", "session.get", "session.prompt", "session.compact", "session.context", "session.synthetic", "tool.hook", "skill.transform", "skill.list", "command.transform", "storage.get", "storage.set", "storage.remove"]) {
+  for (const path of ["session.hook", "session.get", "session.prompt", "session.compact", "session.context", "tool.hook", "skill.transform", "skill.list", "command.transform", "storage.get", "storage.set", "storage.remove"]) {
     it(`when OpenCode does not offer ${path}: it is named, and nothing is registered`, async () => {
       const fake = fakeCtx({ missing: [path] });
       await assert.rejects(setupApana(fake.ctx, envFor()), new RegExp(`does not offer ${path.replace(".", "\\.")}`));

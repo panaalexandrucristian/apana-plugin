@@ -9,7 +9,7 @@
     "./tui": "./opencode-tui.js"
   },
   "bin": {
-    "android-navigate": "./skills/jev-decision-loop/scripts/android-navigate.mjs"
+    "android-navigate": "./skills/android-navigate/scripts/android-navigate.mjs"
   },
   "license": "MIT",
   "author": "Alexandru-Cristian Pana",
@@ -23,8 +23,6 @@
   "scripts": {
     "test": "node --test private/*/test/*.mjs skills/*/scripts/test/*.mjs",
     "test:claude-auto": "(cd skills/install-claude-auto/assets && python3 -B -W ignore test_claude_auto.py && python3 -B -W ignore test_managed.py) && (cd skills/install-claude-auto/scripts && python3 -B -W ignore test_setup.py)",
-    "test:claude-openai": "python3 -B -m unittest discover -s skills/claude-openai/scripts -p 'test_*.py'",
-    "test:claude-copilot": "python3 -B -m unittest discover -s skills/claude-copilot/scripts -p 'test_*.py'",
     "test:opencode-plugin-skills-sync": "python3 -B -m unittest discover -s skills/opencode-plugin-skills-sync/scripts -p 'test_*.py'",
     "test:opencode-auto": "node --test private/opencode-auto/test/*.mjs && python3 -B -W ignore skills/install-opencode-auto/scripts/test_setup.py",
     "test:opencode-runtime": "APANA_OPENCODE_RUNTIME=1 node --test --test-timeout=300000 private/opencode/test/runtime.test.mjs private/opencode-auto/test/runtime.test.mjs",

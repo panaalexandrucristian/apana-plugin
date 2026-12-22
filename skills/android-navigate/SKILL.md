@@ -11,7 +11,7 @@ Use the bundled CLI to reach and verify the screen involved in an Android UI tes
 2. **App ready and destination known:** call the shell with `android-navigate` now, even on a retest or screenshot request. Run it from the current screen before choosing taps, capturing anything, or reporting success:
 
    ```sh
-   node "${CLAUDE_PLUGIN_ROOT}/skills/jev-decision-loop/scripts/android-navigate.mjs" --serial emulator-5554 --app com.android.settings --goal 'Show display and font size controls' --expect '{"role":"SeekBar","description":"Font size"}'
+   node "${CLAUDE_PLUGIN_ROOT}/skills/android-navigate/scripts/android-navigate.mjs" --serial emulator-5554 --app com.android.settings --goal 'Show display and font size controls' --expect '{"role":"SeekBar","description":"Font size"}'
    ```
 
    Replace the example serial, package, goal and selector with values for the test. Repeat `--expect` for multiple required elements. Each selector matches exact visible text, description, role or resource ID; omit it when the exact marker is unknown. A link to the destination is not a destination marker.
@@ -21,4 +21,4 @@ Use the bundled CLI to reach and verify the screen involved in an Android UI tes
 
 For a before/after test, navigate and capture the baseline while its build is still installed. After switching builds, run the same destination check again and save the two captures separately.
 
-The CLI requires Node 22+, `adb`, `android` and a Jev provider key in macOS Keychain. A missing-key report includes the registration command. This CLI is standalone; loading it does not start `jev-decision-loop`. Keep credentials and data-changing actions out of the navigation goal.
+The CLI requires Node 22+, `adb`, `android` and a Jev provider key in macOS Keychain. A missing-key report includes the registration command. Keep credentials and data-changing actions out of the navigation goal.

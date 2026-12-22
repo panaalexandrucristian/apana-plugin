@@ -7,7 +7,7 @@ import { createCompaction } from "./compaction.mjs";
 import { adapterEnv, createModes } from "./modes.mjs";
 
 const REQUIRED = [
-  "session.hook", "session.get", "session.prompt", "session.compact", "session.context", "session.synthetic", "tool.hook",
+  "session.hook", "session.get", "session.prompt", "session.compact", "session.context", "tool.hook",
   "skill.transform", "skill.list", "command.transform", "storage.get", "storage.set", "storage.remove",
 ];
 const SHORT = 160;
@@ -59,8 +59,6 @@ export async function setupApana(ctx, env = process.env, options = {}) {
       }),
     );
     await keep(ctx.tool.hook("execute.before", modes.beforeTool));
-    await keep(ctx.tool.hook("execute.after", modes.afterTool));
-    await keep(ctx.session.hook("experimental.idle", modes.onIdle));
     await compaction.install(keep);
 
     // Skills that another source already registered, or that the logic-test-debug adapter registers, are not added again.

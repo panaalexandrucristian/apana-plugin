@@ -57,10 +57,9 @@ describe("the text of a skill in OpenCode", () => {
       assert.match(skill.content, /not applied in OpenCode/, skill.id);
     }
   });
-  it("tells the review skills what their subagent tool is, and Jev how it is enforced", async () => {
+  it("tells the review skills what their subagent tool is", async () => {
     const byId = Object.fromEntries((await loadCatalog()).skills.map((s) => [s.id, s]));
     for (const id of ["review-diff", "review-plan"]) assert.match(byId[id].content, /use the `subagent` tool/);
-    assert.match(byId["jev-decision-loop"].content, /Code Mode \(`execute`\) is refused/);
   });
   it("tells the skills that take a model setting how the `model` of `subagent` is written", async () => {
     const byId = Object.fromEntries((await loadCatalog()).skills.map((s) => [s.id, s]));
@@ -94,7 +93,7 @@ describe("the text of a skill in OpenCode", () => {
   });
   it("hides from the model's list only the skills that say disable-model-invocation", async () => {
     const { skills } = await loadCatalog();
-    assert.deepEqual(skills.filter((s) => !s.autoinvoke).map((s) => s.id), ["compact-session", "harness-loop"]);
+    assert.deepEqual(skills.filter((s) => !s.autoinvoke).map((s) => s.id), ["compact-session"]);
   });
   it("reads a changed SKILL.md when the catalog is loaded again (an edit needs a new setup, not a watcher)", async () => {
     const root = tempDir();
