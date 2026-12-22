@@ -73,7 +73,7 @@ The tokens `{criterion}`, `{input}`, `{context}`, `{expected}`, `{reference}` an
 
 ## The prompt (pairwise, only for `compare`)
 
-The harness calls the judge twice, once with each answer in each slot, so write the prompt as if either could be first. It has its own RULES, because the pairwise reply has no `unknown`.
+The harness calls the judge twice, once with each answer in each slot (six times with `--judge-repeats 3` on dev runs), so write the prompt as if either could be first. It has its own RULES, because the pairwise reply has no `unknown`.
 
 ```
 You are comparing two responses on one criterion. Answer only about this
@@ -115,20 +115,18 @@ RULES
   CRITERION itself names them; otherwise ignore them.
 - Alternative correct answers are acceptable. Do not prefer a response for being
   closer to the expected text.
-- This reply has no "unknown". Answer "tie" when the two responses satisfy the
-  criterion equally well, and also when the evidence is not enough to prefer
-  either one; in that second case start the reason with "INSUFFICIENT EVIDENCE:".
-  The harness counts both as a tie, so read the reasons of the ties.
+- Answer "tie" when the two responses satisfy the criterion equally well.
+  Answer "unsure" when there is not enough evidence to decide.
 
 Give the reason first, citing the specific evidence, then the choice.
 Reply with only this JSON object:
-{"reason": "<evidence>", "preferred": "first" | "second" | "tie"}
+{"reason": "<evidence>", "preferred": "first" | "second" | "tie" | "unsure"}
 ```
 
 ## Before this rubric is relied on
 
 1. Write the acceptance rule (labels per class, agreement per class) in the plan, before measuring.
-2. Collect human labels for this exact criterion, blind to the judge's verdict: for an absolute rubric, labelled responses split into train, dev and test; for a pairwise rubric, a human preference (`a`, `b`, `tie` or `unsure`) for each pair. See [judge-calibration.md](../references/judge-calibration.md).
+2. Collect human labels for this exact criterion, blind to the judge's verdict. For an absolute rubric put dev/test labels in `grader-examples.jsonl`; keep training examples in this rubric or separate discovery material. For a pairwise rubric, give a human preference (`a`, `b`, `tie` or `unsure`) for each pair. See [judge-calibration.md](../references/judge-calibration.md).
 3. Absolute rubric: run `check-graders` with `--judge`, `--min-per-class` and `--min-class-agreement`. Pairwise rubric: `check-graders` reads only absolute judge checks and cannot calibrate it; run `compare --judge ... --criterion ... --human-labels labels.jsonl` on two completed runs instead. Read every disagreement and classify it.
-4. If agreement is low, the criterion is usually the problem, not the model: sharpen it or add worked failure examples from the train split. A bigger judge model is not the first fix.
+4. If agreement is low, the criterion is usually the problem, not the model: sharpen it or add worked failure examples from separate training material. A bigger judge model is not the first fix.
 5. Record the result in the metadata above. A rubric that has not passed these steps is UNVALIDATED.

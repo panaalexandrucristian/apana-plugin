@@ -13,6 +13,10 @@ Cases written before the objective measure nothing in particular. Fill sections 
 
 Choose X and N for the task and write down why. Do not borrow a cutoff from this skill, from a blog post or from another project.
 
+Name capability and regression suites separately. Write one measurable decision rule per criterion and say how the rules combine. For repeated trials, choose and justify pass@k (capability) or pass^k (reliability).
+
+For paired comparisons, fix the independent unit, smallest meaningful effect δ, two-sided α and power first. Estimate the variance s² of per-case B−A scores from a pilot at the proposed trial count. The approximate required case count is `ceil((z_(1−α/2) + z_power)^2 * s² / δ²)`. At C cases the detectable effect is `(z_(1−α/2) + z_power) * sqrt(s²/C)`. Miller (arXiv:2411.00640, §5) uses this planning calculation. Without a representative pilot, state the uncertainty. If every paired difference is equal, including when all pairs are concordant, s² = 0 and the formulas give 0 cases and a zero detectable effect. That is not evidence that no difference exists. With one independent case, sample variance is undefined. With very few independent cases and positive s², the formula gives a case count, but the variance estimate is too unreliable to plan on. In these situations, state the uncertainty and give a sensitivity range for s² or use the conservative s² ≈ 1 for B−A scores in [−1, 1], never 0 cases. If the available budget cannot distinguish the effect that matters, report cannot tell.
+
 ## 2. Where cases come from
 
 Prefer real, permitted inputs over invented ones. Record the `source` and the `why` of every case.
@@ -35,6 +39,8 @@ If the system answers from a corpus, add questions the corpus cannot answer: the
 
 Do not fix a share per category. Size the set by the decision rule: it needs enough graded trials per case class to be read, so write them, count them, and report the counts. Start small and hand-written, so every case can be read; add a case when a new failure class appears, not on a schedule.
 
+Cover tool selection, argument values and handoffs in separate cases, including wrong arguments even when the right tool was chosen.
+
 ## 4. The case file
 
 `cases.jsonl` is strict JSONL: one JSON object per line, blank lines ignored, no comment lines, no `NaN`, `Infinity` or `-Infinity`, no number too large for a float (`1e999`), no repeated key in an object and no unpaired surrogate escape (`"\ud800"`), at any depth. The harness exits with code 2 on any violation and runs nothing. `grader-examples.jsonl`, a `--human-labels` file and the `results.jsonl` that `compare` reads are read the same way.
@@ -50,12 +56,17 @@ Do not fix a share per category. Size the set by the decision rule: it needs eno
 | `expected` | optional | the intended behaviour in prose; given to judges and command checks, never to the system |
 | `reference` | optional | a known-good answer; given only to judges and command checks |
 | `should_trigger` | optional | `true`, `false` or `null` |
+| `expected_label` | optional | nonempty text; confirmed classification truth, never sent to the system |
 | `split` | optional | `dev` or `test` (section 6) |
 | `source`, `why`, `notes` | optional | where the case came from and why it exists; without `why`, a later reader deletes cases they cannot interpret |
 
 Other keys are rejected, so a typo cannot silently drop a field. See `assets/cases.example.jsonl` for seven worked lines.
 
 The system adapter receives only `case_id`, `trial`, `input`, `context` and a scratch folder. It never sees `expected`, `reference`, `checks`, labels or the split.
+
+Communicate every checked requirement and give the system all facts it needs in the input, available context or documented tools. If a necessary fact is absent, fix the input or context; keep the label and reference private. This follows the task-design guidance in Anthropic's *Demystifying evals for AI agents*.
+
+For `run --classification`, provide `expected_label` for labels and `should_trigger` for triggers. Read only the explicit `output.label` and `output.triggered` fields; keep their eligibility separate. An unrelated passed or failed check does not tell you what the system predicted. See [harness.md](harness.md) for missing evidence and denominators.
 
 ## 5. Labels: never invent ground truth
 

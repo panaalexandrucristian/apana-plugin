@@ -32,7 +32,7 @@ The system under test, the judge and every `command` check are commands the harn
 **Judge adapter, pairwise** (`compare --judge`).
 
 - stdin: `{"mode": "pairwise", "case_id", "criterion", "input", "context", "expected", "first": response, "second": response}`. The judge is never told which run a response came from.
-- stdout: `{"preferred": "first" | "second" | "tie", "reason": non-empty text}`.
+- stdout: `{"preferred": "first" | "second" | "tie" | "unsure", "reason": non-empty text}`. Use `tie` for equal satisfaction and `unsure` for insufficient evidence.
 
 **Command check** (a `command` check in `cases.jsonl`).
 
@@ -55,9 +55,9 @@ When more than one applies the first of `execution_error`, `fail`, `grading_erro
 
 ## 4. Commands and files
 
-    eval_harness.py run --cases FILE --system CMD --out DIR [--judge CMD] [--trials K] [--split dev|test] [--timeout SEC]
-    eval_harness.py check-graders --cases FILE --examples FILE --out DIR [--judge CMD] [--split dev|test] [--min-per-class N --min-class-agreement X] [--timeout SEC]
-    eval_harness.py compare --cases FILE --a RUN_DIR --b RUN_DIR --out DIR [--judge CMD --criterion TEXT] [--human-labels FILE] [--timeout SEC]
+    eval_harness.py run --cases FILE --system CMD --out DIR [--judge CMD] [--trials K] [--metric-k k] [--classification] [--split dev|test] [--timeout SEC]
+    eval_harness.py check-graders --cases FILE --examples FILE --out DIR [--judge CMD] [--split dev|test] [--judge-repeats 3] [--min-per-class N --min-class-agreement X] [--timeout SEC]
+    eval_harness.py compare --cases FILE --a RUN_DIR --b RUN_DIR --out DIR [--judge CMD --criterion TEXT] [--judge-repeats 3] [--human-labels FILE] [--timeout SEC]
 
 `--out` must be a new or empty folder. All input is checked before anything runs; invalid input exits 2 and writes nothing.
 
@@ -65,10 +65,11 @@ When more than one applies the first of `execution_error`, `fail`, `grading_erro
 
 - A `results.jsonl` line: `case_id`, `category`, `should_trigger`, `split`, `label_status`, `trials` (each: `trial`, `outcome`, `reason`, `response`, `error`, `duration_ms`, `checks` with `id`, `type`, `verdict`, `reason`, and on judge checks `judge_status` and, when skipped, `skipped_because`), `pass_count`, `graded_count` (pass plus fail), `all_graded`, `pass_at_k`, `pass_pow_k` (null unless there are repeated trials and all of them were graded).
 - `summary.json` (schema `write-evals.run/v1`): the dataset's `dataset_sha256`, the split, `trials_per_case`, `cases_total`, `trials_total`, the five `outcomes` (they add up to `trials_total`), `pass_rate_graded` (pass over pass plus fail), `pass_rate_all` (pass over every trial), `excluded_from_graded_rate`, breakdowns by category, `should_trigger`, split and label status, `repeated_trials`, `trials_note`, the `judge` block, `checks_by_type`, `labels_not_confirmed`, `coverage_warnings` and the names (never the values) in `api_key_env_removed`. Every rate is `{numerator, denominator, value}`, and `value` is null when the denominator is 0. The command lines are not stored: only the executable name and a hash of the arguments.
+- Sibling `uncertainty` entries use `method`, `cases`, `eligible_cases`, `excluded_cases`, `se` (where applicable) and `ci95`. Opt-in blocks are `subset_metrics` (section 7) and `classification` (section 6).
 
 **`check-graders`** writes `grader-check.json`: counts, `grader_defects`, `check_errors` (every individual check that errored, also when another check failed), `incomplete_grading`, the cases lacking a known-valid or known-invalid example, and a `judge` block with one entry per rubric. See [graders.md](graders.md) and [judge-calibration.md](judge-calibration.md). Without `--judge` the judge checks of a whole-case example are skipped and no judge label is compared: a whole-case example that then has no failing completed check is listed in `incomplete_grading`, never as a pass or a defect.
 
-**`compare`** writes `comparison.json` and, with `--judge`, `pairs.jsonl` (for every pair, each order's raw verdict and reason or its error). It needs two completed runs of the same dataset (same `dataset_sha256`, split and trial count). Before comparing it proves that each run's `results.jsonl` holds exactly the case-trial pairs its `summary.json` and the dataset call for, with the summary's outcome counts: a duplicate, missing, malformed or unexpected pair, or an empty or truncated file, makes it exit 2, so two equally truncated runs are never compared. A recorded `execution_error` may have no response (that pair is `not_compared`); every other trial needs one. It lists every changed outcome by `case_id` and trial (`pass->fail`) and the unchanged count, and it prints and stores a `trials_note`: with one trial per case, a changed or unchanged outcome, a win, a tie or an inconsistency for one case is one sample, not a reliable per-case result. With a judge it adds the pairwise result of [judge-calibration.md](judge-calibration.md): every pair with two responses is sent in both orders, always (a failure of the first order does not skip the second), and `pairs_attempted_in_both_orders` and `pairs_judged_in_both_orders` tell the attempted pairs from the pairs whose two orders both returned a valid verdict. Only the judged pairs enter the consistency and winner counts. `single_order_choices` counts every valid single-order verdict, also one from a pair whose other order failed.
+**`compare`** writes `comparison.json` and, with `--judge`, `pairs.jsonl` (for every pair, each order's raw verdict and reason or its error). It needs two completed runs of the same dataset (same `dataset_sha256`, split and trial count). Before comparing it proves that each run's `results.jsonl` holds exactly the case-trial pairs its `summary.json` and the dataset call for, with the summary's outcome counts: a duplicate, missing, malformed or unexpected pair, or an empty or truncated file, makes it exit 2, so two equally truncated runs are never compared. A recorded `execution_error` may have no response (that pair is `not_compared`); every other trial needs one. It lists changed outcomes by `case_id` and trial, and the unchanged count, and stores a `trials_note`. The `paired` block does not require a judge. With a judge, `pairs_attempted_in_both_orders` and `pairs_judged_in_both_orders` distinguish attempts from valid double replies. Only conclusive double replies enter the consistency denominator. `abstained` pairs do not enter it. `single_order_choices` counts every valid primary reply (the first reply of an order; the extra `--judge-repeats` replies feed only `repeat_stability`), even if the other order failed; `inconsistent_by_slot` counts conclusive inconsistencies by raw slot choice.
 
 ## 5. Exit codes
 
@@ -76,7 +77,7 @@ When more than one applies the first of `execution_error`, `fail`, `grading_erro
 |---|---|---|---|
 | `run` | every trial passed and no pass relied on an UNVALIDATED judge | the run completed in any other way | bad usage or input, nothing ran |
 | `check-graders` | no defect, no check error, no incomplete example, a known-valid and a known-invalid example (graded to a pass or a fail) for every case with checks, and every judge rubric meets its stated targets | anything else | bad usage or input |
-| `compare` | with a judge: every pair judged consistently, none missing, no judge error; without a judge: the comparison was written | an incomplete, erroring or inconsistent comparison | bad usage or input, or runs that cannot be compared |
+| `compare` | with a judge: every pair judged consistently, none missing, no judge error; without a judge: the comparison was written | an incomplete, erroring, abstained or inconsistent comparison | bad usage or input, or runs that cannot be compared |
 
 An interrupted `run` exits 130 and has no `summary.json`. Exit 0 is not the objective: it never means the decision rule was met. Compare the numbers in `summary.json` with the decision rule yourself.
 
@@ -93,13 +94,19 @@ Each file answers one kind of question. A folder without `summary.json` is a run
 
 From `summary.json`:
 
-- Give every rate as x/y and name what was excluded (`excluded_from_graded_rate`). If `pass_rate_graded` has a null value, say nothing was graded.
+- Give each rate as x/y, its 95% interval and method where available, and what was excluded (`excluded_from_graded_rate`). If `pass_rate_graded` has a null value, say nothing was graded.
 - Say which labels were not confirmed (`labels_not_confirmed`) and which coverage warnings the harness raised.
 - Say the judge status. The summary always says UNVALIDATED when a judge was used, and the judge's verdicts are not ground truth: report how many passes rely on it.
 - Repeat `trials_note` (`summary.json` and, for a comparison, `comparison.json` each carry one). With one trial per case it says that each case ran one trial and that a case's pass or fail is not a reliable per-case pass rate, and it gives the number of cases the aggregate counts. Do not print a per-case pass rate from one trial.
 - Distinguish the offline demonstration from a live evaluation, and mark what you could not run as NOT RUN.
 
 From `results.jsonl`: read every `fail`, `execution_error`, `grading_error` and `ungraded` trial with its response and its checks, and a sample of the passes, then classify each as [graders.md](graders.md) section 7 says. `summary.json` has the counts, not the responses, so it cannot hold the failure review.
+
+**Uncertainty.** One binary observation per independent eligible case uses approximate Wilson intervals. With repeats, keep the pooled rate (it weights a case by its eligible trials) and treat each independent case as a cluster. `case_mean` is the separate equal-weight estimate: the mean of the per-case rates over the m cases with at least one eligible trial (a case with none is left out of m), with `se` `sqrt(sum((rᵢ−mean)^2)/(m(m−1)))` (m ≥ 2) and the Hoeffding radius `sqrt(log(40)/(2m))`, clipped to [0, 1]. The two agree when every case has the same number of eligible trials; report the one that matches the claim (share of graded trials, or the typical case). For C selected cases, successes xᵢ, eligible trials nᵢ ≤ K, and rate R, `se` is `sqrt(C/(C−1) * sum((xᵢ−R*nᵢ)^2))/sum(nᵢ)` (C ≥ 2, positive denominator). Include zero-eligible cases in C for the chosen stratum. The conservative Hoeffding radius is `K*sqrt(C*log(40)/2)/sum(nᵢ)`, clipped to the parameter range. These bounds assume independent case draws; a curated suite is a description of its own cases, and a wide interval can mean cannot tell. Miller (arXiv:2411.00640) motivates case-level inference; the interval choices are the harness's.
+
+**Paired comparison.** `paired` gives mean B−A across per-case pass fractions with every trial graded in both arms, SE and a 95% interval. Keep the listed exclusions. At K=1 subtract opposite endpoints of exact 97.5% Clopper–Pearson gain and loss intervals (95% Bonferroni bound); `mcnemar` is an auxiliary exact equality test, not the decision rule, and when its positive probability rounds to zero, `mcnemar.p_value` reports the string `"<5e-324"` (below the smallest positive float). For K>1 use a Hoeffding bound for per-case differences in [−1, 1]. Missing paired evidence does not establish a tie.
+
+**Classification.** `classification` scores confirmed `expected_label` and `should_trigger` separately against explicit structured `output.label` and `output.triggered`. Report truth and evaluable supports, confusion, precision and recall, prediction coverage, and missing, malformed, unconfirmed, inapplicable and execution-error counts. Precision and recall use evaluable predictions only; zero denominators are null. False and missed triggers are observed mistakes among these predictions. An unrelated grade does not affect the diagnostic.
 
 ## 7. Repeated trials: pass@k and pass^k
 
@@ -110,9 +117,13 @@ A nondeterministic system can answer differently each time, so one run per case 
 
 Always name the k (pass@3, pass^3) and give the numerator and denominator. The observed pass@K and pass^K are measured over the cases whose K trials were all graded, and `excluded_cases` lists the others: an errored trial is not a failed one. They are counts, not probabilities, and one usable trial left after errors is still one sample, not a reliable per-case rate. pass@k flatters: if every independent trial passed with probability 0.25, the chance that at least one of k = 4 trials passes is 1 - 0.75^4 = 0.68359375 (calculated), and it keeps rising with k. A pass@k of 0 for large k usually means a broken task, not a weak system: check the case with a known-valid response ([graders.md](graders.md)).
 
+`--metric-k k` (1 ≤ k ≤ K) uses every k-trial subset of each fully graded case, with no added calls. For c passes, the per-case fractions are `1−C(K−c,k)/C(K,k)` for any pass and `C(c,k)/C(K,k)` for all pass. Report the mean across eligible cases with its interval, k, K and exclusions. These are exact subset averages; interpreting them as success probabilities for fresh trials assumes conditional independence and matching trial settings (τ-bench, arXiv:2406.12045, §3).
+
 ## 8. Isolation and state
 
 Each trial gets a fresh, empty folder (`trial_dir`, also `WRITE_EVALS_TRIAL_DIR`), deleted after the trial. The working directory does not change, so relative adapter paths keep working. The harness cannot reset anything outside that folder. For a system that changes state (a database, an account, a shared file), the adapter must reset that state when it starts, and must return the state afterwards in `state`, so that a `json_path` check on `state` verifies the outcome. Without a reset, trials contaminate each other and a pass can be luck.
+
+Start from production-relevant state. Keep privacy-safe ordered traces in `meta` or store a controlled durable reference; avoid exposing credentials or private inputs.
 
 ## 9. Model access, billing and quota
 
@@ -123,7 +134,7 @@ Use only a CLI that is signed in with the user's own Claude, ChatGPT or Google s
     import argparse, json, re, subprocess, sys
 
     MODES = {"absolute": ("verdict", ("pass", "fail", "unknown")),
-             "pairwise": ("preferred", ("first", "second", "tie"))}
+             "pairwise": ("preferred", ("first", "second", "tie", "unsure"))}
     TOKEN = re.compile(r"\{(criterion|input|context|expected|reference|response|first|second)\}")
 
 
@@ -209,7 +220,7 @@ If a CLI is forbidden by the user's own rules, use another route. An agent CLI a
 
 The harness removes the four key variables above from every adapter as a precaution against an accidental metered route. That is not proof that a call is covered by the subscription (credits and other providers exist), it prints their names (never the values) in `api_key_env_removed`, and it offers no switch to keep them: a system under test that needs a paid key is outside this skill's cost rule.
 
-**Count the calls before you start and tell the user.** Upper bound: cases x trials x (1 system call + judge checks per case), plus 2 per pair in `compare`, plus 1 per judged label in `check-graders`. A deterministic failure skips the judge, so the real number is lower. One adapter call can make several provider requests (an agent CLI), so distinguish adapter calls from provider requests, and stop at the included limits.
+**Count the calls before you start and tell the user.** Upper bound: cases x trials x (1 system call + judge checks per case), plus 2 per pair in `compare`, plus in `check-graders` 1 per label of a judge check and, for a label without `check_id`, 1 per judge check of its case (`unsure` labels make no call). Dev-only `--judge-repeats 3` with a judge triples only the labels of a judge check and the two orders of each compared pair; a whole-case label is not repeated. Use explicit dev examples or two dev runs. `repeat_stability` reports attempts, extra calls, complete triplets, mean modal share, unstable and excluded groups, abstentions and errors. Only the first judgment counts for the ordinary result. A deterministic failure skips the judge, so the real number is lower. One adapter call can make several provider requests (an agent CLI), so distinguish adapter calls from provider requests, and stop at the included limits.
 
 ## 10. Try it offline
 

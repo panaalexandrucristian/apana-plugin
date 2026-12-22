@@ -42,6 +42,26 @@ it("cancellation releases an assembled parent request and does not start a child
   }
 });
 
+it("a consultation without an explicit deadline schedules a 30-minute timeout", async () => {
+  const advisor = await setup();
+  const delays = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...rest) => {
+    delays.push(ms);
+    return realSetTimeout(fn, ms, ...rest);
+  };
+  try {
+    const running = advisor.rpc.consult(advisor.source);
+    await advisor.waiting;
+    assert.ok(delays.includes(30 * 60_000), `no 30-minute timer among ${JSON.stringify(delays)}`);
+    advisor.rpc.cancel(advisor.source);
+    await running;
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    await advisor.dispose();
+  }
+});
+
 it("a consultation times out when the source is busy and never reaches a safe boundary", async () => {
   const advisor = await setup(40);
   try {

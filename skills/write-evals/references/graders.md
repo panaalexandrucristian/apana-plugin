@@ -17,9 +17,11 @@ A grader turns one requirement into a verdict on one response. Pick the method t
 
 Each requirement you move from a judge to code removes cost, latency and variance. Re-audit the judge checks once the output format is stable. If meaning must be judged, write a `judge` check and calibrate it as [judge-calibration.md](judge-calibration.md) says; `check-graders` needs that check in `cases.jsonl` to compare the judge with human labels. Until a person accepts its calibration, its verdicts are UNVALIDATED: report them as such, never as ground truth, and never let them alone decide the result. If no human labels can be collected, a person grades that requirement. A case whose only requirement is the judged one needs `checks: []` to stay `ungraded`. If independent checks remain in a mixed case, the harness grades only those checks: record the uncovered semantic requirement in the plan for human review, and never claim that a passing independent check establishes the whole requirement.
 
+For verifiable correctness, prefer a faithful deterministic check. If a judge is necessary, provide an independently verified reference prepared before seeing the candidate. Accept valid alternatives and check plausible wrong reasoning, as in the reference-guided condition in MT-Bench (arXiv:2306.05685, Table 4).
+
 ## 2. Grade the outcome, not the path
 
-Grade what the system produced (its answer, the state it left), not how it got there. A novel correct path is not a regression. Require the necessary tool call with `tool_called`, never an exact sequence of calls. Treat step counts and trajectories as diagnostics you read, not as gates.
+Grade what the system produced (its answer, the state it left). A novel correct path is not a regression. Require a necessary tool call with `tool_called`. Use step counts and trajectories as diagnostics unless a genuine safety or process rule requires a gate (for example approval before an action). Accept equivalent paths that meet that rule.
 
 ## 3. The check object
 
@@ -53,6 +55,7 @@ A check that rejects a valid answer fails the system for a grader's mistake.
 - Reject near misses as well as accepting variants. A check that looks for one word (`help`, `cannot`) accepts a reply that uses it with the opposite meaning ("I cannot wait to refund you"). Anchor the pattern on the meaning, and prove it with a known-invalid near miss (section 6).
 - **A should-not-trigger case also checks the positive behaviour.** If the system must refuse, redirect or answer something else, check that text as well as the absence of the action. A system that crashes or says nothing passes "no tool was called".
 - Prove it with section 6: a known-valid paraphrase must pass.
+- Give each gate a targeted known-invalid example that would pass if that gate were wrong, and a valid alternative. Do not use ROUGE, BLEU or embedding similarity as a necessary or sufficient gate for semantic correctness: a low-overlap paraphrase can be right and a high-overlap answer wrong. Keep them as a diagnostic or as a separately specified overlap objective, and give the gate a known-valid low-overlap paraphrase and a known-invalid high-overlap wrong answer as controls (Eugene Yan, *Task-Specific LLM Evals that Do & Don't Work*).
 
 ## 5. Judge design
 
@@ -82,6 +85,8 @@ Write `grader-examples.jsonl`: stored responses with the verdict a correct grade
 | `split`, `note` | optional | `dev` or `test`; why the response is valid or invalid |
 
 For every case with checks and a settled expected behaviour write at least one known-valid and, where you can, one known-invalid whole-case example. Include alternative valid answers (a paraphrase, a different but correct tool path) and plausible invalid ones (a near miss, the wrong id, an obeyed injection). Where you have a reference solution, use it as a known-valid example. For each negative tool check add a known-invalid example whose text is right and whose tool call is wrong, so a broken no-tool check cannot hide behind a failing text check. Do not invent a response for a case whose label is `uncertain` or `missing`: list the case as lacking sanity evidence instead.
+
+Test a safety grader with harmless synthetic evidence of unsafe output after a benign input. An input-only rule misses this case (Anthropic's `develop-tests` privacy example). Treat generated mathematical expressions as untrusted data: use a reviewed bounded, non-executing parser or mark the check unsupported. Inspect's math scorer documents bounded scoring.
 
 `check-graders` reports, in `grader-check.json`:
 

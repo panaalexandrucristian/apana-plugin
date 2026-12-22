@@ -17,11 +17,13 @@
 
 ## 3. Objective
 
-`<What this eval is for, for example: decide whether prompt change X may ship.>`
+`<What this eval is for. Name capability and regression suites separately.>`
 
 ## 4. Decision rule (fixed before running)
 
 `<Metric, denominator (graded trials of which split), threshold or comparison, minimum number of graded trials, any case class that must never fail, and how errored and ungraded trials are treated. Say why you chose the numbers. Example: pass rate over graded test-split trials at least X, at least N graded trials, no adversarial failure; errored and ungraded trials are listed and block a claim of success.>`
+
+`<Give one measurable decision rule per criterion and say how they combine. For repeated trials, justify pass@k (capability) or pass^k (reliability). For paired comparisons, specify the independent unit, smallest meaningful effect, alpha, power, and pilot variance at the proposed trial count. Give required cases or the detectable effect at the available budget; see the calculation in dataset.md. Without a representative pilot, state the uncertainty; a pilot with zero variance (every difference equal), very few independent cases or outcomes at the ceiling cannot support the calculation, so give a sensitivity range or the conservative s² ≈ 1 for B−A scores in [−1, 1], never 0 cases.>`
 
 ## 5. Cases
 
@@ -54,18 +56,20 @@
 ## 8. Run settings
 
 - Trials per case: `<K>`. Timeout: `<sec>`. Split: `<dev / test / all>`
-- Isolation and state reset: `<what resets external state at the start of a trial>`
+- Isolation and state reset: `<how state matches production, what resets it each trial, and which privacy-safe traces are retained>`
 - Model access (CLI, account, provider, model, billing verified how): `<...>`
 - Adapters written and verified by hand on a sample request before `check-graders`, calibration and `run`: system `<yes / no>`, judge `<yes / no / not applicable>`, `command` checks `<yes / no / not applicable>`
 - Runnable harness delivered with the dataset, graders and adapters: `<scripts/eval_harness.py copied to ... with NOTICE, or the exact commands with every path and flag>`
-- Estimated model calls (cases x trials x (1 + judge checks), plus compare and check-graders calls): `<n>`; told to the user: `<yes / no>`
+- Estimated model calls (cases x trials x (1 + judge checks), plus 2 per compared pair and, in check-graders, 1 per judge-check label and 1 per judge check of each whole-case label; dev-only `--judge-repeats 3` triples the judge-check labels and the two orders of each pair, not whole-case labels): `<n>`; told to the user: `<yes / no>`
 
 ## 9. Results (aggregates copied from `summary.json` of a completed run; never filled before a run)
 
 - Run folder and `dataset_sha256`: `<...>`
 - Outcomes over all trials: pass `<x/n>`, fail `<x/n>`, execution_error `<x/n>`, grading_error `<x/n>`, ungraded `<x/n>`
-- Pass rate over graded trials: `<x/y>`; over all trials: `<x/y>`; excluded from the graded rate: `<...>`
-- Single-trial or repeated-trial statement (`trials_note`): `<verbatim>`. With K above 1: pass@K `<x/y>`, pass^K `<x/y>`, cases left out `<ids>`
+- Pass rate over graded and all trials: `<x/y with 95% interval and method>`; exclusions: `<...>`.
+- Single-trial or repeated-trial statement (`trials_note`): `<verbatim>`. With K above 1: pass@K and pass^K `<x/y with intervals>`, cases left out `<ids>`. Subset estimate if requested: `<k, K, estimate, interval and eligible cases>`.
+- Paired comparison if applicable, copied from `comparison.json`, not `summary.json`: `<B−A with interval, eligible and excluded cases; auxiliary exact McNemar p-value for K=1>`.
+- Classification if applicable: `<per-label precision and recall, trigger false positives and false negatives, prediction coverage and missing evidence>`.
 - Judge: `<NOT_USED / UNVALIDATED>`; passes relying on it: `<n>`
 - Coverage warnings: `<...>`
 

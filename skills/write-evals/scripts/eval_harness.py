@@ -50,7 +50,7 @@ CHECK_TYPES = DETERMINISTIC + ("judge",)
 DEFAULT_TIMEOUT = 300.0
 
 CASE_REQUIRED = ("id", "input", "category", "label_status", "checks")
-CASE_OPTIONAL = ("context", "expected", "reference", "should_trigger", "split", "source", "why", "notes")
+CASE_OPTIONAL = ("context", "expected", "reference", "should_trigger", "expected_label", "split", "source", "why", "notes")
 CHECK_FIELDS = {
     "equals": {"value", "any_of", "ignore_case", "field"},
     "contains": {"value", "ignore_case", "field"},
@@ -67,9 +67,10 @@ LABEL_SOURCES = ("known-valid", "known-invalid", "human", "illustrative")
 JUDGE_UNVALIDATED = ("Judge verdicts are UNVALIDATED: they have not been shown to agree with enough human labels "
                      "under a stated rule. They are not authoritative and not ground truth.")
 JUDGE_NOT_USED = "No LLM judge verdict was used in this run."
-POSITION_STATEMENT = ("Every pair with two responses was sent to the judge in both orders (two attempts). A pair counts as "
+POSITION_STATEMENT = ("Every pair with two responses was sent to the judge in both orders (one primary attempt per order). A pair counts as "
                       "judged only when both orders returned a valid verdict; a pair where either order failed is a judge "
-                      "error and is left out of the consistency and winner counts. Pairs whose winner changed with the "
+                      "error. A pair with an unsure verdict and no error is an abstention. Errors and abstentions are "
+                      "left out of the consistency and winner counts. Pairs whose winner changed with the "
                       "order are reported as inconsistent and are not counted as wins or ties. Judging both orders "
                       "detects position instability and exposes position bias; it does not remove it, and consistent "
                       "verdicts can still be biased.")
@@ -105,9 +106,18 @@ def rate(numerator, denominator):
             "value": round(numerator / denominator, 4) if denominator else None}
 
 
-def fmt_rate(r):
+def fmt_rate(r, uncertainty):
     value = "n/a" if r["value"] is None else f"{r['value']:.4f}"
-    return f"{r['numerator']}/{r['denominator']} ({value})"
+    text = f"{r['numerator']}/{r['denominator']} ({value})"
+    return f"{text}; {fmt_interval(uncertainty)}"
+
+
+def fmt_interval(evidence):
+    interval = evidence["ci95"]
+    if interval is None:
+        return "95% interval unavailable (no eligible observations)"
+    low, high = interval
+    return f"95% interval [{low:.4f}, {high:.4f}] ({evidence['method']})"
 
 
 def wilson(k, n, z=1.96):
@@ -119,6 +129,104 @@ def wilson(k, n, z=1.96):
     centre = (p + z * z / (2 * n)) / denom
     half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
     return [round(max(0.0, centre - half), 4), round(min(1.0, centre + half), 4)]
+
+
+def bounded_interval(mean, span, cases, low, high):
+    radius = span * math.sqrt(math.log(40) / (2 * cases))
+    return [max(low, mean - radius), min(high, mean + radius)]
+
+
+def case_mean_evidence(rates):
+    """Equal-weight mean of per-case rates in [0, 1]; the pooled rate weights a case by its eligible trials."""
+    cases = len(rates)
+    mean = sum(rates) / cases
+    se = math.sqrt(sum((rate - mean) ** 2 for rate in rates) / (cases * (cases - 1))) if cases > 1 else None
+    return {"method": "hoeffding", "eligible_cases": cases, "mean": mean, "se": se,
+            "ci95": bounded_interval(mean, 1, cases, 0, 1)}
+
+
+def rate_uncertainty(counts, max_observations):
+    """Case-clustered evidence for a pooled rate; each pair is successes, eligible observations."""
+    counts = list(counts)
+    cases = len(counts)
+    numerator = sum(x for x, _ in counts)
+    denominator = sum(n for _, n in counts)
+    eligible = sum(n > 0 for _, n in counts)
+    se, interval, case_mean = None, None, None
+    if max_observations == 1:
+        method, interval = "wilson", wilson(numerator, denominator)
+    else:
+        method = "hoeffding"
+        if denominator:
+            mean = numerator / denominator
+            if cases > 1:
+                residuals = sum((x - mean * n) ** 2 for x, n in counts)
+                se = math.sqrt(cases / (cases - 1) * residuals) / denominator
+            # At the population rate, (x - mean*n)/max_observations has range length one.
+            interval = bounded_interval(mean, max_observations * cases / denominator, cases, 0, 1)
+            case_mean = case_mean_evidence([x / n for x, n in counts if n])
+    return {"method": method, "cases": cases, "eligible_cases": eligible,
+            "excluded_cases": cases - eligible, "se": se, "ci95": interval, "case_mean": case_mean}
+
+
+def grouped_rate_uncertainty(rows, case_ids, max_observations, eligible, success):
+    counts, totals = Counter(), Counter()
+    for row in rows:
+        if eligible(row):
+            case_id = row["case_id"]
+            totals[case_id] += 1
+            counts[case_id] += bool(success(row))
+    return rate_uncertainty(((counts[c], totals[c]) for c in case_ids), max_observations)
+
+
+def binomial_upper_tail(k, n, p):
+    """P(X >= k), summing away from the mode in the smaller tail."""
+    if p == 0:
+        return 0.0
+    if p == 1:
+        return 1.0
+    if k <= n * p:
+        return 1 - binomial_upper_tail(n - k + 1, n, 1 - p)
+    log_combination = math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)
+    term = math.exp(log_combination + k * math.log(p) + (n - k) * math.log1p(-p))
+    total = term
+    for i in range(k, n):
+        term *= (n - i) / (i + 1) * p / (1 - p)
+        if total + term == total:
+            break
+        total += term
+    return min(1.0, total)
+
+
+def exact_binomial_lower(k, n):
+    tail = .0125  # Equal-tailed 97.5% interval, used twice in the paired bound.
+    if k == 0:
+        return 0.0
+    if k == n:
+        return math.exp(math.log(tail) / n)
+    lo, hi = 0.0, 1.0
+    while hi - lo > 1e-14:
+        mid = (lo + hi) / 2
+        if binomial_upper_tail(k, n, mid) < tail:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+def paired_binary_ci(gains, losses, n):
+    if not n:
+        return None
+    # Subtract opposite endpoints of two exact binomial intervals (Bonferroni).
+    return [exact_binomial_lower(gains, n) + exact_binomial_lower(n - losses, n) - 1,
+            1 - exact_binomial_lower(n - gains, n) - exact_binomial_lower(losses, n)]
+
+
+def exact_two_sided_p(losses, gains):
+    n = losses + gains
+    # One integer division: a one-sided float would round to 0 before the doubling (n = 1075 and more).
+    p = min(1.0, 2 * sum(math.comb(n, i) for i in range(min(losses, gains) + 1)) / (1 << n))
+    return p if p > 0.0 else f"<{math.nextafter(0.0, 1.0)}"
 
 
 def cohen_kappa(pairs):
@@ -213,6 +321,11 @@ def strict_problem(value):
         item = stack.pop()
         if isinstance(item, float) and not math.isfinite(item):
             return "a number is not finite"
+        if isinstance(item, int):
+            try:
+                float(item)
+            except OverflowError:
+                return "a number is not finite"
         if isinstance(item, str):
             try:
                 item.encode("utf-8")
@@ -342,6 +455,8 @@ def validate_case(raw, where):
     trigger = raw.get("should_trigger")
     if trigger is not None and not isinstance(trigger, bool):
         raise InputError(f"{where}: should_trigger must be true, false or null")
+    if "expected_label" in raw:
+        need_text(raw["expected_label"], where, "expected_label")
     for key in ("expected", "source", "why", "notes"):
         if raw.get(key) is not None and not isinstance(raw[key], str):
             raise InputError(f"{where}: {key} must be text")
@@ -356,7 +471,8 @@ def validate_case(raw, where):
         checks.append(check)
     return {"id": raw["id"], "input": raw["input"], "context": raw.get("context"), "category": raw["category"],
             "label_status": raw["label_status"], "should_trigger": trigger, "split": raw.get("split"),
-            "expected": raw.get("expected"), "reference": raw.get("reference"), "checks": checks}
+            "expected": raw.get("expected"), "reference": raw.get("reference"), "checks": checks,
+            "expected_label": raw.get("expected_label")}
 
 
 def load_cases(path, split=None):
@@ -626,9 +742,30 @@ def call_judge_pairwise(ctx, case, criterion, first, second):
     if not result["ok"]:
         return None, f"judge adapter failed: {result['reason']}"
     data = result["data"]
-    if data.get("preferred") not in ("first", "second", "tie") or not isinstance(data.get("reason"), str) or not data["reason"].strip():
-        return None, 'judge reply must be {"preferred": "first"|"second"|"tie", "reason": non-empty text}'
+    if data.get("preferred") not in ("first", "second", "tie", "unsure") or not isinstance(data.get("reason"), str) or not data["reason"].strip():
+        return None, 'judge reply must be {"preferred": "first"|"second"|"tie"|"unsure", "reason": non-empty text}'
     return {"preferred": data["preferred"], "reason": data["reason"]}, None
+
+
+def repeated_judgment(call, repeats, groups, identity, field, abstention):
+    replies = [call() for _ in range(repeats)]
+    counts = Counter(reply[field] for reply, _ in replies if reply is not None and reply[field] != abstention)
+    errors = sum(reply is None for reply, _ in replies)
+    substantive = sum(counts.values())
+    groups.append({"id": identity, "errors": errors, "abstentions": repeats - substantive - errors,
+                   "modal_share": max(counts.values()) / repeats if substantive == repeats else None})
+    return replies[0]  # The first call is the only calibration observation.
+
+
+def repeat_stability(groups, repeats, not_attempted):
+    shares = [group["modal_share"] for group in groups if group["modal_share"] is not None]
+    return {"repeats": repeats, "groups_attempted": len(groups), "calls": repeats * len(groups),
+            "extra_calls": (repeats - 1) * len(groups), "complete": len(shares), "not_attempted": not_attempted,
+            "incomplete": len(groups) - len(shares),
+            "modal_share_mean": sum(shares) / len(shares) if shares else None,
+            "unstable": [g["id"] for g in groups if g["modal_share"] is not None and g["modal_share"] < 1],
+            "excluded_groups": [g["id"] for g in groups if g["modal_share"] is None],
+            "abstentions": sum(g["abstentions"] for g in groups), "errors": sum(g["errors"] for g in groups)}
 
 
 def run_checks(case, response, ctx):
@@ -727,17 +864,20 @@ def zero_outcomes():
     return {name: 0 for name in OUTCOMES}
 
 
-def breakdown(records, key_of):
-    groups = {}
+def breakdown(records, key_of, k):
+    groups, counts = {}, {}
     for record in records:
-        group = groups.setdefault(key_of(record), {"cases": 0, "trials": 0, "outcomes": zero_outcomes()})
+        key = key_of(record)
+        group = groups.setdefault(key, {"cases": 0, "trials": 0, "outcomes": zero_outcomes()})
+        counts.setdefault(key, []).append((record["pass_count"], record["graded_count"]))
         group["cases"] += 1
         for trial in record["trials"]:
             group["trials"] += 1
             group["outcomes"][trial["outcome"]] += 1
-    for group in groups.values():
+    for key, group in groups.items():
         out = group["outcomes"]
         group["pass_rate_graded"] = rate(out["pass"], out["pass"] + out["fail"])
+        group["uncertainty"] = {"pass_rate_graded": rate_uncertainty(counts[key], k)}
     return groups
 
 
@@ -785,7 +925,9 @@ def summarize_run(args, cases, records, digest, started, system_text, judge_text
         repeated = {"k": k, "cases_all_graded": len(eligible),
                     "pass_at_k": dict(name=f"pass@{k}", **rate(sum(1 for r in eligible if r["pass_at_k"]), len(eligible))),
                     "pass_pow_k": dict(name=f"pass^{k}", **rate(sum(1 for r in eligible if r["pass_pow_k"]), len(eligible))),
-                    "excluded_cases": [r["case_id"] for r in records if not r["all_graded"]]}
+                    "excluded_cases": [r["case_id"] for r in records if not r["all_graded"]],
+                    "uncertainty": {name: rate_uncertainty(((r[name], 1) for r in eligible), 1)
+                                    for name in ("pass_at_k", "pass_pow_k")}}
     note = TRIAL_NOTE_ONE.format(n=len(cases)) if k == 1 else TRIAL_NOTE_MANY.format(k=k)
     return {
         "schema": SCHEMA_RUN, "status": "complete", "started_at": started, "finished_at": now_utc(),
@@ -795,11 +937,15 @@ def summarize_run(args, cases, records, digest, started, system_text, judge_text
         "outcomes": outcomes,
         "pass_rate_graded": rate(outcomes["pass"], graded),
         "pass_rate_all": rate(outcomes["pass"], len(trials)),
+        "uncertainty": {
+            "pass_rate_graded": rate_uncertainty(((r["pass_count"], r["graded_count"]) for r in records), k),
+            "pass_rate_all": rate_uncertainty(((r["pass_count"], len(r["trials"])) for r in records), k),
+        },
         "excluded_from_graded_rate": {n: outcomes[n] for n in ("execution_error", "grading_error", "ungraded")},
-        "by_category": breakdown(records, lambda r: r["category"]),
-        "by_should_trigger": breakdown(records, lambda r: "unset" if r["should_trigger"] is None else str(r["should_trigger"]).lower()),
-        "by_split": breakdown(records, lambda r: r["split"] or "unset"),
-        "by_label_status": breakdown(records, lambda r: r["label_status"]),
+        "by_category": breakdown(records, lambda r: r["category"], k),
+        "by_should_trigger": breakdown(records, lambda r: "unset" if r["should_trigger"] is None else str(r["should_trigger"]).lower(), k),
+        "by_split": breakdown(records, lambda r: r["split"] or "unset", k),
+        "by_label_status": breakdown(records, lambda r: r["label_status"], k),
         "repeated_trials": repeated, "trials_note": note,
         "judge": {"used": status == "UNVALIDATED", "status": status, "authoritative": False, "reasons": reasons,
                   "statement": statement, "judge_checks_in_cases": judge_checks, "trials_using_judge": len(judged),
@@ -826,13 +972,31 @@ def print_run_report(summary, records):
             print(f"  {record['case_id']}: {record['pass_count']}/{record['graded_count']} graded trials passed ({names}){tail}")
     total = summary["trials_total"]
     print("Outcomes over all trials: " + ", ".join(f"{n} {summary['outcomes'][n]}/{total}" for n in OUTCOMES))
-    print(f"Pass rate over graded trials (pass + fail): {fmt_rate(summary['pass_rate_graded'])}; "
+    uncertainty = summary["uncertainty"]
+    print(f"Pass rate over graded trials (pass + fail): {fmt_rate(summary['pass_rate_graded'], uncertainty['pass_rate_graded'])}; "
           f"excluded: {summary['excluded_from_graded_rate']}")
-    print(f"Pass rate over all trials: {fmt_rate(summary['pass_rate_all'])}")
+    case_mean = uncertainty["pass_rate_graded"]["case_mean"]
+    if case_mean:
+        print(f"Mean of per-case pass rates over graded trials: {case_mean['mean']:.4f} over {case_mean['eligible_cases']} cases "
+              f"with a graded trial; {fmt_interval(case_mean)}")
+    print(f"Pass rate over all trials: {fmt_rate(summary['pass_rate_all'], uncertainty['pass_rate_all'])}")
     if summary["repeated_trials"]:
         rep = summary["repeated_trials"]
-        print(f"pass@{k} {fmt_rate(rep['pass_at_k'])} and pass^{k} {fmt_rate(rep['pass_pow_k'])} over {rep['cases_all_graded']} cases with all trials graded; "
+        print(f"pass@{k} {fmt_rate(rep['pass_at_k'], rep['uncertainty']['pass_at_k'])} and "
+              f"pass^{k} {fmt_rate(rep['pass_pow_k'], rep['uncertainty']['pass_pow_k'])} over {rep['cases_all_graded']} cases with all trials graded; "
               f"left out: {rep['excluded_cases'] or 'none'}")
+    if "subset_metrics" in summary:
+        subset = summary["subset_metrics"]
+        for key, label in (("pass_at_k", "pass@"), ("pass_pow_k", "pass^")):
+            estimate = "n/a" if subset[key] is None else f"{subset[key]:.4f}"
+            print(f"Subset {label}{subset['k']}: {estimate}; {fmt_interval(subset['uncertainty'][key])}; "
+                  f"{subset['eligible_cases']} cases, {len(subset['excluded_cases'])} excluded")
+    if "classification" in summary:
+        classification = summary["classification"]
+        for label, scores in classification["label"]["per_label"].items():
+            print(f"Label {label!r}: {fmt_precision_recall(scores)}")
+        trigger = classification["trigger"]
+        print(f"Trigger: {fmt_precision_recall(trigger)}; false {trigger['false_triggers']}, missed {trigger['missed_triggers']}")
     print(summary["trials_note"])
     judge = summary["judge"]
     print(f"Judge: {judge['status']}. {judge['statement']}")
@@ -847,9 +1011,104 @@ def print_run_report(summary, records):
     print("Exit 0 means every trial passed and no pass relied on an UNVALIDATED judge. It does not mean the decision rule was met.")
 
 
+def subset_metrics(records, trials, k):
+    eligible = [r["pass_count"] for r in records if r["all_graded"]]
+    subsets = Fraction(math.comb(trials, k))
+    scores = {
+        "pass_at_k": [1 - math.comb(trials - passed, k) / subsets for passed in eligible],
+        "pass_pow_k": [math.comb(passed, k) / subsets for passed in eligible],
+    }
+    count = len(eligible)
+    uncertainty = {}
+    for name, wins in scores.items():
+        if k == trials:
+            uncertainty[name] = rate_uncertainty(((int(value), 1) for value in wins), 1)
+        else:
+            scaled = ((float(value) * trials, trials) for value in wins)
+            uncertainty[name] = rate_uncertainty(scaled, trials)
+    return {"k": k, "K": trials, "eligible_cases": count,
+            "excluded_cases": [r["case_id"] for r in records if not r["all_graded"]],
+            **{name: float(sum(wins) / count) if count else None for name, wins in scores.items()},
+            "uncertainty": uncertainty}
+
+
+def classification_metrics(cases, records, k, truth_field, output_field, is_valid):
+    support, counts, confusion = Counter(), Counter(), Counter()
+    observed, coverage, selected = [], [], []
+    for case, record in zip(cases, records):
+        truth = case[truth_field]
+        if truth is None:
+            counts["inapplicable"] += k
+            continue
+        if case["label_status"] != "confirmed":
+            counts["unconfirmed"] += k
+            continue
+        case_id = case["id"]
+        selected.append(case_id)
+        support[truth] += k
+        usable = 0
+        for trial in record["trials"]:
+            response = trial["response"]
+            if response is None:
+                counts["execution_errors"] += 1
+                continue
+            output = response["output"]
+            if not isinstance(output, dict):
+                counts["malformed"] += 1
+            elif output_field not in output:
+                counts["missing"] += 1
+            elif not is_valid(output[output_field]):
+                counts["malformed"] += 1
+            else:
+                prediction = output[output_field]
+                confusion[truth, prediction] += 1
+                observed.append({"case_id": case_id, "truth": truth, "prediction": prediction})
+                usable += 1
+        coverage.append((usable, k))
+    report = {name: counts[name] for name in ("inapplicable", "unconfirmed", "execution_errors", "missing", "malformed")}
+    report.update(truth_support=sum(support.values()), evaluable_support=len(observed),
+                  prediction_coverage=rate(len(observed), sum(support.values())),
+                  uncertainty={"prediction_coverage": rate_uncertainty(coverage, k)})
+
+    def class_metrics(label):
+        tp = confusion[label, label]
+        predicted = sum(n for (_, actual), n in confusion.items() if actual == label)
+        evaluable = sum(n for (expected, _), n in confusion.items() if expected == label)
+        return {"support": support[label], "evaluable_support": evaluable,
+                "tp": tp, "fp": predicted - tp, "fn": evaluable - tp,
+                "precision": rate(tp, predicted), "recall": rate(tp, evaluable),
+                "uncertainty": {
+                    "precision": grouped_rate_uncertainty(observed, selected, k, lambda r: r["prediction"] == label,
+                                                          lambda r: r["truth"] == label),
+                    "recall": grouped_rate_uncertainty(observed, selected, k, lambda r: r["truth"] == label,
+                                                       lambda r: r["prediction"] == label),
+                }}
+
+    if truth_field == "should_trigger":
+        metrics = class_metrics(True)
+        report["uncertainty"].update(metrics.pop("uncertainty"))
+        for key in ("tp", "fp", "fn", "precision", "recall"):
+            report[key] = metrics[key]
+        report.update({"tn": confusion[False, False],
+                       "false_triggers": metrics["fp"], "missed_triggers": metrics["fn"]})
+    else:
+        labels = sorted(set(support) | {predicted for _, predicted in confusion})
+        report["per_label"] = {label: class_metrics(label) for label in labels}
+        report["confusion"] = [{"expected": expected, "observed": predicted, "count": n}
+                               for (expected, predicted), n in sorted(confusion.items())]
+    return report
+
+
+def fmt_precision_recall(scores):
+    evidence = scores["uncertainty"]
+    return ", ".join(f"{key} {fmt_rate(scores[key], evidence[key])}" for key in ("precision", "recall"))
+
+
 def cmd_run(args):
     if args.trials < 1:
         raise InputError("--trials must be a positive integer")
+    if args.metric_k is not None and not 1 <= args.metric_k <= args.trials:
+        raise InputError("--metric-k must be between 1 and --trials")
     system_argv = parse_command(args.system, "--system")
     judge_argv = parse_command(args.judge, "--judge") if args.judge else None
     _, cases, digest = load_cases(args.cases, args.split)
@@ -869,6 +1128,15 @@ def cmd_run(args):
         print("interrupted: the run did not complete, so no summary.json was written", file=sys.stderr)
         return 130
     summary = summarize_run(args, cases, records, digest, started, args.system, args.judge, ctx)
+    if args.metric_k is not None:
+        summary["subset_metrics"] = subset_metrics(records, args.trials, args.metric_k)
+    if args.classification:
+        summary["classification"] = {
+            "label": classification_metrics(cases, records, args.trials, "expected_label", "label",
+                                            lambda value: isinstance(value, str) and bool(value.strip())),
+            "trigger": classification_metrics(cases, records, args.trials, "should_trigger", "triggered",
+                                              lambda value: isinstance(value, bool)),
+        }
     write_json(os.path.join(args.out, "summary.json"), summary)
     print_run_report(summary, records)
     all_passed = summary["outcomes"]["pass"] == summary["trials_total"]
@@ -984,6 +1252,9 @@ def rubric_status(rubric, rule):
 
 
 def cmd_check_graders(args):
+    repeats = args.judge_repeats
+    if repeats > 1 and (args.split != "dev" or not args.judge):
+        raise InputError("--judge-repeats 3 requires --split dev and --judge")
     if (args.min_per_class is None) != (args.min_class_agreement is None):
         raise InputError("--min-per-class and --min-class-agreement go together: give both or neither")
     rule = None
@@ -997,6 +1268,10 @@ def cmd_check_graders(args):
     selected = [e for e in examples if args.split is None or e["split"] == args.split]
     if not selected:
         raise InputError(f"no examples left after --split {args.split}")
+    held_out = sorted(e["example_id"] for e in selected if e["case"]["split"] == "test")
+    if repeats > 1 and held_out:
+        # the example's own split selects it, but the judge would see the held-out case's input and reference three times
+        raise InputError(f"--judge-repeats 3 is for dev material only; example(s) {', '.join(held_out)} reference test-split cases")
     prepare_out(args.out)
     ctx = Context(args.timeout, judge_argv, "skip")
     rubrics = {}
@@ -1009,6 +1284,8 @@ def cmd_check_graders(args):
                     "excluded_unsure": 0, "judge_unknown": 0, "judge_errors": 0, "labels_without_judge": 0,
                     "records": {"human": [], "illustrative": []}})
                 rubric["used_in"].append({"case_id": case["id"], "check_id": check["id"]})
+                if repeats > 1:
+                    rubric.setdefault("repeat_groups", [])
     defects, check_errors, incomplete, excluded_unsure, used = [], [], [], 0, 0
     have_valid, have_invalid = set(), set()
     for ex in selected:
@@ -1022,7 +1299,11 @@ def cmd_check_graders(args):
             if judge_argv is None:
                 rubric["labels_without_judge"] += 1
                 continue
-            verdict, why = call_judge_absolute(ctx, case, check, ex["response"])
+            if repeats > 1:
+                verdict, why = repeated_judgment(lambda: call_judge_absolute(ctx, case, check, ex["response"]),
+                                                 repeats, rubric["repeat_groups"], ex["example_id"], "verdict", "unknown")
+            else:
+                verdict, why = call_judge_absolute(ctx, case, check, ex["response"])
             if verdict is None:
                 rubric["judge_errors"] += 1
             elif verdict["verdict"] == "unknown":
@@ -1072,6 +1353,8 @@ def cmd_check_graders(args):
             records = rubric.pop("records")
             rubric["human"], rubric["illustrative"] = calibration_block(records["human"]), calibration_block(records["illustrative"])
             rubric["status"], rubric["reasons"], rubric["statement"] = rubric_status(rubric, rule)
+            if repeats > 1:
+                rubric["repeat_stability"] = repeat_stability(rubric.pop("repeat_groups"), repeats, rubric["excluded_unsure"])
             rubric_list.append(rubric)
         all_meet = all(r["status"] == "MEETS_TARGETS" for r in rubric_list)
         judge_block = {"identity": command_identity(args.judge) if args.judge else None, "split": args.split or "all", "rule": rule,
@@ -1201,26 +1484,62 @@ def load_human_pair_labels(path):
     return labels
 
 
-def judge_pair(ctx, case, criterion, a_resp, b_resp):
+def judge_pair(ctx, case, criterion, a_resp, b_resp, repeat_groups=None, trial=None):
     """Judge one pair in both orders. Returns the pair record.
 
     Both orders are always attempted, so a failure of the first one does not hide the second. Each order keeps its
     own valid verdict or its own error. The pair is a judge_error when either order failed."""
     orders, normalized, errors = {}, {}, []
-    for name, first, second, mapping in (("ab", a_resp, b_resp, {"first": "A", "second": "B", "tie": "tie"}),
-                                         ("ba", b_resp, a_resp, {"first": "B", "second": "A", "tie": "tie"})):
-        verdict, why = call_judge_pairwise(ctx, case, criterion, first, second)
+    for name, first, second, mapping in (("ab", a_resp, b_resp, {"first": "A", "second": "B"}),
+                                         ("ba", b_resp, a_resp, {"first": "B", "second": "A"})):
+        if repeat_groups is None:
+            verdict, why = call_judge_pairwise(ctx, case, criterion, first, second)
+        else:
+            identity = {"case_id": case["id"], "trial": trial, "order": name}
+            verdict, why = repeated_judgment(lambda: call_judge_pairwise(ctx, case, criterion, first, second),
+                                             3, repeat_groups, identity, "preferred", "unsure")
         if verdict is None:
             orders[name] = {"error": why}
             errors.append(f"order {name.upper()}: {why}")
             continue
-        orders[name] = {"preferred": verdict["preferred"], "winner": mapping[verdict["preferred"]], "reason": verdict["reason"]}
-        normalized[name] = mapping[verdict["preferred"]]
+        preferred = verdict["preferred"]
+        normalized[name] = mapping.get(preferred, preferred)
+        orders[name] = {"preferred": preferred, "winner": None if preferred == "unsure" else normalized[name],
+                        "reason": verdict["reason"]}
     if errors:
         return {"status": "judge_error", "winner": None, "reason": "; ".join(errors), "orders": orders}
+    elif "unsure" in normalized.values():
+        return {"status": "abstained", "winner": None, "reason": "one or both orders had insufficient evidence", "orders": orders}
     if normalized["ab"] == normalized["ba"]:
         return {"status": "consistent", "winner": normalized["ab"], "reason": None, "orders": orders}
     return {"status": "inconsistent", "winner": None, "reason": f"order AB chose {normalized['ab']}, order BA chose {normalized['ba']}", "orders": orders}
+
+
+def paired_evidence(a_trials, b_trials, k):
+    by_case = {}
+    for (case_id, trial), a_record in a_trials.items():
+        b_record = b_trials[(case_id, trial)]
+        by_case.setdefault(case_id, []).append((a_record["outcome"], b_record["outcome"]))
+    scores, excluded = {}, []
+    for case_id, outcomes in sorted(by_case.items()):
+        if any(outcome not in ("pass", "fail") for pair in outcomes for outcome in pair):
+            excluded.append(case_id)
+        else:
+            pairs = [sum(outcome == "pass" for outcome in arm) for arm in zip(*outcomes)]
+            scores[case_id] = (pairs[1] - pairs[0]) / k
+    n = len(scores)
+    mean = sum(scores.values()) / n if n else None
+    se = math.sqrt(sum((value - mean) ** 2 for value in scores.values()) / (n * (n - 1))) if n >= 2 else None
+    paired = {"direction": "B minus A", "eligible_cases": n, "excluded_cases": excluded, "mean": mean, "se": se}
+    if k == 1:
+        losses = sum(score == -1 for score in scores.values())
+        gains = sum(score == 1 for score in scores.values())
+        p_value = exact_two_sided_p(losses, gains) if n else None
+        paired.update(method="clopper_pearson_bonferroni", ci95=paired_binary_ci(gains, losses, n),
+                      mcnemar={"a_pass_b_fail": losses, "a_fail_b_pass": gains, "p_value": p_value})
+    else:
+        paired.update(method="hoeffding", ci95=bounded_interval(mean, 2, n, -1, 1) if n else None)
+    return paired
 
 
 def cmd_compare(args):
@@ -1238,6 +1557,8 @@ def cmd_compare(args):
     for key in ("split", "trials_per_case"):
         if a_summary[key] != b_summary[key]:
             raise InputError(f"the runs differ in {key}: {a_summary[key]} vs {b_summary[key]}")
+    if args.judge_repeats > 1 and (a_summary["split"] != "dev" or not judge_argv):
+        raise InputError("--judge-repeats 3 requires --judge and two --split dev runs")
     # both runs are proved to hold exactly the pairs of this dataset and split, so they cover the same cases and trials
     a_trials = load_run_trials(args.a, a_summary, cases, "A")
     b_trials = load_run_trials(args.b, b_summary, cases, "B")
@@ -1254,25 +1575,36 @@ def cmd_compare(args):
               "a_dir": os.path.abspath(args.a), "b_dir": os.path.abspath(args.b),
               "outcome_changes": {"pairs_total": len(keys), "changed": len(changes), "unchanged": len(keys) - len(changes),
                                   "by_change": dict(Counter(c["change"] for c in changes)), "changes": changes},
-              "pairwise": None, "api_key_env_removed": ctx.env_removed}
+              "paired": paired_evidence(a_trials, b_trials, k), "pairwise": None, "api_key_env_removed": ctx.env_removed}
     print(f"write-evals compare: {len(keys)} case-trial pairs, {len(changes)} changed outcome, {len(keys) - len(changes)} unchanged")
     for change in changes:
         print(f"  {change['case_id']} trial {change['trial']}: {change['change']}")
     print(note)
+    paired = report["paired"]
+    mean = "n/a" if paired["mean"] is None else f"{paired['mean']:.4f}"
+    print(f"Paired pass difference (B minus A): {mean}; {fmt_interval(paired)}; "
+          f"{paired['eligible_cases']} cases, {len(paired['excluded_cases'])} excluded")
+    if "mcnemar" in paired:
+        print(f"  Exact McNemar p-value: {paired['mcnemar']['p_value']}")
     exit_code = 0
     if judge_argv:
-        pairs, single = [], Counter()
+        pairs, single, slots = [], Counter(), Counter()
+        repeat_groups = [] if args.judge_repeats > 1 else None
         for case_id, trial in keys:
             a_resp, b_resp = a_trials[(case_id, trial)]["response"], b_trials[(case_id, trial)]["response"]
             if a_resp is None or b_resp is None:
                 missing = " and ".join(n for n, r in (("A", a_resp), ("B", b_resp)) if r is None)
                 pair = {"status": "not_compared", "winner": None, "reason": f"no response from run {missing}", "orders": {}}
             else:
-                pair = judge_pair(ctx, by_id[case_id], args.criterion, a_resp, b_resp)
+                pair = judge_pair(ctx, by_id[case_id], args.criterion, a_resp, b_resp, repeat_groups, trial)
             pair.update(case_id=case_id, trial=trial)
             for order in pair["orders"].values():
                 if "preferred" in order:  # every valid single-order verdict counts, also from a pair whose other order failed
                     single[order["preferred"]] += 1
+            if pair["status"] == "inconsistent":
+                picks = {order["preferred"] for order in pair["orders"].values()}
+                slot = picks.pop() + "_both" if len(picks) == 1 else "with_tie"
+                slots[slot] += 1
             pairs.append(pair)
         with open(os.path.join(args.out, "pairs.jsonl"), "w", encoding="utf-8") as handle:
             for pair in pairs:
@@ -1281,39 +1613,60 @@ def cmd_compare(args):
         consistent = [p for p in pairs if p["status"] == "consistent"]
         wins = Counter(p["winner"] for p in consistent)
         valid = count["consistent"] + count["inconsistent"]
+        case_ids = sorted({case_id for case_id, _ in keys})
+        uncertainty = {
+            name: grouped_rate_uncertainty(pairs, case_ids, k, lambda p: p["status"] == "consistent",
+                                           lambda p: p["winner"] == winner)
+            for name, winner in (("a_wins", "A"), ("b_wins", "B"), ("ties", "tie"))
+        }
+        uncertainty["position_consistency"] = grouped_rate_uncertainty(
+            pairs, case_ids, k, lambda p: p["status"] in ("consistent", "inconsistent"),
+            lambda p: p["status"] == "consistent")
         pairwise = {
             "criterion": args.criterion, "judge": command_identity(args.judge), "pairs_total": len(pairs),
-            "pairs_attempted_in_both_orders": len(pairs) - count["not_compared"], "pairs_judged_in_both_orders": valid,
+            "pairs_attempted_in_both_orders": len(pairs) - count["not_compared"],
+            "pairs_judged_in_both_orders": valid + count["abstained"],
             "not_compared": count["not_compared"], "judge_errors": count["judge_error"], "consistent": count["consistent"],
-            "inconsistent": count["inconsistent"],
+            "inconsistent": count["inconsistent"], "abstained": count["abstained"],
+            "inconsistent_by_slot": {name: slots[name] for name in ("first_both", "second_both", "with_tie")},
             "consistent_pairs": [{"case_id": p["case_id"], "trial": p["trial"], "winner": p["winner"]} for p in consistent],
             "inconsistent_pairs": [{"case_id": p["case_id"], "trial": p["trial"]} for p in pairs if p["status"] == "inconsistent"],
             "a_wins": wins["A"], "b_wins": wins["B"], "ties": wins["tie"],
             "rates_over_consistent_pairs": {"a_wins": rate(wins["A"], len(consistent)), "b_wins": rate(wins["B"], len(consistent)), "ties": rate(wins["tie"], len(consistent))},
             "position_consistency": rate(count["consistent"], valid),
-            "single_order_choices": {name: single[name] for name in ("first", "second", "tie")},
+            "uncertainty": uncertainty,
+            "single_order_choices": {name: single[name] for name in ("first", "second", "tie", "unsure")},
             "statement": POSITION_STATEMENT, "judge_status": "UNVALIDATED", "authoritative": False, "judge_statement": JUDGE_UNVALIDATED,
             "human_labels": None}
+        if repeat_groups is not None:
+            pairwise["repeat_stability"] = repeat_stability(repeat_groups, args.judge_repeats, 2 * count["not_compared"])
         if labels is not None:
-            pairwise["human_labels"] = human_pair_agreement(pairs, labels)
+            pairwise["human_labels"] = human_pair_agreement(pairs, labels, case_ids, k)
         report["pairwise"] = pairwise
-        print(f"Pairs: {len(pairs)}; consistent {count['consistent']}, inconsistent {count['inconsistent']}, not compared {count['not_compared']}, judge errors {count['judge_error']}")
-        print(f"Attempted in both orders: {pairwise['pairs_attempted_in_both_orders']} pairs. Judged in both orders: {valid} pairs "
-              f"(the consistency and winner counts use only these).")
-        print(f"A wins {fmt_rate(pairwise['rates_over_consistent_pairs']['a_wins'])}, B wins {fmt_rate(pairwise['rates_over_consistent_pairs']['b_wins'])}, ties {fmt_rate(pairwise['rates_over_consistent_pairs']['ties'])} (over consistent pairs)")
-        print(f"Position consistency: {fmt_rate(pairwise['position_consistency'])}")
+        print(f"Pairs: {len(pairs)}; consistent {count['consistent']}, inconsistent {count['inconsistent']}, "
+              f"abstained {count['abstained']}, not compared {count['not_compared']}, judge errors {count['judge_error']}")
+        print(f"Attempted in both orders: {pairwise['pairs_attempted_in_both_orders']} pairs. "
+              f"Judged in both orders: {pairwise['pairs_judged_in_both_orders']} pairs; "
+              f"{valid} conclusive pairs enter the consistency count.")
+        rates = pairwise["rates_over_consistent_pairs"]
+        print(f"A wins {fmt_rate(rates['a_wins'], uncertainty['a_wins'])}, "
+              f"B wins {fmt_rate(rates['b_wins'], uncertainty['b_wins'])}, "
+              f"ties {fmt_rate(rates['ties'], uncertainty['ties'])} (over consistent pairs)")
+        print(f"Position consistency: {fmt_rate(pairwise['position_consistency'], uncertainty['position_consistency'])}")
         print(POSITION_STATEMENT)
         print(f"Judge: UNVALIDATED. {JUDGE_UNVALIDATED}")
         if labels is not None:
             hl = pairwise["human_labels"]
             print(f"Human labels: {hl['labels_used']} used, {hl['excluded']['unsure']} unsure, {hl['excluded']['unmatched']} unmatched, "
                   f"{hl['excluded']['unusable']} unusable; {len(hl['disagreements'])} disagreement(s). Still UNVALIDATED.")
-        exit_code = 0 if not (count["judge_error"] or count["inconsistent"] or count["not_compared"]) else 1
+            raw = hl["raw_agreement"]
+            print(f"Human agreement: {raw['agreed']}/{raw['n']}; {fmt_interval(hl['uncertainty']['raw_agreement'])}")
+        exit_code = 0 if count["consistent"] == len(pairs) else 1
     write_json(os.path.join(args.out, "comparison.json"), report)
     return exit_code
 
 
-def human_pair_agreement(pairs, labels):
+def human_pair_agreement(pairs, labels, case_ids, k):
     """Compare human pair labels with the judge on the same recorded pairs. Never promotes the judge."""
     by_key = {(p["case_id"], p["trial"]): p for p in pairs}
     excluded = {"unsure": 0, "unmatched": 0, "unusable": 0}
@@ -1324,21 +1677,30 @@ def human_pair_agreement(pairs, labels):
             excluded["unmatched"] += 1
         elif label["preferred"] == "unsure":
             excluded["unsure"] += 1
-        elif pair["status"] not in ("consistent", "inconsistent"):
+        elif pair["status"] not in ("consistent", "inconsistent", "abstained"):
             excluded["unusable"] += 1
         else:
-            judge = "inconsistent" if pair["status"] == "inconsistent" else pair["winner"].lower()
+            judge = pair["winner"].lower() if pair["status"] == "consistent" else pair["status"]
             records.append({"case_id": case_id, "trial": trial, "human": label["preferred"], "judge": judge, "note": label["note"]})
-    classes = {}
+    classes, class_uncertainty = {}, {}
     for name in ("a", "b", "tie"):
         n = sum(1 for r in records if r["human"] == name)
         agreed = sum(1 for r in records if r["human"] == name and r["judge"] == name)
-        classes[name] = {"n": n, "agreed": agreed, "agreement": round(agreed / n, 4) if n else None, "ci95": wilson(agreed, n)}
+        evidence = grouped_rate_uncertainty(records, case_ids, k, lambda r: r["human"] == name,
+                                            lambda r: r["judge"] == name)
+        class_uncertainty[name] = evidence
+        classes[name] = {"n": n, "agreed": agreed, "agreement": round(agreed / n, 4) if n else None, "ci95": evidence["ci95"]}
     agreed_all = sum(1 for r in records if r["human"] == r["judge"])
-    return {"labels_used": len(records), "excluded": excluded,
+    judge_labels = ["a", "b", "tie", "inconsistent"]
+    abstentions = sum(r["judge"] == "abstained" for r in records)
+    if abstentions:
+        judge_labels.append("abstained")
+    return {"labels_used": len(records), "excluded": excluded, "abstained_disagreements": abstentions,
             "confusion": [{"human": h, "judge": j, "count": sum(1 for r in records if r["human"] == h and r["judge"] == j)}
-                          for h in ("a", "b", "tie") for j in ("a", "b", "tie", "inconsistent")],
+                          for h in ("a", "b", "tie") for j in judge_labels],
             "per_human_class": classes, "raw_agreement": {"agreed": agreed_all, "n": len(records), "value": round(agreed_all / len(records), 4) if records else None},
+            "uncertainty": {"per_human_class": class_uncertainty, "raw_agreement": grouped_rate_uncertainty(
+                records, case_ids, k, lambda r: True, lambda r: r["human"] == r["judge"])},
             "disagreements": [r for r in records if r["human"] != r["judge"]],
             "status": "UNVALIDATED", "note": "A pairwise judge stays UNVALIDATED until a person reviews adequate task-specific human evidence."}
 
@@ -1387,6 +1749,8 @@ def build_parser():
     run.add_argument("--system", required=True, metavar="CMD", help="system adapter command (JSON on stdin, JSON on stdout)")
     run.add_argument("--judge", metavar="CMD", help="judge adapter command, needed only for judge checks")
     run.add_argument("--trials", type=int, default=1, metavar="K", help="trials per case (default 1)")
+    run.add_argument("--metric-k", type=int, metavar="k", help="subset pass@k and pass^k for 1 <= k <= --trials")
+    run.add_argument("--classification", action="store_true", help="score explicit label and trigger predictions")
     run.add_argument("--split", choices=SPLITS, help="run only cases with this split")
     run.set_defaults(func=cmd_run)
 
@@ -1395,6 +1759,8 @@ def build_parser():
     grade.add_argument("--examples", required=True, metavar="FILE", help="grader-examples.jsonl")
     grade.add_argument("--judge", metavar="CMD", help="judge adapter command, needed to compare a judge with the labels")
     grade.add_argument("--split", choices=SPLITS, help="use only examples with this split")
+    grade.add_argument("--judge-repeats", type=int, choices=(3,), default=1,
+                       help="three identical judgments per dev judge-check label; a whole-case label is judged once")
     grade.add_argument("--min-per-class", type=int, metavar="N", help="acceptance rule: human labels needed in each class")
     grade.add_argument("--min-class-agreement", type=agreement_target, metavar="X",
                        help="acceptance rule: agreement needed in each class (0-1, compared exactly as written)")
@@ -1407,6 +1773,7 @@ def build_parser():
     compare.add_argument("--judge", metavar="CMD", help="pairwise judge adapter command")
     compare.add_argument("--criterion", metavar="TEXT", help="the one criterion the judge compares on")
     compare.add_argument("--human-labels", metavar="FILE", help='human pair labels: {"case_id", "trial", "preferred": a|b|tie|unsure}')
+    compare.add_argument("--judge-repeats", type=int, choices=(3,), default=1, help="three identical judgments per order on dev runs")
     compare.set_defaults(func=cmd_compare)
     return parser
 

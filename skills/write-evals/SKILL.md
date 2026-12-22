@@ -33,7 +33,7 @@ An eval that cannot fail, or that counts what never ran as passed, is worse than
 ## Hard rules
 
 - Never report an eval that did not run, or a case without a verdict, as passed. Report aggregates only from the `summary.json` of a completed run (`grader-check.json` and `comparison.json` for graders and comparisons); read individual outputs and grades from `results.jsonl`.
-- Give every rate as x/y and say what was excluded.
+- Give every rate as x/y with its 95% interval where available, and say what was excluded and why.
 - With one trial per case, repeat the harness's single-trial statement. A single trial is not a per-case pass rate.
 - Never invent an expected output or a label. Mark it `uncertain` or `missing` and say so in the report.
 - An LLM judge is UNVALIDATED until its calibration rule is met and its disagreements are read. Its verdicts are never ground truth.

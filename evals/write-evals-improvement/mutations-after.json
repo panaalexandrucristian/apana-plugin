@@ -1,0 +1,148 @@
+{
+  "harness_sha256": "45af528811d617e278cb206f4351b8c3a5ae81d1c766312c11a4771e3f874a4d",
+  "input_sha256": {
+    "README.md": "e283d942c686a36e0ed561c1f8ddf3758b6c2147ea604e2de0e98dfbf21d943f",
+    "live.py": "0021680ed6fa5216b7162628bf7581c69e7fbc31052fa6d604b1507a14140084",
+    "offline.py": "1bab306e00302bb5717e2b402d6ac76dff0f86db78c0ce0aeb30a5b932565e58"
+  },
+  "mutations": {
+    "collapse_error": {
+      "control_exit": 0,
+      "diagnostic": "AssertionError: {'crash': 'fail', 'garbage': 'fail', 'sleep': 'fail'[13 chars]ass'} != {'crash': 'grading_error', 'garbage': 'grading_error[40 chars]ass'}",
+      "failing_lines": [
+        "self.assertEqual({k: v[0] for k, v in self.outcomes(out).items()},"
+      ],
+      "intended_assertion": "self.outcomes(out).items()",
+      "mutant_exit": 1,
+      "scope": "common",
+      "status": "killed"
+    },
+    "float_tail_mcnemar": {
+      "control_exit": 0,
+      "diagnostic": "AssertionError: '<5e-324' != 5e-324",
+      "failing_lines": [
+        "self.assertEqual(extreme[\"mcnemar\"][\"p_value\"], 2.0 ** -1074)"
+      ],
+      "intended_assertion": "2.0 ** -1074",
+      "mutant_exit": 1,
+      "scope": "feature",
+      "status": "killed"
+    },
+    "held_out_guard": {
+      "control_exit": 0,
+      "diagnostic": "AssertionError: 1 != 2 : ",
+      "failing_lines": [
+        "self.assertEqual(proc.returncode, 2, proc.stderr)"
+      ],
+      "intended_assertion": "proc.returncode, 2",
+      "mutant_exit": 1,
+      "scope": "feature",
+      "status": "killed"
+    },
+    "invalid_negation": {
+      "control_exit": 0,
+      "diagnostic": "AssertionError: 'pass' != 'fail'",
+      "failing_lines": [
+        "self.assertEqual(self.verdict(negated, {\"output\": output}), \"fail\", f\"{label} must not become a pass\")",
+        "self.assertEqual(self.verdict({**negated, \"field\": \"state\"}, {\"output\": \"x\", \"state\": \"not json\"}), \"fail\")",
+        "self.assertEqual(self.verdict({**negated, \"path\": \"status.code\"}, {\"output\": output}), \"fail\")"
+      ],
+      "intended_assertion": "self.verdict(negated, {\"output\": output})",
+      "mutant_exit": 1,
+      "scope": "common",
+      "status": "killed"
+    },
+    "modal_calibration": {
+      "control_exit": 0,
+      "diagnostic": "AssertionError: 0 != 1",
+      "failing_lines": [
+        "self.assertEqual(report[\"human\"][\"raw_agreement\"][\"agreed\"], 1)"
+      ],
+      "intended_assertion": "[\"raw_agreement\"][\"agreed\"]",
+      "mutant_exit": 1,
+      "scope": "feature",
+      "status": "killed"
+    },
+    "one_sided_mcnemar": {
+      "control_exit": 0,
+      "diagnostic": "AssertionError: {'a_pass_b_fail': 0, 'a_fail_b_pass': 6, 'p_value': 0.015625} != {'a_pass_b_fail': 0, 'a_fail_b_pass': 6, 'p_value': 0.03125}",
+      "failing_lines": [
+        "self.assertEqual(result[\"mcnemar\"], {\"a_pass_b_fail\": 0, \"a_fail_b_pass\": 6, \"p_value\": .03125})"
+      ],
+      "intended_assertion": "\"p_value\": .03125",
+      "mutant_exit": 1,
+      "scope": "feature",
+      "status": "killed"
+    },
+    "paired_direction": {
+      "control_exit": 0,
+      "diagnostic": "AssertionError: Tuples differ: (-1.0, 6, ['6', '7', '8']) != (1, 6, ['6', '7', '8'])",
+      "failing_lines": [
+        "self.assertEqual((result[\"mean\"], result[\"eligible_cases\"], result[\"excluded_cases\"]), (1, 6, [\"6\", \"7\", \"8\"]))"
+      ],
+      "intended_assertion": "result[\"mean\"]",
+      "mutant_exit": 1,
+      "scope": "feature",
+      "status": "killed"
+    },
+    "pooled_as_case_mean": {
+      "control_exit": 0,
+      "diagnostic": "AssertionError: 0.8000000000000002 != 0.8333333333333334 within 7 places (0.033333333333333215 difference)",
+      "failing_lines": [
+        "self.assertAlmostEqual(result[\"case_mean\"][\"mean\"], 5 / 6)"
+      ],
+      "intended_assertion": "[\"case_mean\"][\"mean\"]",
+      "mutant_exit": 1,
+      "scope": "feature",
+      "status": "killed"
+    },
+    "repeat_independence": {
+      "control_exit": 0,
+      "diagnostic": "AssertionError: 'wilson' != 'hoeffding'",
+      "failing_lines": [
+        "self.assertEqual(result[\"method\"], \"hoeffding\")"
+      ],
+      "intended_assertion": "result[\"method\"]",
+      "mutant_exit": 1,
+      "scope": "feature",
+      "status": "killed"
+    },
+    "subset_all_k": {
+      "control_exit": 0,
+      "diagnostic": "AssertionError: 0.0 != 0.5",
+      "failing_lines": [
+        "self.assertEqual(subset[\"pass_pow_k\"], expected[0])"
+      ],
+      "intended_assertion": "subset[\"pass_pow_k\"]",
+      "mutant_exit": 1,
+      "scope": "feature",
+      "status": "killed"
+    },
+    "swapped_trigger": {
+      "control_exit": 0,
+      "diagnostic": "AssertionError: Tuples differ: (4, 2, 2) != (2, 4, 2)",
+      "failing_lines": [
+        "self.assertEqual((trigger[\"false_triggers\"], trigger[\"missed_triggers\"], trigger[\"tn\"]), (2, 4, 2))"
+      ],
+      "intended_assertion": "trigger[\"false_triggers\"]",
+      "mutant_exit": 1,
+      "scope": "feature",
+      "status": "killed"
+    },
+    "unsure_tie": {
+      "control_exit": 0,
+      "diagnostic": "AssertionError: 'inconsistent' != 'abstained'",
+      "failing_lines": [
+        "self.assertEqual(pair[\"orders\"][order][\"preferred\"], value)",
+        "self.assertEqual(pair[\"status\"], matrix[index][other])"
+      ],
+      "intended_assertion": "pair[\"orders\"][order][\"preferred\"]",
+      "mutant_exit": 1,
+      "scope": "feature",
+      "status": "killed"
+    }
+  },
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "python": "3.14.5",
+  "revision": "37b4185a696c07a667d8c59625a88df5b9818be8"
+}

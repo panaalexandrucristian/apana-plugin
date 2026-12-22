@@ -17,7 +17,7 @@ const PERMISSIONS = [
   { action: "*", resource: "*", effect: "deny" },
   ...Array.from(TOOLS, (action) => ({ action, resource: "*", effect: "allow" })),
 ];
-const DEADLINE_MS = 10 * 60_000;
+const DEADLINE_MS = 30 * 60_000;
 const MAX_INLINE_BYTES = 64 * 1024;
 const UNKNOWN_WINDOW_INLINE_BYTES = 12_000;
 const EVENT_TYPES = ["session.inbox.enqueued", "session.execution.failed", "session.execution.interrupted"];

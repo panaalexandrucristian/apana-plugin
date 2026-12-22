@@ -22,6 +22,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from itertools import product
 from unittest import mock
 
 sys.dont_write_bytecode = True
@@ -868,13 +869,21 @@ class StrictAdapterReplyTests(Base):
         self.assertIsNone(H.strict_problem({"a": [1, 2.5, {"b": "ünï 😀"}], "c": None, "d": True}))
         self.assertIn("not finite", H.strict_problem({"a": [float("nan")]}))
         self.assertIn("not finite", H.strict_problem([{"a": float("-inf")}]))
+        self.assertIsNone(H.strict_problem([10 ** 308, -10 ** 308]), "the largest integers a float holds are still finite")
+        for value in (10 ** 308, -10 ** 308):
+            parsed = H.strict_loads(json.dumps({"a": value}))["a"]
+            self.assertEqual((type(parsed), parsed), (int, value), "the range check keeps the integer as it was read")
+        self.assertIn("not finite", H.strict_problem({"a": [10 ** 400]}), "an integer too large for a float is refused like 1e999")
+        self.assertIn("not finite", H.strict_problem([{"a": -10 ** 400}]))
         self.assertIn("surrogate", H.strict_problem({"a": {"b": ["x", "\ud800"]}}))
         self.assertIn("surrogate", H.strict_problem({"\udc00": 1}))
 
     def test_strict_loads_refuses_what_json_loads_accepts_quietly(self):
         self.assertEqual(H.strict_loads('{"a": [1, 2.5, {"b": "ünï \\ud83d\\ude00"}], "c": null}'), {"a": [1, 2.5, {"b": "ünï \U0001F600"}], "c": None})
         for text, fragment in (('{"a": NaN}', "not finite"), ("[Infinity]", "not finite"), ('{"a": -Infinity}', "not finite"),
-                               ('{"a": 1e999}', "not finite"), ('{"a": "\\ud800"}', "surrogate"), ('{"\\udc00": 1}', "surrogate"),
+                               ('{"a": 1e999}', "not finite"), ('{"a": 1' + "0" * 399 + "}", "not finite"),
+                               ('[-1' + "0" * 399 + ']', "not finite"), ('{"x": {"y": [1' + "0" * 399 + ']}}', "not finite"),
+                               ('{"a": "\\ud800"}', "surrogate"), ('{"\\udc00": 1}', "surrogate"),
                                ('{"a": 1, "a": 2}', "duplicate key"), ('{"x": {"a": 1, "a": 1}}', "duplicate key"),
                                ('[{"a": 1, "a": 2}]', "duplicate key")):
             with self.subTest(text):
@@ -1432,7 +1441,7 @@ class ComparisonTests(Base):
     def cases(self, n=3):
         return [mk(f"c{i}", checks=[{"type": "contains", "value": "ok"}]) for i in range(n)]
 
-    def test_without_a_judge_compare_reports_only_outcome_changes(self):
+    def test_without_a_judge_compare_reports_outcome_changes_and_does_not_judge_pairs(self):
         path = self.two_runs([mk("stays"), mk("flips"), mk("stays-too")], b_env={"FAKE_SYSTEM_SUFFIX": "!"})
         proc, report = self.compare(path)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -1516,12 +1525,50 @@ class ComparisonTests(Base):
         proc, pw, log = self.pairwise("first")
         self.assertEqual((pw["consistent"], pw["inconsistent"], pw["a_wins"], pw["b_wins"], pw["ties"]), (0, 3, 0, 0, 0))
         self.assertEqual(pw["position_consistency"], {"numerator": 0, "denominator": 3, "value": 0.0})
-        self.assertEqual(pw["single_order_choices"], {"first": 6, "second": 0, "tie": 0})
+        self.assertEqual(pw["single_order_choices"], {"first": 6, "second": 0, "tie": 0, "unsure": 0})
         self.assertEqual(pw["rates_over_consistent_pairs"]["a_wins"], {"numerator": 0, "denominator": 0, "value": None})
         self.assertEqual(len(pw["inconsistent_pairs"]), 3)
         self.assertIn("does not remove it", pw["statement"])
         self.assertIn("does not remove it", proc.stdout)
         self.assertEqual(proc.returncode, 1)
+
+    def test_inconsistent_by_slot_counts_only_inconsistent_pairs(self):
+        # Repeat second/second so all three slot counts differ.
+        picks = [
+            ("first", "first"), ("second", "second"), ("second", "second"),
+            ("tie", "first"), ("first", "tie"), ("tie", "second"), ("second", "tie"),
+            ("tie", "tie"), ("first", "second"), ("unsure", "first"), (None, "second"),
+        ]
+        cases = [mk(f"c{i}", checks=[{"type": "contains", "value": "ok"}], input={"picks": choices})
+                 for i, choices in enumerate(picks)]
+        path = self.two_runs(cases, b_env={"FAKE_SYSTEM_SUFFIX": " good"})
+        judge = self.tmp / "judge.py"
+        judge.write_text(
+            "import json, sys\n"
+            "request = json.load(sys.stdin)\n"
+            "pick = request['input']['picks'][0 if request['first']['output'] == 'ok' else 1]\n"
+            "if pick is None: sys.exit(1)\n"
+            "print(json.dumps({'preferred': pick, 'reason': 'fixture'}))\n",
+            encoding="utf-8")
+        proc, report = self.compare(path, "--judge", shlex.join((sys.executable, "-B", str(judge))), "--criterion", "choose")
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertEqual(proc.stderr, "")
+        self.assertIn("Pairs: 11; consistent 2, inconsistent 7, abstained 1, not compared 0, judge errors 1", proc.stdout)
+        self.assertIn("Attempted in both orders: 11 pairs. Judged in both orders: 10 pairs; "
+                      "9 conclusive pairs enter the consistency count.", proc.stdout)
+        self.assertIn("Position consistency: 2/9 (0.2222)", proc.stdout)
+        pw = report["pairwise"]
+        self.assertEqual(pw["inconsistent_by_slot"], {"first_both": 1, "second_both": 2, "with_tie": 4})
+        self.assertEqual(sum(pw["inconsistent_by_slot"].values()), pw["inconsistent"])
+        self.assertEqual(pw["single_order_choices"], {"first": 6, "second": 8, "tie": 6, "unsure": 1})
+        self.assertEqual((pw["pairs_total"], pw["pairs_attempted_in_both_orders"], pw["pairs_judged_in_both_orders"],
+                          pw["consistent"], pw["inconsistent"], pw["abstained"], pw["judge_errors"], pw["not_compared"]),
+                         (11, 11, 10, 2, 7, 1, 1, 0))
+        self.assertEqual((pw["a_wins"], pw["b_wins"], pw["ties"]), (1, 0, 1))
+        self.assertEqual(pw["position_consistency"], {"numerator": 2, "denominator": 9, "value": 0.2222})
+        self.assertEqual(pw["inconsistent_pairs"], [{"case_id": f"c{i}", "trial": 1} for i in range(7)])
+        self.assertEqual(pw["consistent_pairs"], [{"case_id": "c7", "trial": 1, "winner": "tie"},
+                                                  {"case_id": "c8", "trial": 1, "winner": "A"}])
 
     def test_every_pair_is_judged_twice_with_first_and_second_swapped(self):
         proc, pw, log = self.pairwise("content", n=2)
@@ -1594,6 +1641,56 @@ class ComparisonTests(Base):
         self.assertEqual({d["judge"] for d in hl["disagreements"]}, {"inconsistent"})
         self.assertEqual(hl["raw_agreement"]["agreed"], 0)
 
+    def test_human_labels_add_an_abstained_column_only_when_needed_and_group_raw_agreement_by_case(self):
+        path = self.two_runs([mk("x", checks=[]), mk("y", checks=[])], trials=2, b_env={"FAKE_SYSTEM_SUFFIX": " good"})
+        rows = [{"case_id": "x", "trial": 1, "preferred": "a"}, {"case_id": "x", "trial": 2, "preferred": "b"},
+                {"case_id": "y", "trial": 1, "preferred": "b"}, {"case_id": "y", "trial": 2, "preferred": "a"}]
+        replies = [({"preferred": value, "reason": "fixture"}, None) if value else (None, "judge adapter failed: exited with status 3")
+                   for value in ("first", "second", "unsure", "first", "second", "first", None, "first")]
+
+        def compare(name, labels):
+            out = self.tmp / name
+            human = self.write_jsonl(labels, name + ".jsonl")
+            with mock.patch.object(H, "call_judge_pairwise", side_effect=replies), contextlib.redirect_stdout(io.StringIO()) as stdout:
+                code = H.main(["compare", "--cases", str(path), "--a", str(self.tmp / "A"), "--b", str(self.tmp / "B"),
+                               "--judge", "fake", "--criterion", "choose", "--human-labels", str(human), "--out", str(out)])
+            self.assertEqual(code, 1)
+            return json.loads((out / "comparison.json").read_text())["pairwise"]["human_labels"], stdout.getvalue().splitlines()
+
+        hl, lines = compare("abstention", rows)
+        self.assertIn("Human labels: 3 used, 0 unsure, 0 unmatched, 1 unusable; 1 disagreement(s). Still UNVALIDATED.", lines)
+        self.assertEqual(hl["labels_used"], 3)
+        self.assertEqual(hl["excluded"], {"unsure": 0, "unmatched": 0, "unusable": 1})
+        self.assertEqual(hl["abstained_disagreements"], 1)
+        self.assertEqual(hl["raw_agreement"], {"agreed": 2, "n": 3, "value": 0.6667})
+        columns = ["a", "b", "tie", "inconsistent"]
+        counts = {("a", "a"): 1, ("b", "b"): 1, ("b", "abstained"): 1}
+        self.assertEqual((len(hl["confusion"]), sum(cell["count"] for cell in hl["confusion"])), (15, 3))
+        self.assertEqual(hl["confusion"], [{"human": h, "judge": j, "count": counts.get((h, j), 0)}
+                                           for h in ("a", "b", "tie") for j in columns + ["abstained"]])
+        self.assertEqual(hl["disagreements"], [{"case_id": "x", "trial": 2, "human": "b", "judge": "abstained", "note": None}])
+        self.assertEqual(hl["per_human_class"], {
+            "a": {"n": 1, "agreed": 1, "agreement": 1.0, "ci95": [0, 1]},
+            "b": {"n": 2, "agreed": 1, "agreement": 0.5, "ci95": [0, 1]},
+            "tie": {"n": 0, "agreed": 0, "agreement": None, "ci95": None}})
+        raw = hl["uncertainty"]["raw_agreement"]
+        with self.subTest(evidence="report"):
+            self.assertEqual(raw, {"method": "hoeffding", "cases": 2, "eligible_cases": 2, "excluded_cases": 0,
+                                   "se": 0.2222222222222222, "ci95": [0, 1],
+                                   "case_mean": {"method": "hoeffding", "eligible_cases": 2, "mean": 0.75,
+                                                 "se": 0.25, "ci95": [0, 1]}})
+            self.assertNotEqual(raw["ci95"], H.wilson(2, 3))
+        with self.subTest(evidence="stdout"):
+            self.assertIn("Human agreement: 2/3; 95% interval [0.0000, 1.0000] (hoeffding)", lines)
+
+        control, lines = compare("control", rows[:1] + rows[2:])
+        self.assertEqual(control["labels_used"], 2)
+        self.assertEqual(control["abstained_disagreements"], 0)
+        self.assertEqual(len(control["confusion"]), 12)
+        self.assertEqual([cell["judge"] for cell in control["confusion"]], columns * 3)
+        self.assertEqual(control["raw_agreement"], {"agreed": 2, "n": 2, "value": 1.0})
+        self.assertIn("Human labels: 2 used, 0 unsure, 0 unmatched, 1 unusable; 0 disagreement(s). Still UNVALIDATED.", lines)
+
     def test_compare_usage_errors(self):
         path = self.two_runs(self.cases(1))
         self.assertEqual(self.compare(path, "--judge", FAKE["fake_judge.py"], name="n1")[0].returncode, 2)
@@ -1638,7 +1735,7 @@ class ComparisonTests(Base):
         self.assertEqual(pw["position_consistency"], {"numerator": 0, "denominator": 0, "value": None})
         self.assertEqual((pw["a_wins"], pw["b_wins"], pw["ties"]), (0, 0, 0))
         self.assertEqual((pw["pairs_attempted_in_both_orders"], pw["pairs_judged_in_both_orders"]), (1, 0))
-        self.assertEqual(pw["single_order_choices"], {"first": 1, "second": 0, "tie": 0}, "the one valid order verdict is still counted")
+        self.assertEqual(pw["single_order_choices"], {"first": 1, "second": 0, "tie": 0, "unsure": 0}, "the one valid order verdict is still counted")
         self.assertEqual(proc.returncode, 1)
 
     def test_a_failure_in_the_second_order_only_is_a_judge_error_with_the_first_order_kept(self):
@@ -1652,7 +1749,7 @@ class ComparisonTests(Base):
         self.assertIn("order BA", pair["reason"])
         self.assertNotIn("order AB", pair["reason"])
         self.assertEqual((pw["judge_errors"], pw["consistent"], pw["a_wins"], pw["b_wins"]), (1, 0, 0, 0))
-        self.assertEqual(pw["single_order_choices"], {"first": 0, "second": 1, "tie": 0})
+        self.assertEqual(pw["single_order_choices"], {"first": 0, "second": 1, "tie": 0, "unsure": 0})
         self.assertEqual(proc.returncode, 1)
 
     def test_a_failure_in_both_orders_keeps_both_errors(self):
@@ -1664,7 +1761,7 @@ class ComparisonTests(Base):
         self.assertTrue(all("error" in order and "preferred" not in order for order in pair["orders"].values()))
         self.assertIn("order AB", pair["reason"])
         self.assertIn("order BA", pair["reason"])
-        self.assertEqual(pw["single_order_choices"], {"first": 0, "second": 0, "tie": 0})
+        self.assertEqual(pw["single_order_choices"], {"first": 0, "second": 0, "tie": 0, "unsure": 0})
         self.assertEqual((pw["pairs_attempted_in_both_orders"], pw["pairs_judged_in_both_orders"]), (1, 0))
 
     def test_a_judge_error_pair_is_left_out_of_the_consistency_and_winner_denominators(self):
@@ -1901,6 +1998,9 @@ class WrapperSkeletonTests(Base):
         proc = self.call('{"reason": "second is warmer", "preferred": "second"}', request=request, rubric=self.pairwise_rubric)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(json.loads(proc.stdout), {"preferred": "second", "reason": "second is warmer"})
+        proc = self.call('{"reason": "no evidence", "preferred": "unsure"}', request=request, rubric=self.pairwise_rubric)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout), {"preferred": "unsure", "reason": "no evidence"})
         for stdout in ('{"reason": "x", "verdict": "pass"}', '{"reason": "x", "preferred": "unknown"}',
                        '{"reason": "x", "preferred": "second", "preferred": "first"}', '{"reason": "x", "preferred": "first", "preferred": "first"}'):
             proc = self.call(stdout, request=request, rubric=self.pairwise_rubric)
@@ -2279,6 +2379,1000 @@ class SkillFileTests(unittest.TestCase):
                        "does not remove", "pass@k", "pass^k", "personal data", "different model family", "held-out", "regression"):
             self.assertIn(phrase.lower(), everything.lower(), phrase)
         self.assertNotIn("Evals API", text["SKILL.md"].replace("discontinued OpenAI Evals API", ""))
+
+
+class ImprovementTests(Base):
+    def test_cluster_uncertainty(self):
+        counts = [(2, 4), (4, 4), (2, 2), (0, 0)]
+        result = H.rate_uncertainty(counts, 4)
+        self.assertEqual(result["method"], "hoeffding")
+        self.assertEqual((result["cases"], result["eligible_cases"], result["excluded_cases"]), (4, 3, 1))
+        self.assertAlmostEqual(result["se"], 0.17281975195754293)
+        # Equal-weight case mean, not the pooled 8/10: (2/4 + 4/4 + 2/2) / 3 over the 3 eligible cases.
+        self.assertEqual(result["case_mean"]["eligible_cases"], 3)
+        self.assertAlmostEqual(result["case_mean"]["mean"], 5 / 6)
+        self.assertAlmostEqual(result["case_mean"]["se"], 1 / 6)
+        self.assertEqual(result["case_mean"]["ci95"][1], 1)
+        self.assertIsNone(H.rate_uncertainty([(0, 0)], 4)["case_mean"])
+        self.assertIsNone(H.rate_uncertainty([(2, 4)], 4)["case_mean"]["se"])
+        self.assertIsNone(H.rate_uncertainty([(1, 1)], 1)["case_mean"])
+        self.assertEqual(result["ci95"], [0, 1])
+        self.assertIsNone(H.rate_uncertainty([(0, 0)], 4)["ci95"])
+        self.assertIsNone(H.rate_uncertainty([(2, 4)], 4)["se"])
+        self.assertEqual(H.rate_uncertainty([(4, 4)] * 4, 4)["se"], 0)
+        for value, expected in ((0, [0.0, .7935]), (1, [.2065, 1.0])):
+            self.assertEqual(H.rate_uncertainty([(value, 1)], 1)["ci95"], expected)
+
+    def test_rate_uncertainty_reaches_run_and_compare_reports(self):
+        cases = [mk("passed", category="edge", split="dev"), mk("failed", say="bad", category="edge", split="dev"),
+                 mk("empty", mode="exit3", category="normal", split="dev")]
+        path = self.write_jsonl(cases, "rate-cases.jsonl")
+        proc, a = self.run_eval(path, "--trials", "2", name="A")
+        report = self.summary(a)
+        self.assertEqual(report["pass_rate_graded"], {"numerator": 2, "denominator": 4, "value": .5})
+        self.assertEqual(report["uncertainty"]["pass_rate_graded"]["eligible_cases"], 2)
+        self.assertIsNone(report["by_category"]["normal"]["uncertainty"]["pass_rate_graded"]["ci95"])
+        self.assertEqual(report["repeated_trials"]["uncertainty"]["pass_pow_k"]["ci95"], [.0945, .9055])
+        self.assertIn("95% interval", proc.stdout)
+        self.assertEqual(report["uncertainty"]["pass_rate_graded"]["case_mean"]["eligible_cases"], 2)
+        self.assertIn("Mean of per-case pass rates over graded trials: 0.5000 over 2 cases", proc.stdout)
+        _, b = self.run_eval(path, "--trials", "2", name="B")
+        for folder in (a, b):
+            summary_path = folder / "summary.json"
+            legacy = self.summary(folder)
+            legacy.pop("uncertainty")
+            summary_path.write_text(json.dumps(legacy), encoding="utf-8")
+        out = self.tmp / "comparison"
+        compare = self.harness("compare", "--cases", path, "--a", a, "--b", b, "--out", out,
+                               "--judge", FAKE["fake_judge.py"], "--criterion", "choose")
+        self.assertEqual(compare.returncode, 1, compare.stderr)
+        paired = json.loads((out / "comparison.json").read_text())
+        self.assertEqual(paired["paired"]["excluded_cases"], ["empty"])
+        self.assertEqual(paired["paired"]["mean"], 0)
+        self.assertEqual(paired["pairwise"]["uncertainty"]["position_consistency"]["method"], "hoeffding")
+        self.assertIn("95% interval", compare.stdout)
+        # Six passing and six failing-to-run cases: the graded and the all-trial evidence differ.
+        import math
+        split = [mk(f"p{i}") for i in range(6)] + [mk(f"e{i}", mode="exit3") for i in range(6)]
+        proc, out = self.run_eval(split, "--trials", "2", name="all-trials", cases_name="all-trials.jsonl")
+        evidence = self.summary(out)["uncertainty"]["pass_rate_all"]
+        radius = math.sqrt(math.log(40) / 24)
+        self.assertAlmostEqual(evidence["ci95"][0], .5 - radius)
+        self.assertAlmostEqual(evidence["ci95"][1], .5 + radius)
+        self.assertAlmostEqual(evidence["se"], math.sqrt(12 / 11 * 12) / 24)
+        self.assertIn(f"Pass rate over all trials: 12/24 (0.5000); 95% interval [{.5 - radius:.4f}, {.5 + radius:.4f}] (hoeffding)",
+                      proc.stdout.splitlines())
+
+    def test_paired_uncertainty(self):
+        def compare(before, after):
+            a = {(str(index), trial): {"outcome": outcome} for index, row in enumerate(before)
+                 for trial, outcome in enumerate(row, 1)}
+            b = {(str(index), trial): {"outcome": outcome} for index, row in enumerate(after)
+                 for trial, outcome in enumerate(row, 1)}
+            return H.paired_evidence(a, b, len(before[0]))
+
+        one = [["fail"]] * 6 + [["execution_error"], ["ungraded"], ["grading_error"]]
+        two = [["pass"]] * 9
+        result = compare(one, two)
+        self.assertEqual((result["mean"], result["eligible_cases"], result["excluded_cases"]), (1, 6, ["6", "7", "8"]))
+        self.assertEqual(result["mcnemar"], {"a_pass_b_fail": 0, "a_fail_b_pass": 6, "p_value": .03125})
+        self.assertEqual(compare(two, one)["mean"], -1)
+        self.assertIsNone(compare([["ungraded"]], [["pass"]])["mcnemar"]["p_value"])
+        concordant = compare([["pass"]] * 30, [["pass"]] * 30)
+        self.assertEqual(concordant["mcnemar"]["p_value"], 1)
+        self.assertAlmostEqual(concordant["ci95"][1], .135900673, places=8)
+        extreme = compare([["fail"]] * 1075, [["pass"]] * 1075)
+        self.assertEqual(extreme["mcnemar"]["p_value"], 2.0 ** -1074)
+        repeated = compare([["fail", "pass"], ["fail", "fail"]], [["pass", "pass"], ["fail", "fail"]])
+        self.assertEqual((repeated["mean"], repeated["se"], repeated["ci95"]), (.25, .25, [-1, 1]))
+        self.assertNotIn("mcnemar", repeated)
+
+    def test_paired_uncertainty_empty_and_singleton(self):
+        path = self.write_jsonl([mk("a")], "cases.jsonl")
+        for k in (1, 2):
+            _, b = self.run_eval(path, "--trials", k, name=f"b-{k}")
+            method = "clopper_pearson_bonferroni" if k == 1 else "hoeffding"
+            for empty in (True, False):
+                with self.subTest(k=k, empty=empty):
+                    name = f"{k}-{'empty' if empty else 'singleton'}"
+                    _, a = self.run_eval(path, "--trials", k, name=f"a-{name}",
+                                         system="/nonexistent/adapter-binary" if empty else None,
+                                         env=None if empty else {"FAKE_SYSTEM_SUFFIX": "bad"})
+                    out = self.tmp / f"compare-{name}"
+                    proc = self.harness("compare", "--cases", path, "--a", a, "--b", b, "--out", out)
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    report = json.loads((out / "comparison.json").read_text())
+                    changes = report["outcome_changes"]
+                    self.assertEqual((changes["pairs_total"], changes["changed"], changes["unchanged"]), (k, k, 0))
+                    change = "execution_error->pass" if empty else "fail->pass"
+                    self.assertEqual(changes["by_change"], {change: k})
+                    self.assertIsNone(report["pairwise"])
+                    paired = report["paired"]
+                    self.assertEqual(paired["direction"], "B minus A")
+                    self.assertEqual(paired["method"], method)
+                    self.assertIsNone(paired["se"])
+                    if empty:
+                        self.assertEqual(paired["eligible_cases"], 0)
+                        self.assertEqual(paired["excluded_cases"], ["a"])
+                        self.assertIsNone(paired["mean"])
+                        self.assertIsNone(paired["ci95"])
+                        line = "n/a; 95% interval unavailable (no eligible observations); 0 cases, 1 excluded"
+                    else:
+                        self.assertEqual(paired["eligible_cases"], 1)
+                        self.assertEqual(paired["excluded_cases"], [])
+                        self.assertEqual(paired["mean"], 1.0)
+                        self.assertEqual(paired["ci95"], [-.975, 1.0] if k == 1 else [-1, 1])
+                        interval = "[-0.9750, 1.0000]" if k == 1 else "[-1.0000, 1.0000]"
+                        line = f"1.0000; 95% interval {interval} ({method}); 1 cases, 0 excluded"
+                    self.assertIn(f"Paired pass difference (B minus A): {line}", proc.stdout.splitlines())
+                    if k == 1:
+                        p_value = None if empty else 1.0
+                        self.assertEqual(paired["mcnemar"], {"a_pass_b_fail": 0, "a_fail_b_pass": 0 if empty else 1,
+                                                             "p_value": p_value})
+                        self.assertIn(f"  Exact McNemar p-value: {p_value}", proc.stdout.splitlines())
+                    else:
+                        self.assertNotIn("mcnemar", paired)
+                        self.assertNotIn("McNemar", proc.stdout)
+
+    def test_binomial_tail_and_lower_boundaries(self):
+        for k, expected in ((1, 15/16), (2, 11/16), (3, 5/16)):
+            self.assertEqual(H.binomial_upper_tail(k, 4, 0), 0.0)
+            self.assertEqual(H.binomial_upper_tail(k, 4, 1), 1.0)
+            self.assertAlmostEqual(H.binomial_upper_tail(k, 4, .5), expected, places=14)
+        # Direct summation would underflow on the first term.
+        self.assertEqual(H.binomial_upper_tail(1, 4096, .5), 1.0)
+
+        def budgeted_range(start, stop):
+            for index, value in enumerate(range(start, stop)):
+                if index == 512:
+                    self.fail("binomial tail exceeded 512 iterations")
+                yield value
+
+        with mock.patch.object(H, "range", budgeted_range, create=True):
+            self.assertAlmostEqual(H.binomial_upper_tail(5001, 10001, .5), .5, delta=1e-9)
+
+        with mock.patch.object(H, "binomial_upper_tail",
+                               side_effect=AssertionError("endpoint must not bisect")):
+            self.assertEqual(H.exact_binomial_lower(0, 2), 0.0)
+            self.assertAlmostEqual(H.exact_binomial_lower(2, 2), .0125**.5, delta=1e-15)
+        self.assertAlmostEqual(H.exact_binomial_lower(1, 2), 1 - .9875**.5, delta=1e-14)
+
+    def test_mcnemar_reports_a_bound_only_when_the_probability_rounds_to_zero(self):
+        for losses, gains, expected in ((0, 1, 1.0), (0, 5, .0625), (0, 1075, 2.0 ** -1074),
+                                        (0, 1076, "<5e-324"), (0, 1100, "<5e-324"), (1076, 0, "<5e-324"),
+                                        (1, 1085, 2.0 ** -1074), (1, 1086, "<5e-324")):
+            with self.subTest(losses=losses, gains=gains):
+                a = {(str(i), 1): {"outcome": "pass" if i < losses else "fail"} for i in range(losses + gains)}
+                b = {(str(i), 1): {"outcome": "fail" if i < losses else "pass"} for i in range(losses + gains)}
+                result = H.paired_evidence(a, b, 1)["mcnemar"]
+                self.assertEqual(json.dumps(result["p_value"]), json.dumps(expected))
+
+    def test_subset_metrics(self):
+        cases = [mk("mixed", mode="flaky"), mk("incomplete", mode="flaky_error")]
+        for k, expected in ((1, (.5, .5)), (2, (1/6, 5/6)), (4, (0, 1))):
+            proc, out = self.run_eval(cases, "--trials", "4", "--metric-k", k, name=f"subset-{k}")
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            report = self.summary(out)
+            subset = report["subset_metrics"]
+            self.assertEqual(subset["excluded_cases"], ["incomplete"])
+            self.assertEqual(subset["pass_pow_k"], expected[0])
+            self.assertAlmostEqual(subset["pass_at_k"], expected[1])
+            if k == 4:
+                self.assertEqual(subset["pass_at_k"], report["repeated_trials"]["pass_at_k"]["value"])
+        for k in (0, 5):
+            proc, out = self.run_eval(cases, "--trials", "4", "--metric-k", k, name=f"invalid-subset-{k}")
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("--metric-k must be between 1 and --trials", proc.stderr)
+            self.assertFalse(out.exists())
+
+    def test_subset_metrics_without_graded_case(self):
+        proc, out = self.run_eval([mk("crash", "exit3")], "--trials", "4", "--metric-k", 2)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        subset = self.summary(out)["subset_metrics"]
+        self.assertEqual(subset["k"], 2)
+        self.assertEqual(subset["K"], 4)
+        self.assertEqual(subset["eligible_cases"], 0)
+        self.assertEqual(subset["excluded_cases"], ["crash"])
+        for key, label in (("pass_at_k", "pass@2"), ("pass_pow_k", "pass^2")):
+            self.assertIsNone(subset[key])
+            interval = subset["uncertainty"][key]
+            self.assertIsNone(interval["ci95"])
+            self.assertEqual(interval["cases"], 0)
+            self.assertEqual(interval["eligible_cases"], 0)
+            self.assertEqual(interval["excluded_cases"], 0)
+            self.assertIn(f"Subset {label}: n/a; 95% interval unavailable (no eligible observations); "
+                          "0 cases, 1 excluded", proc.stdout.splitlines(), proc.stderr)
+
+    def test_case_mean_line_needs_a_graded_case(self):
+        for name, case, code, count in (("none-graded", mk("crash", "exit3"), 1, 0), ("graded", mk("fine"), 0, 1)):
+            proc, out = self.run_eval([case], "--trials", "2", name=name)
+            self.assertEqual(proc.returncode, code, proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)  # a crash also exits 1
+            lines = [line for line in proc.stdout.splitlines() if line.startswith("Mean of per-case pass rates")]
+            self.assertEqual(len(lines), count, proc.stdout)
+
+    def test_subset_uncertainty_at_k_equal_to_trials(self):
+        cases = [mk("always"), mk("mixed", mode="flaky"), mk("never", say="no")]
+        for k in (4, 2):
+            proc, out = self.run_eval(cases, "--trials", "4", "--metric-k", k, name=f"subset-uncertainty-{k}")
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            report = self.summary(out)
+            subset = report["subset_metrics"]["uncertainty"]
+            repeated = report["repeated_trials"]["uncertainty"]
+            if k == 4:
+                self.assertEqual(subset, repeated)
+            full = []
+            for key, label, wins in (("pass_at_k", "pass@4", 2), ("pass_pow_k", "pass^4", 1)):
+                self.assertEqual(repeated[key]["ci95"], H.wilson(wins, 3))
+                full.append(f"{label} {wins}/3 ({wins / 3:.4f}); {H.fmt_interval(repeated[key])}")
+            self.assertIn(f"{full[0]} and {full[1]} over 3 cases with all trials graded; left out: none", proc.stdout.splitlines())
+            for key, label, wins in (("pass_at_k", "pass@4", 2), ("pass_pow_k", "pass^4", 1)):
+                evidence = subset[key]
+                self.assertEqual(evidence["cases"], 3)
+                if k == 4:
+                    self.assertEqual(evidence["method"], "wilson")
+                    self.assertEqual(evidence["ci95"], H.wilson(wins, 3))
+                    self.assertEqual(evidence["eligible_cases"], 3)
+                    self.assertEqual(evidence["excluded_cases"], 0)
+                    self.assertIn(f"Subset {label}: {wins / 3:.4f}; {H.fmt_interval(evidence)}; "
+                                  "3 cases, 0 excluded", proc.stdout.splitlines())
+                else:
+                    self.assertEqual(evidence["method"], "hoeffding")
+                    self.assertNotEqual(evidence, repeated[key])
+
+    def test_optional_metrics_require_their_own_flag(self):
+        cases = [mk("a", expected_label="rare", should_trigger=True)]
+        unavailable = "0/0 (n/a); 95% interval unavailable (no eligible observations)"
+        scores = f"precision {unavailable}, recall {unavailable}"
+        subset_lines = [f"Subset {label}: 1.0000; 95% interval [0.0000, 1.0000] (hoeffding); 1 cases, 0 excluded"
+                        for label in ("pass@1", "pass^1")]
+        classification_lines = [f"Label 'rare': {scores}", f"Trigger: {scores}; false 0, missed 0"]
+        for name, args, keys, lines in (
+            ("default", (), set(), []),
+            ("subset", ("--metric-k", "1"), {"subset_metrics"}, subset_lines),
+            ("classification", ("--classification",), {"classification"}, classification_lines),
+            ("both", ("--classification", "--metric-k", "1"), {"subset_metrics", "classification"},
+             subset_lines + classification_lines),
+        ):
+            log = self.tmp / (name + ".log")
+            proc, out = self.run_eval(cases, "--trials", "2", *args, name=name, env={"FAKE_SYSTEM_LOG": str(log)})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(len(log.read_text().splitlines()), 2)  # the metrics add no system call
+            report = self.summary(out)
+            self.assertEqual(report.keys() & {"subset_metrics", "classification"}, keys)
+            self.assertEqual([line for line in proc.stdout.splitlines()
+                              if line.startswith(("Subset ", "Label ", "Trigger:"))], lines)
+            if "subset_metrics" in keys:
+                subset = report["subset_metrics"]
+                self.assertEqual((subset["k"], subset["K"]), (1, 2))
+                self.assertEqual(subset["eligible_cases"], 1)
+                self.assertEqual(subset["excluded_cases"], [])
+                self.assertEqual((subset["pass_at_k"], subset["pass_pow_k"]), (1, 1))
+            if "classification" in keys:
+                classification = report["classification"]
+                for block in (classification["label"]["per_label"]["rare"], classification["trigger"]):
+                    for metric in ("precision", "recall"):
+                        self.assertEqual(block[metric], {"numerator": 0, "denominator": 0, "value": None})
+
+    def test_invalid_expected_label_is_refused_before_adapters(self):
+        for index, value in enumerate((None, "  ", True, {"x": 1})):
+            with self.subTest(value=value):
+                case = mk("a", should_trigger=True)
+                case["expected_label"] = value
+                log = self.tmp / f"system-{index}.log"
+                proc, out = self.run_eval([case], "--classification", name=f"bad-label-{index}",
+                                          env={"FAKE_SYSTEM_LOG": str(log)})
+                self.assertEqual(proc.returncode, 2, proc.stderr)
+                self.assertIn("cases.jsonl:1: expected_label must be a non-empty string", proc.stderr)
+                self.assertEqual(proc.stdout, "")
+                self.assertFalse(log.exists())
+                self.assertFalse(out.exists())
+
+        log = self.tmp / "system-absent.log"
+        proc, out = self.run_eval([mk("a", should_trigger=True)], "--classification", name="absent-label",
+                                  env={"FAKE_SYSTEM_LOG": str(log)})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+        self.assertEqual(self.summary(out)["cases_total"], 1)
+
+    def test_non_object_outputs_and_invalid_labels_are_malformed(self):
+        system = self.tmp / "classifier.py"
+        system.write_text("import json, sys\nreq = json.load(sys.stdin)\n"
+                          "print(json.dumps({'output': req['input']['prediction']}))\n", encoding="utf-8")
+        fields = ("truth_support", "malformed", "missing", "evaluable_support", "execution_errors")
+        for name, outputs, label, trigger in (
+            ("shapes", ["scalar", []], (2, 2, 0, 0, 0), (2, 2, 0, 0, 0)),
+            ("null", [None], (1, 1, 0, 0, 0), (1, 1, 0, 0, 0)),
+            ("controls", [{"label": "  ", "triggered": True}, {"triggered": True},
+                          {"label": "rare", "triggered": True}], (3, 1, 1, 1, 0), (3, 0, 0, 3, 0)),
+            ("types", [{"label": 7, "triggered": True}, {"label": False, "triggered": True}],
+             (2, 2, 0, 0, 0), (2, 0, 0, 2, 0)),
+        ):
+            with self.subTest(name=name):
+                cases = [mk(str(i), expected_label="rare", should_trigger=True, input={"prediction": output})
+                         for i, output in enumerate(outputs)]
+                proc, out = self.run_eval(cases, "--classification", "--trials", "1", name=name,
+                                          system=shlex.join((sys.executable, str(system))))
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertEqual(proc.stderr, "")
+                scores = self.summary(out)["classification"]
+                for key, prefix, expected in (("label", "Label 'rare'", label), ("trigger", "Trigger", trigger)):
+                    block = scores[key]
+                    self.assertEqual(tuple(block[field] for field in fields), expected)
+                    metrics = block["per_label"]["rare"] if key == "label" else block
+                    n = expected[3]
+                    rate = {"numerator": n, "denominator": n, "value": 1.0 if n else None}
+                    self.assertEqual(metrics["precision"], rate)
+                    self.assertEqual(metrics["recall"], rate)
+                    text = f"{n}/{n} (1.0000)" if n else "0/0 (n/a)"
+                    self.assertIn(f"{prefix}: precision {text};", proc.stdout)
+                confusion = [{"expected": "rare", "observed": "rare", "count": 1}] if name == "controls" else []
+                self.assertEqual(scores["label"]["confusion"], confusion)
+
+    def test_classification_uncertainty_with_uneven_predictions(self):
+        system = self.tmp / "classifier.py"
+        system.write_text("import json, sys\nreq = json.load(sys.stdin)\n"
+                          "print(json.dumps({'output': req['input']['predictions'][req['trial'] - 1]}))\n",
+                          encoding="utf-8")
+        a, b = {"label": "a"}, {"label": "b"}
+        rows = [("a", [a, a])] * 8 + [("a", [a, b])] * 2 + [("a", [b, {}]), ("a", [{}, {}]), ("c", [a, {}])]
+        cases = [mk(str(i), expected_label=truth, input={"predictions": predictions})
+                 for i, (truth, predictions) in enumerate(rows)]
+        proc, out = self.run_eval(cases, "--classification", "--trials", "2",
+                                  system=shlex.join((sys.executable, str(system))))
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        label = self.summary(out)["classification"]["label"]
+        self.assertEqual((label["missing"], label["malformed"], label["execution_errors"]), (4, 0, 0))
+        self.assertEqual((label["truth_support"], label["evaluable_support"]), (26, 22))
+        self.assertEqual(label["prediction_coverage"], {"numerator": 22, "denominator": 26, "value": .8462})
+        self.assertEqual(label["confusion"], [{"expected": "a", "observed": "a", "count": 18},
+                                              {"expected": "a", "observed": "b", "count": 3},
+                                              {"expected": "c", "observed": "a", "count": 1}])
+        labels = label["per_label"]
+        self.assertEqual(set(labels), {"a", "b", "c"})
+        for key, counts, precision, recall in (
+            ("a", (24, 21, 18, 1, 3), (18, 19, .9474), (18, 21, .8571)),
+            ("b", (0, 0, 0, 3, 0), (0, 3, 0), (0, 0, None)),
+            ("c", (2, 1, 0, 0, 1), (0, 0, None), (0, 1, 0)),
+        ):
+            block = labels[key]
+            self.assertEqual(tuple(block[f] for f in ("support", "evaluable_support", "tp", "fp", "fn")), counts)
+            for metric, (n, d, value) in (("precision", precision), ("recall", recall)):
+                self.assertEqual(block[metric], {"numerator": n, "denominator": d, "value": value})
+
+        for block, metric, eligible, low in (
+            (label, "prediction_coverage", 13, .4694842575162948),
+            (labels["a"], "precision", 11, .4319258260749297),
+            (labels["a"], "recall", 11, .39079003311541255),
+            (labels["b"], "precision", 3, 0), (labels["b"], "recall", 0, None),
+            (labels["c"], "precision", 0, None), (labels["c"], "recall", 1, 0),
+        ):
+            evidence = block["uncertainty"][metric]
+            self.assertEqual(evidence["method"], "hoeffding")
+            self.assertEqual((evidence["cases"], evidence["eligible_cases"], evidence["excluded_cases"]),
+                             (13, eligible, 13 - eligible))
+            if low is None:
+                self.assertIsNone(evidence["ci95"])
+                self.assertIsNone(evidence["se"])
+                self.assertIsNone(evidence["case_mean"])
+            else:
+                self.assertAlmostEqual(evidence["ci95"][0], low)
+                self.assertAlmostEqual(evidence["ci95"][1], 1)
+        for metric, mean, low in (("precision", 10/11, .49960789500685604), ("recall", 9/11, .4086988040977652)):
+            case_mean = labels["a"]["uncertainty"][metric]["case_mean"]
+            self.assertAlmostEqual(case_mean["mean"], mean)
+            self.assertAlmostEqual(case_mean["ci95"][0], low)
+            self.assertAlmostEqual(case_mean["ci95"][1], 1)
+        self.assertIn("Label 'a': precision 18/19 (0.9474); 95% interval [0.4319, 1.0000] (hoeffding), "
+                      "recall 18/21 (0.8571); 95% interval [0.3908, 1.0000] (hoeffding)", proc.stdout.splitlines())
+        self.assertIn("Label 'b': precision 0/3 (0.0000); 95% interval [0.0000, 1.0000] (hoeffding), "
+                      "recall 0/0 (n/a); 95% interval unavailable (no eligible observations)", proc.stdout.splitlines())
+
+    def test_pairwise_order_matrix(self):
+        # Exhaustive t=2: each order returns one of four verdicts or adapter error.
+        values = ("first", "second", "tie", "unsure", "error")
+        case = H.validate_case(mk("x"), "fixture")
+        ctx = H.Context(1, ["fake"], "error")
+        response = {"output": "x"}
+        matrix = (
+            ("inconsistent", "consistent", "inconsistent", "abstained", "judge_error"),
+            ("consistent", "inconsistent", "inconsistent", "abstained", "judge_error"),
+            ("inconsistent", "inconsistent", "consistent", "abstained", "judge_error"),
+            ("abstained", "abstained", "abstained", "abstained", "judge_error"),
+            ("judge_error",) * 5,
+        )
+        for index, first in enumerate(values):
+            for other, second in enumerate(values):
+                with self.subTest(first=first, second=second):
+                    replies = [{"ok": False, "data": None, "reason": "exited with status 3", "duration_ms": 0} if value == "error" else
+                               {"ok": True, "data": {"preferred": value, "reason": "fixture"}, "reason": None, "duration_ms": 0}
+                               for value in (first, second)]
+                    with mock.patch.object(H, "call_adapter", side_effect=replies) as calls:
+                        pair = H.judge_pair(ctx, case, "criterion", response, response)
+                    self.assertEqual(calls.call_count, 2)
+                    self.assertEqual(pair["status"], matrix[index][other])
+                    for order, value in (("ab", first), ("ba", second)):
+                        if value != "error":
+                            self.assertEqual(pair["orders"][order]["preferred"], value)
+
+    def test_judge_repetition(self):
+        rubric = [{"type": "judge", "id": "judge", "criterion": "reliability"}]
+        cases = self.write_jsonl([mk("one", checks=rubric, split="dev")], "cases.jsonl")
+        examples = self.write_jsonl([{"example_id": "example", "case_id": "one", "check_id": "judge",
+                                      "label": "fail", "label_source": "human", "split": "dev",
+                                      "response": {"output": "ok"}}], "examples.jsonl")
+        log = self.tmp / "log.jsonl"
+        judge = self.tmp / "judge.py"
+        judge.write_text(
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "log = Path(os.environ['FAKE_JUDGE_LOG'])\n"
+            "prior = log.read_text().splitlines() if log.exists() else []\n"
+            "with log.open('a') as out: print(json.dumps(json.load(sys.stdin), sort_keys=True), file=out)\n"
+            "print(json.dumps({'verdict': ('fail', 'pass', 'pass')[len(prior)], 'reason': 'fixture'}))\n",
+            encoding="utf-8")
+        options = ("--cases", cases, "--examples", examples, "--judge", shlex.join((sys.executable, "-B", str(judge))),
+                   "--judge-repeats", "3")
+        out = self.tmp / "report"
+        proc = self.harness("check-graders", *options, "--split", "dev", "--out", out, env={"FAKE_JUDGE_LOG": str(log)})
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        report = json.loads((out / "grader-check.json").read_text())["judge"]["rubrics"][0]
+        self.assertEqual(report["human"]["raw_agreement"]["agreed"], 1)
+        self.assertAlmostEqual(report["repeat_stability"]["modal_share_mean"], 2/3)
+        calls = log.read_text().splitlines()
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(set(calls)), 1)
+        invalid = self.harness("check-graders", *options, "--out", self.tmp / "not-dev", env={"FAKE_JUDGE_LOG": str(log)})
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn("--split dev", invalid.stderr)
+        self.assertEqual(log.read_text().splitlines(), calls)
+
+    def test_pairwise_repeat_errors_and_abstentions_do_not_change_first_decisions(self):
+        case = H.validate_case(mk("x"), "fixture")
+        ctx = H.Context(1, ["fake"], "error")
+        left, right = {"output": "left"}, {"output": "right"}
+        groups = []
+        replies = [({"preferred": value, "reason": "fixture"}, None) if value else (None, "judge adapter failed: exited with status 3")
+                   for value in ("first", "unsure", None, "second", "second", "second")]
+        with mock.patch.object(H, "call_judge_pairwise", side_effect=replies) as calls:
+            pair = H.judge_pair(ctx, case, "criterion", left, right, groups, 1)
+        self.assertEqual((pair["status"], pair["winner"]), ("consistent", "A"))
+        self.assertEqual([call.args[-2:] for call in calls.call_args_list], [(left, right)] * 3 + [(right, left)] * 3)
+        stats = H.repeat_stability(groups, 3, 0)
+        self.assertEqual((stats["calls"], stats["complete"], stats["errors"], stats["abstentions"]), (6, 1, 1, 1))
+        self.assertEqual(stats["modal_share_mean"], 1)
+        self.assertEqual(stats["excluded_groups"], [{"case_id": "x", "trial": 1, "order": "ab"}])
+        labels = {("x", 1): {"preferred": "a", "note": None}, ("x", 2): {"preferred": "unsure", "note": None}}
+        pairs = [{"case_id": "x", "trial": trial, "status": "abstained"} for trial in (1, 2)]
+        agreement = H.human_pair_agreement(pairs, labels, ["x"], 2)
+        self.assertEqual((agreement["labels_used"], agreement["abstained_disagreements"], agreement["excluded"]["unsure"]), (1, 1, 1))
+        self.assertEqual(agreement["raw_agreement"]["agreed"], 0)
+        self.assertEqual(agreement["per_human_class"]["a"]["ci95"], [0, 1])
+
+    def test_absolute_repeats_keep_first_errors_and_abstentions_when_all_groups_are_incomplete(self):
+        checks = [{"type": "judge", "id": "j", "criterion": "JUDGE:pass"}]
+        cases = self.write_jsonl([mk("dev", split="dev", checks=checks)], "cases.jsonl")
+        examples = self.write_jsonl([
+            {"example_id": name, "case_id": "dev", "check_id": "j", "split": "dev", "label": "pass",
+             "label_source": "human", "response": {"output": name}} for name in ("err", "skip")
+        ], "examples.jsonl")
+        passed = ({"verdict": "pass", "reason": "fixture"}, None)
+        unknown = ({"verdict": "unknown", "reason": "fixture"}, None)
+        replies = [(None, "judge adapter failed: exited with status 3"), passed, passed, unknown, passed, passed]
+        out, stdout = self.tmp / "report", io.StringIO()
+        with mock.patch.object(H, "call_judge_absolute", side_effect=replies) as calls, contextlib.redirect_stdout(stdout):
+            code = H.main(["check-graders", "--cases", str(cases), "--examples", str(examples), "--split", "dev",
+                           "--judge", "fake", "--judge-repeats", "3", "--out", str(out)])
+        self.assertEqual(code, 1)
+        self.assertIn("write-evals check-graders: 2 examples (2 used, 0 unsure excluded)", stdout.getvalue())
+        self.assertIn("judge unknown 1, judge errors 1", stdout.getvalue())
+        self.assertEqual([call.args[-1]["output"] for call in calls.call_args_list], ["err"] * 3 + ["skip"] * 3)
+        report = json.loads((out / "grader-check.json").read_text())
+        self.assertEqual(report["examples_used"], 2)
+        rubric = report["judge"]["rubrics"][0]
+        self.assertEqual((rubric["judge_errors"], rubric["judge_unknown"], rubric["human"]["labels_used"]), (1, 1, 0))
+        self.assertEqual(rubric["human"]["raw_agreement"], {"agreed": 0, "n": 0, "value": None, "ci95": None})
+        self.assertEqual(rubric["repeat_stability"], {
+            "repeats": 3, "groups_attempted": 2, "calls": 6, "extra_calls": 4, "complete": 0, "not_attempted": 0,
+            "incomplete": 2, "modal_share_mean": None, "unstable": [], "excluded_groups": ["err", "skip"],
+            "abstentions": 1, "errors": 1,
+        })
+
+    def test_pairwise_repeats_keep_first_errors_and_abstentions_when_all_groups_are_incomplete(self):
+        ids = ("err", "skip")
+        cases = self.write_jsonl([mk(name, split="dev", checks=[]) for name in ids], "cases.jsonl")
+        _, a = self.run_eval(cases, "--split", "dev", name="A", env={"FAKE_SYSTEM_SUFFIX": "A"})
+        _, b = self.run_eval(cases, "--split", "dev", name="B", env={"FAKE_SYSTEM_SUFFIX": "B"})
+        first = ({"preferred": "first", "reason": "fixture"}, None)
+        second = ({"preferred": "second", "reason": "fixture"}, None)
+        unsure = ({"preferred": "unsure", "reason": "fixture"}, None)
+        replies = [reply for primary in ((None, "judge adapter failed: exited with status 3"), unsure)
+                   for reply in (primary, first, first, primary, second, second)]
+        out, stdout = self.tmp / "compare", io.StringIO()
+        with mock.patch.object(H, "call_judge_pairwise", side_effect=replies) as calls, contextlib.redirect_stdout(stdout):
+            code = H.main(["compare", "--cases", str(cases), "--a", str(a), "--b", str(b), "--judge", "fake",
+                           "--criterion", "choose", "--judge-repeats", "3", "--out", str(out)])
+        self.assertEqual(code, 1)
+        self.assertIn("Pairs: 2; consistent 0, inconsistent 0, abstained 1, not compared 0, judge errors 1", stdout.getvalue())
+        self.assertIn("Attempted in both orders: 2 pairs. Judged in both orders: 1 pairs; "
+                      "0 conclusive pairs enter the consistency count.", stdout.getvalue())
+        self.assertEqual([(c.args[1]["id"], c.args[-2]["output"], c.args[-1]["output"]) for c in calls.call_args_list],
+                         [(name, left, right) for name in ids for left, right in (("okA", "okB"), ("okB", "okA")) for _ in range(3)])
+        pairs = [json.loads(line) for line in (out / "pairs.jsonl").read_text().splitlines()]
+        self.assertEqual([(p["case_id"], p["trial"], p["status"], p["winner"]) for p in pairs],
+                         [("err", 1, "judge_error", None), ("skip", 1, "abstained", None)])
+        failure = {"error": "judge adapter failed: exited with status 3"}
+        self.assertEqual(pairs[0]["orders"], {"ab": failure, "ba": failure})
+        abstention = {"preferred": "unsure", "winner": None, "reason": "fixture"}
+        self.assertEqual(pairs[1]["orders"], {"ab": abstention, "ba": abstention})
+        pw = json.loads((out / "comparison.json").read_text())["pairwise"]
+        self.assertEqual((pw["pairs_total"], pw["pairs_attempted_in_both_orders"], pw["pairs_judged_in_both_orders"],
+                          pw["judge_errors"], pw["abstained"]), (2, 2, 1, 1, 1))
+        self.assertEqual((pw["not_compared"], pw["consistent"], pw["inconsistent"], pw["a_wins"], pw["b_wins"], pw["ties"]),
+                         (0, 0, 0, 0, 0, 0))
+        self.assertEqual(pw["single_order_choices"], {"first": 0, "second": 0, "tie": 0, "unsure": 2})
+        for clause in ("in both orders (one primary attempt per order)", "A pair with an unsure verdict and no error is an abstention.",
+                       "Errors and abstentions are left out of the consistency and winner counts."):
+            self.assertIn(clause, pw["statement"])
+            self.assertIn(clause, stdout.getvalue())
+        empty = {"numerator": 0, "denominator": 0, "value": None}
+        self.assertEqual(pw["position_consistency"], empty)
+        self.assertEqual(pw["rates_over_consistent_pairs"], {"a_wins": empty, "b_wins": empty, "ties": empty})
+        excluded = [{"case_id": name, "trial": 1, "order": order} for name in ids for order in ("ab", "ba")]
+        self.assertEqual(pw["repeat_stability"], {
+            "repeats": 3, "groups_attempted": 4, "calls": 12, "extra_calls": 8, "complete": 0, "not_attempted": 0,
+            "incomplete": 4, "modal_share_mean": None, "unstable": [], "excluded_groups": excluded,
+            "abstentions": 2, "errors": 2,
+        })
+
+    def test_pairwise_repeats_count_attempted_judged_and_skipped_orders(self):
+        cases = self.write_jsonl([
+            mk(name, "exit3" if name == "missing" else "ok", split="dev", checks=[])
+            for name in ("abs", "err", "missing", "win")
+        ], "cases.jsonl")
+        _, a = self.run_eval(cases, "--split", "dev", name="A", env={"FAKE_SYSTEM_SUFFIX": "A"})
+        _, b = self.run_eval(cases, "--split", "dev", name="B", env={"FAKE_SYSTEM_SUFFIX": "B"})
+        first = ({"preferred": "first", "reason": "fixture"}, None)
+        second = ({"preferred": "second", "reason": "fixture"}, None)
+        tie = ({"preferred": "tie", "reason": "fixture"}, None)
+        unsure = ({"preferred": "unsure", "reason": "fixture"}, None)
+        replies = ([unsure] * 3 + [first] * 3
+                   + [(None, "judge adapter failed: exited with status 3"), first, first] + [tie] * 3
+                   + [first] * 3 + [second] * 3)
+        out, stdout = self.tmp / "compare", io.StringIO()
+        with mock.patch.object(H, "call_judge_pairwise", side_effect=replies) as calls, contextlib.redirect_stdout(stdout):
+            code = H.main(["compare", "--cases", str(cases), "--a", str(a), "--b", str(b), "--judge", "fake",
+                           "--criterion", "choose", "--judge-repeats", "3", "--out", str(out)])
+        self.assertEqual(code, 1)
+        self.assertIn("Pairs: 4; consistent 1, inconsistent 0, abstained 1, not compared 1, judge errors 1", stdout.getvalue())
+        self.assertIn("Attempted in both orders: 3 pairs. Judged in both orders: 2 pairs; "
+                      "1 conclusive pairs enter the consistency count.", stdout.getvalue())
+        self.assertIn("Position consistency: 1/1 (1.0000)", stdout.getvalue())
+        self.assertEqual([(c.args[1]["id"], c.args[-2]["output"], c.args[-1]["output"]) for c in calls.call_args_list],
+                         [(name, left, right) for name in ("abs", "err", "win")
+                          for left, right in (("okA", "okB"), ("okB", "okA")) for _ in range(3)])
+        pairs = [json.loads(line) for line in (out / "pairs.jsonl").read_text().splitlines()]
+        self.assertEqual([(p["case_id"], p["trial"], p["status"], p["winner"]) for p in pairs],
+                         [("abs", 1, "abstained", None), ("err", 1, "judge_error", None),
+                          ("missing", 1, "not_compared", None), ("win", 1, "consistent", "A")])
+        self.assertEqual(pairs[2]["orders"], {})
+        self.assertEqual(pairs[2]["reason"], "no response from run A and B")
+        pw = json.loads((out / "comparison.json").read_text())["pairwise"]
+        self.assertEqual((pw["pairs_total"], pw["pairs_attempted_in_both_orders"], pw["pairs_judged_in_both_orders"],
+                          pw["consistent"], pw["inconsistent"], pw["abstained"], pw["judge_errors"], pw["not_compared"]),
+                         (4, 3, 2, 1, 0, 1, 1, 1))
+        self.assertEqual((pw["a_wins"], pw["b_wins"], pw["ties"]), (1, 0, 0))
+        self.assertEqual(pw["position_consistency"], {"numerator": 1, "denominator": 1, "value": 1.0})
+        self.assertEqual(pw["single_order_choices"], {"first": 2, "second": 1, "tie": 1, "unsure": 1})
+        self.assertEqual(pw["repeat_stability"], {
+            "repeats": 3, "groups_attempted": 6, "calls": 18, "extra_calls": 12, "complete": 4, "not_attempted": 2,
+            "incomplete": 2, "modal_share_mean": 1.0, "unstable": [], "abstentions": 3, "errors": 1,
+            "excluded_groups": [{"case_id": "abs", "trial": 1, "order": "ab"},
+                                {"case_id": "err", "trial": 1, "order": "ab"}],
+        })
+
+    def test_pairwise_repeats_report_stays_when_no_order_was_attempted(self):
+        cases = self.write_jsonl([mk(name, "exit3", split="dev", checks=[]) for name in ("one", "two")], "cases.jsonl")
+        _, a = self.run_eval(cases, "--split", "dev", name="A")
+        _, b = self.run_eval(cases, "--split", "dev", name="B")
+        out, log = self.tmp / "compare", self.tmp / "judge.log"
+        proc = self.harness("compare", "--cases", cases, "--a", a, "--b", b, "--judge", FAKE["fake_judge.py"], "--criterion", "choose",
+                            "--judge-repeats", "3", "--out", out, env={"FAKE_JUDGE_LOG": str(log)})
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertFalse(log.exists())
+        pw = json.loads((out / "comparison.json").read_text())["pairwise"]
+        self.assertEqual(pw["not_compared"], 2)
+        self.assertEqual(pw["repeat_stability"], {
+            "repeats": 3, "groups_attempted": 0, "calls": 0, "extra_calls": 0, "complete": 0, "not_attempted": 4,
+            "incomplete": 0, "modal_share_mean": None, "unstable": [], "abstentions": 0, "errors": 0, "excluded_groups": [],
+        })
+
+    def test_judge_repeats_requires_a_judge_and_exactly_three_on_dev(self):
+        rubric = [{"type": "judge", "id": "judge", "criterion": "reliability"}]
+        cases = self.write_jsonl([mk("one", checks=rubric, split="dev")], "cases.jsonl")
+        examples = self.write_jsonl([{"example_id": "example", "case_id": "one", "check_id": "judge",
+                                      "label": "pass", "label_source": "human", "split": "dev",
+                                      "response": {"output": "ok"}}], "examples.jsonl")
+        path = self.write_jsonl([mk("one", split="dev")], "dev.jsonl")
+        proc, a = self.run_eval(path, "--split", "dev", name="A")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        proc, b = self.run_eval(path, "--split", "dev", name="B")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+        for command, args, missing in (
+            ("check-graders", ("--cases", cases, "--examples", examples, "--split", "dev"),
+             "--judge-repeats 3 requires --split dev and --judge"),
+            ("compare", ("--cases", path, "--a", a, "--b", b),
+             "--judge-repeats 3 requires --judge and two --split dev runs"),
+        ):
+            for repeats in ("3", "1", "2", "4"):
+                with self.subTest(command=command, repeats=repeats):
+                    out = self.tmp / f"{command}-{repeats}"
+                    log = self.tmp / f"{command}-{repeats}.jsonl"
+                    options = []
+                    expected = missing
+                    if repeats != "3":
+                        options = ["--judge", FAKE["fake_judge.py"]]
+                        if command == "compare":
+                            options.extend(["--criterion", "choose"])
+                        expected = "argument --judge-repeats: invalid choice:"
+                    proc = self.harness(command, *args, "--judge-repeats", repeats, *options, "--out", out,
+                                        env={"FAKE_JUDGE_LOG": str(log)})
+                    self.assertEqual(proc.returncode, 2, proc.stderr)
+                    self.assertEqual(proc.stdout, "")
+                    self.assertIn(expected, proc.stderr)
+                    self.assertFalse(out.exists())
+                    self.assertFalse(log.exists())
+
+    def test_compare_repeats_rejects_non_dev_before_judging(self):
+        path = self.write_jsonl([mk("one", split="test")], "test.jsonl")
+        _, a = self.run_eval(path, "--split", "test", name="A")
+        _, b = self.run_eval(path, "--split", "test", name="B")
+        log = self.tmp / "calls.jsonl"
+        out = self.tmp / "compare"
+        proc = self.harness("compare", "--cases", path, "--a", a, "--b", b, "--out", out,
+                            "--judge-repeats", "3", "--judge", FAKE["fake_judge.py"], "--criterion", "choose",
+                            env={"FAKE_JUDGE_LOG": str(log)})
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("two --split dev runs", proc.stderr)
+        self.assertFalse(log.exists())
+        self.assertFalse(out.exists())
+
+    def test_trial_count_eligibility_and_outcome_interactions(self):
+        # t=3 over 12 feasible tuples; a fully graded case cannot have an ungraded outcome,
+        # and a one-trial case cannot be partially graded. The other tuples are reachable with one case and
+        # one judge check: the judge answers pass, fail, unknown or error per trial, and the system may exit.
+        n = 0
+        failures = ("execution_error", "grading_error", "ungraded")
+        for k, complete, focal in product((1, 4), (True, False), ("pass", "fail", *failures)):
+            if (complete and focal in failures) or (not complete and focal not in failures and k == 1):
+                continue
+            n += 1
+            with self.subTest(k=k, complete=complete, focal=focal):
+                filler = "fail" if complete else "ungraded"
+                outcomes = [focal] + [filler] * (k - 1)
+                case = self.judged_case()
+                record = H.case_record(case, self.real_trials(case, [(outcome, {"triggered": True}) for outcome in outcomes]), k)
+                self.assertEqual(record["all_graded"], complete)
+                block = H.breakdown([record], lambda _: "only", k)["only"]
+                expected_n = k if complete else int(focal in ("pass", "fail"))
+                self.assertEqual(block["pass_rate_graded"]["denominator"], expected_n)
+                self.assertEqual(block["pass_rate_graded"]["numerator"], int(focal == "pass"))
+                self.assertEqual(block["uncertainty"]["pass_rate_graded"]["eligible_cases"], int(expected_n > 0))
+                self.assertEqual(H.subset_metrics([record], k, 1)["eligible_cases"], int(complete))
+        self.assertEqual(n, 12)
+
+    def test_classification_truth_prediction_and_outcome_interactions(self):
+        # t=3: 4 truth states × 3 prediction states × 4 independent outcomes = 48 rows. An execution error
+        # leaves no response, so the 3 prediction states collapse to one: 4 more rows, 52 in all. No other
+        # combination is excluded: the system alone chooses the prediction and the judge alone the verdict.
+        truth_choices = (("confirmed", True), ("confirmed", False), ("confirmed", None), ("uncertain", True))
+        predictions = (("valid", {"triggered": True}), ("missing", {}), ("malformed", {"triggered": 1}))
+        rows = [(*truth, kind, output, outcome) for truth, (kind, output), outcome
+                in product(truth_choices, predictions, ("pass", "fail", "grading_error", "ungraded"))]
+        rows += [(*truth, "execution_errors", None, "execution_error") for truth in truth_choices]
+        for status, truth, kind, output, outcome in rows:
+            with self.subTest(status=status, truth=truth, kind=kind, outcome=outcome):
+                case = self.judged_case(status=status, should_trigger=truth)
+                record = H.case_record(case, self.real_trials(case, [(outcome, output)]), 1)
+                report = H.classification_metrics([case], [record], 1, "should_trigger", "triggered",
+                                                  lambda value: isinstance(value, bool))
+                counted = "inapplicable" if truth is None else "unconfirmed" if status != "confirmed" else kind
+                self.assertEqual(report["evaluable_support"], int(counted == "valid"))
+                self.assertEqual(report["truth_support"], int(truth is not None and status == "confirmed"))
+                self.assertEqual(report["tp"], int(counted == "valid" and truth))
+                self.assertEqual(report["fp"], int(counted == "valid" and not truth))
+                if counted != "valid":
+                    self.assertEqual(report[counted], 1)
+        self.assertEqual(len(rows), 52)
+
+    def judged_case(self, **fields):
+        return H.validate_case(mk("x", checks=[{"type": "judge", "id": "j", "criterion": "c"}], **fields), "fixture")
+
+    def real_trials(self, case, steps):
+        """Run one validated case through the real trial runner, one (outcome, output) step per trial. The system
+        exits with status 3 or answers with the step's output; the judge answers the step's verdict, so one fixed
+        judge check yields every outcome. The output is the same for every verdict. No trial is written by hand."""
+        system, judge = self.tmp / "plan_system.py", self.tmp / "plan_judge.py"
+        system.write_text("import json, sys\n"
+                          "request = json.load(sys.stdin)\n"
+                          "step = json.loads(sys.argv[1])[request['trial'] - 1]\n"
+                          "if 'exit' in step:\n"
+                          "    sys.exit(step['exit'])\n"
+                          "print(json.dumps({'output': step['output'], 'state': {'verdict': step['verdict'], 'trial': request['trial']}}))\n",
+                          encoding="utf-8")
+        judge.write_text("import json, sys\n"
+                         "verdict = json.load(sys.stdin)['response']['state']['verdict']\n"
+                         "if verdict == 'error':\n"
+                         "    sys.exit(1)\n"
+                         "print(json.dumps({'verdict': verdict, 'reason': 'fixture'}))\n", encoding="utf-8")
+        verdicts = {"pass": "pass", "fail": "fail", "ungraded": "unknown", "grading_error": "error"}
+        plan = [{"exit": 3} if outcome == "execution_error" else {"output": output, "verdict": verdicts[outcome]}
+                for outcome, output in steps]
+        ctx = H.Context(20, [sys.executable, "-B", str(judge)], "error")
+        trials = [H.run_trial(case, number, [sys.executable, "-B", str(system), json.dumps(plan)], ctx)
+                  for number in range(1, len(steps) + 1)]
+        self.assertEqual([trial["outcome"] for trial in trials], [outcome for outcome, _ in steps])
+        self.assertEqual([trial["trial"] for trial in trials], list(range(1, len(steps) + 1)))
+        for trial, (outcome, output) in zip(trials, steps):
+            if outcome == "execution_error":
+                self.assertEqual((trial["response"], trial["checks"]), (None, []))
+            else:
+                self.assertEqual(trial["response"]["output"], output)
+                self.assertEqual(trial["response"]["state"]["trial"], trial["trial"])
+                self.assertEqual([check["id"] for check in trial["checks"]], [check["id"] for check in case["checks"]])
+        return trials
+
+    def test_judge_repeats_reject_dev_examples_of_held_out_cases(self):
+        rubric = [{"type": "judge", "id": "judge", "criterion": "reliability"}]
+        cases = self.write_jsonl([mk("one", checks=rubric, split="test")], "cases.jsonl")
+        examples = self.write_jsonl([{"example_id": "example", "case_id": "one", "check_id": "judge", "label": "fail",
+                                      "label_source": "human", "split": "dev", "response": {"output": "ok"}}], "examples.jsonl")
+        log, out = self.tmp / "calls.jsonl", self.tmp / "report"
+        proc = self.harness("check-graders", "--cases", cases, "--examples", examples, "--split", "dev", "--judge-repeats", "3",
+                            "--judge", FAKE["fake_judge.py"], "--out", out, env={"FAKE_JUDGE_LOG": str(log)})
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("test-split", proc.stderr)
+        self.assertFalse(log.exists())
+        self.assertFalse(out.exists())
+
+    def test_judge_repeats_reject_only_selected_held_out_examples_of_any_check_type(self):
+        cases = self.write_jsonl([
+            mk("dev", split="dev", checks=[{"type": "judge", "id": "j", "criterion": "JUDGE:pass"}]),
+            mk("held", split="test", checks=[{"type": "equals", "id": "ok", "value": "ok"}]),
+        ], "cases.jsonl")
+        base = {"label": "pass", "label_source": "human", "response": {"output": "ok"}}
+        rows = [
+            {**base, "example_id": "allowed", "case_id": "dev", "check_id": "j", "split": "dev"},
+            {**base, "example_id": "whole", "case_id": "held", "split": "test"},
+            {**base, "example_id": "code", "case_id": "held", "check_id": "ok"},
+        ]
+        for selected in (None, "whole", "code"):
+            with self.subTest(selected=selected):
+                examples = self.write_jsonl([
+                    {**row, "split": "dev"} if row["example_id"] == selected else row for row in rows
+                ], f"examples-{selected}.jsonl")
+                out, log = self.tmp / f"report-{selected}", self.tmp / f"calls-{selected}.jsonl"
+                proc = self.harness("check-graders", "--cases", cases, "--examples", examples, "--split", "dev",
+                                    "--judge-repeats", "3", "--judge", FAKE["fake_judge.py"], "--out", out,
+                                    env={"FAKE_JUDGE_LOG": str(log)})
+                if selected is not None:
+                    self.assertEqual(proc.returncode, 2, proc.stderr)
+                    self.assertEqual(proc.stdout, "")
+                    self.assertIn(f"--judge-repeats 3 is for dev material only; example(s) {selected} reference test-split cases",
+                                  proc.stderr)
+                    self.assertFalse(out.exists())
+                    self.assertFalse(log.exists())
+                    continue
+
+                self.assertEqual(proc.returncode, 1, proc.stderr)  # unvalidated calibration
+                self.assertEqual(proc.stderr, "")
+                self.assertIn("write-evals check-graders: 1 examples (1 used, 0 unsure excluded)", proc.stdout)
+                report = json.loads((out / "grader-check.json").read_text())
+                self.assertEqual((report["examples_total"], report["examples_in_split"], report["examples_used"],
+                                  report["excluded_unsure"]), (3, 1, 1, 0))
+                calls = [json.loads(line) for line in log.read_text().splitlines()]
+                self.assertEqual([(c["case_id"], c["check_id"]) for c in calls], [("dev", "j")] * 3)
+                stability = report["judge"]["rubrics"][0]["repeat_stability"]
+                self.assertEqual((stability["groups_attempted"], stability["calls"], stability["extra_calls"],
+                                  stability["complete"], stability["errors"]), (1, 3, 2, 1, 0))
+
+    def test_judge_repeats_triple_only_check_labels_and_leave_whole_case_labels_single(self):
+        judges = [{"type": "judge", "id": name, "criterion": f"criterion {name}"} for name in ("a", "b")]
+        cases = self.write_jsonl([mk("one", checks=judges, split="dev")], "cases.jsonl")
+        base = {"case_id": "one", "label": "pass", "split": "dev", "response": {"output": "ok"}}
+        examples = self.write_jsonl([{**base, "example_id": "check", "check_id": "a", "label_source": "human"},
+                                     {**base, "example_id": "whole", "label_source": "known-valid"}], "examples.jsonl")
+        log, judge = self.tmp / "calls.log", self.tmp / "judge.py"
+        judge.write_text("import json, os, sys\n"
+                         "request = json.load(sys.stdin)\n"
+                         "with open(os.environ['FAKE_JUDGE_LOG'], 'a') as out: print(request['check_id'], file=out)\n"
+                         "print(json.dumps({'verdict': 'pass', 'reason': 'fixture'}))\n", encoding="utf-8")
+        out = self.tmp / "report"
+        proc = self.harness("check-graders", "--cases", cases, "--examples", examples, "--split", "dev", "--judge-repeats", "3",
+                            "--judge", shlex.join((sys.executable, "-B", str(judge))), "--out", out, env={"FAKE_JUDGE_LOG": str(log)})
+        self.assertIn(proc.returncode, (0, 1), proc.stderr)
+        calls = log.read_text().split()
+        self.assertEqual((calls.count("a"), calls.count("b")), (4, 1))  # 3 repeats of the check label + 1 whole-case call; b once
+        rubrics = {r["criterion"]: r for r in json.loads((out / "grader-check.json").read_text())["judge"]["rubrics"]}
+        self.assertEqual(rubrics["criterion a"]["repeat_stability"]["calls"], 3)
+        self.assertEqual(rubrics["criterion b"]["repeat_stability"]["calls"], 0)
+        helptext = " ".join(self.harness("check-graders", "--help").stdout.split())
+        self.assertIn("per dev judge-check label", helptext)
+        self.assertIn("whole-case label is judged once", helptext)
+
+    def calibrate(self, name, labels, case_split="dev", repeats=()):
+        rubric = [{"type": "judge", "id": "judge", "criterion": "JUDGE:pass"}]
+        cases = self.write_jsonl([mk("one", checks=rubric, split=case_split)], name + "-cases.jsonl")
+        examples = self.write_jsonl([{"example_id": f"{name}-{index}", "case_id": "one", "check_id": "judge", "label": label,
+                                      "label_source": "human", "split": "dev", "response": {"output": "ok"}}
+                                     for index, label in enumerate(labels)], name + "-examples.jsonl")
+        out, log = self.tmp / name, self.tmp / (name + ".jsonl")
+        proc = self.harness("check-graders", "--cases", cases, "--examples", examples, "--split", "dev", *repeats,
+                            "--judge", FAKE["fake_judge.py"], "--out", out, env={"FAKE_JUDGE_LOG": str(log)})
+        self.assertEqual(proc.returncode, 1, proc.stderr)  # unvalidated calibration
+        report = json.loads((out / "grader-check.json").read_text())
+        return len(log.read_text().splitlines()), report, report["judge"]["rubrics"][0]
+
+    def test_a_held_out_reference_does_not_block_a_single_judge_call(self):
+        calls, _, rubric = self.calibrate("held", ["pass"], case_split="test")
+        self.assertEqual(calls, 1)
+        self.assertEqual(rubric["human"]["raw_agreement"]["agreed"], 1)
+
+    def test_ordinary_calibration_reports_no_repeat_fields(self):
+        calls, _, rubric = self.calibrate("single", ["pass"])
+        self.assertEqual(calls, 1)
+        self.assertEqual(rubric["human"]["raw_agreement"]["agreed"], 1)
+        self.assertNotIn("repeat_groups", rubric)
+        self.assertNotIn("repeat_stability", rubric)
+
+    def test_unsure_check_labels_are_not_attempted_in_repeat_mode(self):
+        calls, report, rubric = self.calibrate("unsure", ["pass", "unsure"], repeats=("--judge-repeats", "3"))
+        self.assertEqual(calls, 3)
+        self.assertEqual((report["examples_used"], report["excluded_unsure"], rubric["excluded_unsure"]), (1, 1, 1))
+        stability = rubric["repeat_stability"]
+        self.assertEqual((stability["groups_attempted"], stability["calls"], stability["complete"], stability["not_attempted"]),
+                         (1, 3, 1, 1))
+
+    def test_repeat_stability_names_only_complete_unstable_groups(self):
+        checks = [{"type": "judge", "id": "j", "criterion": "JUDGE:pass"}]
+        cases = self.write_jsonl([mk("dev", split="dev", checks=checks)], "cases.jsonl")
+        examples = self.write_jsonl([
+            {"example_id": name, "case_id": "dev", "check_id": "j", "split": "dev", "label": "pass",
+             "label_source": "human", "response": {"output": name}} for name in ("wobble", "steady", "partial")
+        ], "examples.jsonl")
+        verdicts = {value: ({"verdict": value, "reason": "fixture"}, None) for value in ("pass", "fail", "unknown")}
+        replies = [verdicts[value] for value in ("fail", "pass", "pass",  # wobble: complete, modal share 2/3
+                                                 "pass", "pass", "pass",  # steady: complete, modal share 1
+                                                 "pass", "unknown", "pass")]  # partial: one abstention, incomplete
+        out = self.tmp / "report"
+        with mock.patch.object(H, "call_judge_absolute", side_effect=replies), contextlib.redirect_stdout(io.StringIO()):
+            code = H.main(["check-graders", "--cases", str(cases), "--examples", str(examples), "--split", "dev",
+                           "--judge", "fake", "--judge-repeats", "3", "--out", str(out)])
+        self.assertEqual(code, 1)
+        stability = json.loads((out / "grader-check.json").read_text())["judge"]["rubrics"][0]["repeat_stability"]
+        self.assertEqual((stability["complete"], stability["incomplete"]), (2, 1))
+        self.assertEqual(stability["unstable"], ["wobble"])
+        self.assertEqual(stability["excluded_groups"], ["partial"])
+
+        cases = self.write_jsonl([mk(name, split="dev", checks=[]) for name in ("x", "y")], "pair-cases.jsonl")
+        _, a = self.run_eval(cases, "--split", "dev", name="A", env={"FAKE_SYSTEM_SUFFIX": "A"})
+        _, b = self.run_eval(cases, "--split", "dev", name="B", env={"FAKE_SYSTEM_SUFFIX": "B"})
+        choices = {value: ({"preferred": value, "reason": "fixture"}, None) for value in ("first", "second", "unsure")}
+        replies = [choices[value] for value in ("first", "second", "first", "second", "second", "second",  # x: ab unstable, ba steady
+                                                "first", "first", "first", "first", "unsure", "first")]  # y: ab steady, ba incomplete
+        out = self.tmp / "compare"
+        with mock.patch.object(H, "call_judge_pairwise", side_effect=replies), contextlib.redirect_stdout(io.StringIO()):
+            code = H.main(["compare", "--cases", str(cases), "--a", str(a), "--b", str(b), "--judge", "fake",
+                           "--criterion", "choose", "--judge-repeats", "3", "--out", str(out)])
+        self.assertEqual(code, 1)
+        stability = json.loads((out / "comparison.json").read_text())["pairwise"]["repeat_stability"]
+        self.assertEqual((stability["complete"], stability["incomplete"]), (3, 1))
+        self.assertEqual(stability["unstable"], [{"case_id": "x", "trial": 1, "order": "ab"}])
+        self.assertEqual(stability["excluded_groups"], [{"case_id": "y", "trial": 1, "order": "ba"}])
+
+    def test_pairwise_judge_reason_must_be_nonblank_text(self):
+        case = H.validate_case(mk("x"), "fixture")
+        ctx = H.Context(1, ["fake"], "error")
+        left, right = {"output": "left"}, {"output": "right"}
+        wanted = 'judge reply must be {"preferred": "first"|"second"|"tie"|"unsure", "reason": non-empty text}'
+
+        def pair(data):
+            reply = {"ok": True, "data": data, "reason": None, "duration_ms": 0}
+            with mock.patch.object(H, "call_adapter", return_value=reply):
+                return H.judge_pair(ctx, case, "criterion", left, right)
+
+        for label, data in (("missing", {"preferred": "unsure"}), ("null", {"preferred": "unsure", "reason": None}),
+                            ("number", {"preferred": "unsure", "reason": 7}), ("empty", {"preferred": "unsure", "reason": ""}),
+                            ("whitespace", {"preferred": "unsure", "reason": " \t\n"})):
+            with self.subTest(reason=label):
+                result = pair(data)
+                self.assertEqual(result["status"], "judge_error")
+                self.assertEqual(result["orders"], {"ab": {"error": wanted}, "ba": {"error": wanted}})
+        self.assertEqual(pair({"preferred": "unsure", "reason": "fixture"})["status"], "abstained")
+
+    def test_winner_and_tie_uncertainty_over_repeated_uneven_pairs(self):
+        cases = self.write_jsonl([mk(f"c{i}", checks=[]) for i in range(1, 6)], "cases.jsonl")
+        _, a = self.run_eval(cases, "--trials", "2", name="A", env={"FAKE_SYSTEM_SUFFIX": "A"})
+        _, b = self.run_eval(cases, "--trials", "2", name="B", env={"FAKE_SYSTEM_SUFFIX": "B"})
+        orders = {"A": ("first", "second"), "B": ("second", "first"), "tie": ("tie", "tie"),
+                  "inconsistent": ("first", "first"), "abstained": ("unsure", "unsure"), "error": (None, None)}
+        # c1: A, A; c2: A, B; c3: B, tie; c4: inconsistent, abstained; c5: judge error, A
+        pairs = ("A", "A", "A", "B", "B", "tie", "inconsistent", "abstained", "error", "A")
+        replies = [({"preferred": value, "reason": "fixture"}, None) if value else (None, "judge adapter failed: exited with status 3")
+                   for name in pairs for value in orders[name]]
+        out, stdout = self.tmp / "compare", io.StringIO()
+        with mock.patch.object(H, "call_judge_pairwise", side_effect=replies), contextlib.redirect_stdout(stdout):
+            code = H.main(["compare", "--cases", str(cases), "--a", str(a), "--b", str(b), "--judge", "fake",
+                           "--criterion", "choose", "--out", str(out)])
+        self.assertEqual(code, 1)
+        pw = json.loads((out / "comparison.json").read_text())["pairwise"]
+        self.assertEqual((pw["consistent"], pw["inconsistent"], pw["abstained"], pw["judge_errors"]), (7, 1, 1, 1))
+        self.assertEqual((pw["a_wins"], pw["b_wins"], pw["ties"]), (4, 2, 1))
+        expected = {  # per case, in order c1..c5: (successes, eligible pairs)
+            "a_wins": ([(2, 2), (1, 2), (0, 2), (0, 0), (1, 1)], 4, 7, 4, [1, .5, 0, 1]),
+            "b_wins": ([(0, 2), (1, 2), (1, 2), (0, 0), (0, 1)], 4, 7, 4, [0, .5, .5, 0]),
+            "ties": ([(0, 2), (0, 2), (1, 2), (0, 0), (0, 1)], 4, 7, 4, [0, 0, .5, 0]),
+            "position_consistency": ([(2, 2), (2, 2), (2, 2), (0, 1), (1, 1)], 5, 8, 5, [1, 1, 1, 0, 1]),
+        }
+        for name, (counts, eligible, denominator, mean_cases, rates) in expected.items():
+            with self.subTest(rate=name):
+                evidence = pw["uncertainty"][name]
+                self.assertEqual(evidence, H.rate_uncertainty(counts, 2))
+                self.assertEqual((evidence["method"], evidence["cases"], evidence["eligible_cases"], evidence["excluded_cases"]),
+                                 ("hoeffding", 5, eligible, 5 - eligible))
+                self.assertEqual(sum(n for _, n in counts), denominator)
+                self.assertEqual(evidence["case_mean"]["eligible_cases"], mean_cases)
+                self.assertAlmostEqual(evidence["case_mean"]["mean"], sum(rates) / len(rates))
+                self.assertIsNotNone(evidence["ci95"])
+        self.assertEqual(pw["position_consistency"], {"numerator": 7, "denominator": 8, "value": .875})
+        self.assertEqual(pw["rates_over_consistent_pairs"]["ties"], {"numerator": 1, "denominator": 7, "value": .1429})
+
+    def test_printed_pair_intervals_come_from_their_own_evidence(self):
+        names = ["A"] * 8 + ["B"] * 4 + ["tie"] * 2 + ["inconsistent"] * 3
+        cases = self.write_jsonl([mk(f"c{i}", checks=[]) for i in range(len(names))], "cases.jsonl")
+        _, a = self.run_eval(cases, name="A", env={"FAKE_SYSTEM_SUFFIX": "A"})
+        _, b = self.run_eval(cases, name="B", env={"FAKE_SYSTEM_SUFFIX": "B"})
+        orders = {"A": ("first", "second"), "B": ("second", "first"), "tie": ("tie", "tie"), "inconsistent": ("first", "first")}
+        replies = [({"preferred": value, "reason": "fixture"}, None) for name in names for value in orders[name]]
+        out, stdout = self.tmp / "compare", io.StringIO()
+        with mock.patch.object(H, "call_judge_pairwise", side_effect=replies), contextlib.redirect_stdout(stdout):
+            H.main(["compare", "--cases", str(cases), "--a", str(a), "--b", str(b), "--judge", "fake",
+                    "--criterion", "choose", "--out", str(out)])
+        evidence = json.loads((out / "comparison.json").read_text())["pairwise"]["uncertainty"]
+        self.assertEqual(len({tuple(item["ci95"]) for item in evidence.values()}), 4, "the four intervals must differ")
+        lines = stdout.getvalue().splitlines()
+        self.assertIn(f"A wins 8/14 (0.5714); {H.fmt_interval(evidence['a_wins'])}, "
+                      f"B wins 4/14 (0.2857); {H.fmt_interval(evidence['b_wins'])}, "
+                      f"ties 2/14 (0.1429); {H.fmt_interval(evidence['ties'])} (over consistent pairs)", lines)
+        self.assertIn(f"Position consistency: 14/17 (0.8235); {H.fmt_interval(evidence['position_consistency'])}", lines)
+
+    def test_classification(self):
+        system = self.tmp / "classifier.py"
+        system.write_text("import json, sys\nreq = json.load(sys.stdin)\n"
+                          "assert 'expected_label' not in req and 'should_trigger' not in req\n"
+                          "print(json.dumps({'output': req['input']['prediction']}))\n", encoding="utf-8")
+        cases = [
+            mk("miss1", should_trigger=True, expected_label="rare", input={"prediction": {"label": "other", "triggered": False}}),
+            mk("miss2", should_trigger=True, expected_label="rare", input={"prediction": {"label": "rare", "triggered": False}}),
+            mk("false", should_trigger=False, input={"prediction": {"triggered": True}}),
+            mk("wrong_type", should_trigger=False, input={"prediction": {"triggered": 1}}),
+            mk("separate", should_trigger=False, input={"prediction": {"triggered": False}}),
+            mk("missing", should_trigger=False, input={"prediction": {}}),
+            mk("unconfirmed", should_trigger=False, status="uncertain", input={"prediction": {"triggered": True}}),
+        ]
+        proc, out = self.run_eval(cases, "--classification", "--trials", "2", system=shlex.join((sys.executable, str(system))))
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        report = self.summary(out)
+        self.assertEqual(report["outcomes"]["fail"], 14)
+        scores = report["classification"]
+        trigger = scores["trigger"]
+        self.assertEqual((trigger["false_triggers"], trigger["missed_triggers"], trigger["tn"]), (2, 4, 2))
+        self.assertEqual((trigger["malformed"], trigger["missing"], trigger["unconfirmed"]), (2, 2, 2))
+        self.assertEqual(trigger["uncertainty"]["recall"]["method"], "hoeffding")
+        labels = scores["label"]["per_label"]
+        self.assertEqual((labels["rare"]["precision"]["value"], labels["rare"]["recall"]["value"]), (1, .5))
+        self.assertIsNone(labels["other"]["recall"]["value"])
 
 
 if __name__ == "__main__":

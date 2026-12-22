@@ -1,0 +1,77 @@
+{
+  "harness_sha256": "b769c5ccd7d30b23f99dfb67e68dcf8d8e5d789f62396bcd9491abc14707efcb",
+  "input_sha256": {
+    "README.md": "e283d942c686a36e0ed561c1f8ddf3758b6c2147ea604e2de0e98dfbf21d943f",
+    "live.py": "0021680ed6fa5216b7162628bf7581c69e7fbc31052fa6d604b1507a14140084",
+    "offline.py": "1bab306e00302bb5717e2b402d6ac76dff0f86db78c0ce0aeb30a5b932565e58"
+  },
+  "mutations": {
+    "collapse_error": {
+      "control_exit": 0,
+      "diagnostic": "AssertionError: {'crash': 'fail', 'garbage': 'fail', 'sleep': 'fail'[13 chars]ass'} != {'crash': 'grading_error', 'garbage': 'grading_error[40 chars]ass'}",
+      "failing_lines": [
+        "self.assertEqual({k: v[0] for k, v in self.outcomes(out).items()},"
+      ],
+      "intended_assertion": "self.outcomes(out).items()",
+      "mutant_exit": 1,
+      "scope": "common",
+      "status": "killed"
+    },
+    "float_tail_mcnemar": {
+      "scope": "feature",
+      "status": "unsupported"
+    },
+    "held_out_guard": {
+      "scope": "feature",
+      "status": "unsupported"
+    },
+    "invalid_negation": {
+      "control_exit": 0,
+      "diagnostic": "AssertionError: 'pass' != 'fail'",
+      "failing_lines": [
+        "self.assertEqual(self.verdict(negated, {\"output\": output}), \"fail\", f\"{label} must not become a pass\")",
+        "self.assertEqual(self.verdict({**negated, \"field\": \"state\"}, {\"output\": \"x\", \"state\": \"not json\"}), \"fail\")",
+        "self.assertEqual(self.verdict({**negated, \"path\": \"status.code\"}, {\"output\": output}), \"fail\")"
+      ],
+      "intended_assertion": "self.verdict(negated, {\"output\": output})",
+      "mutant_exit": 1,
+      "scope": "common",
+      "status": "killed"
+    },
+    "modal_calibration": {
+      "scope": "feature",
+      "status": "unsupported"
+    },
+    "one_sided_mcnemar": {
+      "scope": "feature",
+      "status": "unsupported"
+    },
+    "paired_direction": {
+      "scope": "feature",
+      "status": "unsupported"
+    },
+    "pooled_as_case_mean": {
+      "scope": "feature",
+      "status": "unsupported"
+    },
+    "repeat_independence": {
+      "scope": "feature",
+      "status": "unsupported"
+    },
+    "subset_all_k": {
+      "scope": "feature",
+      "status": "unsupported"
+    },
+    "swapped_trigger": {
+      "scope": "feature",
+      "status": "unsupported"
+    },
+    "unsure_tie": {
+      "scope": "feature",
+      "status": "unsupported"
+    }
+  },
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "python": "3.14.5",
+  "revision": "37b4185a696c07a667d8c59625a88df5b9818be8"
+}

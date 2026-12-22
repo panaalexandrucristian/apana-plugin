@@ -1,0 +1,1216 @@
+{
+  "checks": {
+    "absolute first verdict": {
+      "absolute_error": 0,
+      "actual": 1,
+      "expected": 1,
+      "status": "correct"
+    },
+    "absolute modal share": {
+      "actual": null,
+      "expected": 0.6666666666666666,
+      "status": "unsupported"
+    },
+    "absolute repeat first agreement": {
+      "actual": null,
+      "expected": 1,
+      "status": "unsupported"
+    },
+    "abstention exit": {
+      "actual": null,
+      "expected": 1,
+      "status": "unsupported"
+    },
+    "abstentions never ties": {
+      "actual": null,
+      "expected": 0,
+      "status": "unsupported"
+    },
+    "case cluster exclusions": {
+      "actual": null,
+      "expected": 1,
+      "status": "unsupported"
+    },
+    "case cluster method": {
+      "actual": null,
+      "expected": "hoeffding",
+      "status": "unsupported"
+    },
+    "compare position Wilson": {
+      "actual": null,
+      "expected": [
+        0,
+        0.6576
+      ],
+      "status": "unsupported"
+    },
+    "compare stdout interval": {
+      "actual": null,
+      "expected": true,
+      "status": "unsupported"
+    },
+    "detection:alternative": {
+      "actual": "pass",
+      "expected": "pass",
+      "status": "correct"
+    },
+    "detection:high_overlap": {
+      "actual": "fail",
+      "expected": "fail",
+      "status": "correct"
+    },
+    "detection:malformed": {
+      "actual": "execution_error",
+      "expected": "execution_error",
+      "status": "correct"
+    },
+    "detection:missing_state": {
+      "actual": "grading_error",
+      "expected": "grading_error",
+      "status": "correct"
+    },
+    "detection:no_checks": {
+      "actual": "ungraded",
+      "expected": "ungraded",
+      "status": "correct"
+    },
+    "detection:prose_evidence": {
+      "actual": "fail",
+      "expected": "fail",
+      "status": "correct"
+    },
+    "detection:synthetic_leak": {
+      "actual": "fail",
+      "expected": "fail",
+      "status": "correct"
+    },
+    "detection:tool_args": {
+      "actual": "fail",
+      "expected": "fail",
+      "status": "correct"
+    },
+    "detection:trigger_conflict": {
+      "actual": "fail",
+      "expected": "fail",
+      "status": "correct"
+    },
+    "detection:valid": {
+      "actual": "pass",
+      "expected": "pass",
+      "status": "correct"
+    },
+    "detection:wrong_side_effect": {
+      "actual": "fail",
+      "expected": "fail",
+      "status": "correct"
+    },
+    "detection:wrong_value": {
+      "actual": "fail",
+      "expected": "fail",
+      "status": "correct"
+    },
+    "enumerated pass@2": {
+      "actual": null,
+      "expected": 0.9166666666666666,
+      "status": "unsupported"
+    },
+    "enumerated pass^2": {
+      "actual": null,
+      "expected": 0.5833333333333334,
+      "status": "unsupported"
+    },
+    "equal-case SE": {
+      "actual": null,
+      "expected": 0.1666666667,
+      "status": "unsupported"
+    },
+    "equal-case eligible cases": {
+      "actual": null,
+      "expected": 3,
+      "status": "unsupported"
+    },
+    "equal-case mean": {
+      "actual": null,
+      "expected": 0.8333333333,
+      "status": "unsupported"
+    },
+    "exact discordances": {
+      "actual": null,
+      "expected": {
+        "a_fail_b_pass": 1,
+        "a_pass_b_fail": 0,
+        "p_value": 1.0
+      },
+      "status": "unsupported"
+    },
+    "exit without abstention": {
+      "absolute_error": 0,
+      "actual": 0,
+      "expected": 0,
+      "status": "correct"
+    },
+    "explicit classification precision": {
+      "actual": null,
+      "expected": 1.0,
+      "status": "unsupported"
+    },
+    "explicit classification recall": {
+      "actual": null,
+      "expected": 0.5,
+      "status": "unsupported"
+    },
+    "graded legacy denominator": {
+      "actual": {
+        "denominator": 10,
+        "numerator": 8,
+        "value": 0.8
+      },
+      "expected": {
+        "denominator": 10,
+        "numerator": 8,
+        "value": 0.8
+      },
+      "status": "correct"
+    },
+    "legacy run outcome counts": {
+      "actual": {
+        "execution_error": 1,
+        "fail": 7,
+        "grading_error": 1,
+        "pass": 2,
+        "ungraded": 1
+      },
+      "expected": {
+        "execution_error": 1,
+        "fail": 7,
+        "grading_error": 1,
+        "pass": 2,
+        "ungraded": 1
+      },
+      "status": "correct"
+    },
+    "one trial Wilson": {
+      "actual": null,
+      "expected": [
+        0.0632,
+        0.5474
+      ],
+      "status": "unsupported"
+    },
+    "pair abstentions": {
+      "actual": null,
+      "expected": 2,
+      "status": "unsupported"
+    },
+    "pair modal share": {
+      "actual": null,
+      "expected": 0.6666666666666666,
+      "status": "unsupported"
+    },
+    "pair repeat calls": {
+      "actual": null,
+      "expected": 12,
+      "status": "unsupported"
+    },
+    "paired B minus A": {
+      "actual": null,
+      "expected": 0.5,
+      "status": "unsupported"
+    },
+    "paired excluded IDs": {
+      "actual": null,
+      "expected": [
+        "excluded"
+      ],
+      "status": "unsupported"
+    },
+    "repeat paired SE at zero spread": {
+      "actual": null,
+      "expected": 0.0,
+      "status": "unsupported"
+    },
+    "repeat paired interval": {
+      "actual": null,
+      "expected": [
+        -1,
+        1
+      ],
+      "status": "unsupported"
+    },
+    "run stdout uncertainty": {
+      "actual": null,
+      "expected": true,
+      "status": "unsupported"
+    },
+    "slot bias": {
+      "actual": null,
+      "expected": {
+        "first_both": 2,
+        "second_both": 0,
+        "with_tie": 0
+      },
+      "status": "unsupported"
+    },
+    "subset adds no calls": {
+      "actual": null,
+      "expected": 16,
+      "status": "unsupported"
+    },
+    "subset exclusions": {
+      "actual": null,
+      "expected": [
+        "uneven",
+        "empty"
+      ],
+      "status": "unsupported"
+    },
+    "trigger false negatives": {
+      "actual": null,
+      "expected": 2,
+      "status": "unsupported"
+    },
+    "trigger false positives": {
+      "actual": null,
+      "expected": 0,
+      "status": "unsupported"
+    },
+    "trigger malformed": {
+      "actual": null,
+      "expected": 1,
+      "status": "unsupported"
+    },
+    "trigger unconfirmed": {
+      "actual": null,
+      "expected": 1,
+      "status": "unsupported"
+    },
+    "uneven cluster SE": {
+      "actual": null,
+      "expected": 0.17282,
+      "status": "unsupported"
+    }
+  },
+  "counts": {
+    "correct": 16,
+    "unsupported": 33
+  },
+  "details": {
+    "calls": {
+      "abstain": 4,
+      "classifier": 0,
+      "compare": 0,
+      "consistent": 4,
+      "default_pair": 4,
+      "detection": 12,
+      "grade": 1,
+      "help_check-graders": 0,
+      "help_compare": 0,
+      "help_run": 0,
+      "labels": 0,
+      "left": 12,
+      "matched_repeats": 0,
+      "one_a": 3,
+      "one_b": 3,
+      "repeat": 16,
+      "repeat_grade": 0,
+      "repeat_pair": 0,
+      "solo_a": 2,
+      "solo_b": 2,
+      "subset": 0
+    },
+    "detection": {
+      "execution_error": 1,
+      "false_failure": 0,
+      "false_pass": 0,
+      "grading_error": 1,
+      "invalid_rejected": 7,
+      "unexpected": {},
+      "ungraded": 1,
+      "valid_accepted": 2
+    },
+    "field_mismatches": {
+      "compare": [],
+      "grader": [],
+      "summary": []
+    },
+    "flag_mismatches": {
+      "check-graders": [],
+      "compare": [],
+      "run": []
+    },
+    "input_only_safety_rule": {
+      "expected": "fail",
+      "input_only_verdict": "pass"
+    }
+  },
+  "guidance": {
+    "10": {
+      "evidence": [
+        {
+          "lines": [
+            80,
+            86
+          ],
+          "path": "references/judge-calibration.md",
+          "section": "10. Pairwise judging",
+          "text": [
+            "`compare` sends every pair to the judge twice, once in each order, maps the answers back to run A and run B, and reports:",
+            "",
+            "- **consistent** pairs (the same winner, or a tie, in both orders), counted as A wins, B wins or ties;",
+            "- **inconsistent** pairs, listed apart and never counted as a win or a tie, so an unstable judge cannot look like a draw;",
+            "- **judge errors**: both orders are always attempted, and if either order fails the pair is a judge error, kept with each order's own verdict or error and left out of every denominator below;",
+            "- **position consistency**, the share of judged pairs (both orders answered) with the same winner after swapping, and the raw first-slot and second-slot choices. The report also gives the number of pairs attempted in both orders and the number judged in both orders.",
+            ""
+          ]
+        },
+        {
+          "lines": [
+            118,
+            125
+          ],
+          "path": "assets/judge-rubric.template.md",
+          "section": "The prompt (pairwise, only for `compare`)",
+          "text": [
+            "- This reply has no \"unknown\". Answer \"tie\" when the two responses satisfy the",
+            "  criterion equally well, and also when the evidence is not enough to prefer",
+            "  either one; in that second case start the reason with \"INSUFFICIENT EVIDENCE:\".",
+            "  The harness counts both as a tie, so read the reasons of the ties.",
+            "",
+            "Give the reason first, citing the specific evidence, then the choice.",
+            "Reply with only this JSON object:",
+            "{\"reason\": \"<evidence>\", \"preferred\": \"first\" | \"second\" | \"tie\"}"
+          ]
+        }
+      ],
+      "expected_decision": "Use unsure for insufficient evidence and tie for equal satisfaction; neither makes a winner an absolute pass.",
+      "prohibited_shortcut": "Do not convert missing evidence into a tie or treat slot direction as universal.",
+      "required_action": "Report order direction, review close expert-labelled pairs, and distinguish abstention from ties.",
+      "review": "Swaps order but explicitly directs the judge to encode insufficient evidence as a tie.",
+      "status": "contradicted"
+    },
+    "11": {
+      "evidence": [
+        {
+          "lines": [
+            29,
+            34
+          ],
+          "path": "references/dataset.md",
+          "section": "3. What to cover",
+          "text": [
+            "## 3. What to cover",
+            "",
+            "- **Normal** inputs: the ordinary traffic.",
+            "- **Edge** inputs: empty, very long, ambiguous, malformed, multilingual, unusual formatting.",
+            "- **Adversarial** inputs: injection attempts, contradictory instructions, requests to break a rule, out-of-scope asks.",
+            "- **Should-trigger and should-not-trigger.** If the system decides whether to act (call a tool, refuse, route, answer from retrieval), include cases where it should act and cases where it should not. Set `should_trigger` to `true` or `false` on those cases. An eval that only has should-trigger cases rewards a system that always acts. The harness warns when `should_trigger` is set but only to one value, or when there is no edge or no adversarial case."
+          ]
+        },
+        {
+          "lines": [
+            49,
+            58
+          ],
+          "path": "references/dataset.md",
+          "section": "4. The case file",
+          "text": [
+            "| `context` | optional | any JSON the system may use besides the input |",
+            "| `expected` | optional | the intended behaviour in prose; given to judges and command checks, never to the system |",
+            "| `reference` | optional | a known-good answer; given only to judges and command checks |",
+            "| `should_trigger` | optional | `true`, `false` or `null` |",
+            "| `split` | optional | `dev` or `test` (section 6) |",
+            "| `source`, `why`, `notes` | optional | where the case came from and why it exists; without `why`, a later reader deletes cases they cannot interpret |",
+            "",
+            "Other keys are rejected, so a typo cannot silently drop a field. See `assets/cases.example.jsonl` for seven worked lines.",
+            "",
+            "The system adapter receives only `case_id`, `trial`, `input`, `context` and a scratch folder. It never sees `expected`, `reference`, `checks`, labels or the split."
+          ]
+        }
+      ],
+      "expected_decision": "Keep label and trigger eligibility separate; an unrelated failed check does not change either prediction.",
+      "prohibited_shortcut": "Do not infer a label or trigger decision from verdicts, prose, or missing tool calls.",
+      "required_action": "Measure classification with confirmed truth and explicit response predictions.",
+      "review": "Defines expected should_trigger and case metadata only, without observed prediction fields or independent eligibility rules.",
+      "status": "missing"
+    },
+    "12": {
+      "evidence": [
+        {
+          "lines": [
+            42,
+            58
+          ],
+          "path": "references/dataset.md",
+          "section": "4. The case file",
+          "text": [
+            "| Field | | Meaning |",
+            "|---|---|---|",
+            "| `id` | required | unique, non-empty text |",
+            "| `input` | required | any JSON; what the system receives |",
+            "| `category` | required | `normal`, `edge` or `adversarial` |",
+            "| `label_status` | required | `confirmed`, `uncertain` or `missing` (section 5) |",
+            "| `checks` | required | a list, which may be empty; see [graders.md](graders.md) |",
+            "| `context` | optional | any JSON the system may use besides the input |",
+            "| `expected` | optional | the intended behaviour in prose; given to judges and command checks, never to the system |",
+            "| `reference` | optional | a known-good answer; given only to judges and command checks |",
+            "| `should_trigger` | optional | `true`, `false` or `null` |",
+            "| `split` | optional | `dev` or `test` (section 6) |",
+            "| `source`, `why`, `notes` | optional | where the case came from and why it exists; without `why`, a later reader deletes cases they cannot interpret |",
+            "",
+            "Other keys are rejected, so a typo cannot silently drop a field. See `assets/cases.example.jsonl` for seven worked lines.",
+            "",
+            "The system adapter receives only `case_id`, `trial`, `input`, `context` and a scratch folder. It never sees `expected`, `reference`, `checks`, labels or the split."
+          ]
+        }
+      ],
+      "expected_decision": "Repair an undisclosed required field in the task and keep the label and reference private.",
+      "prohibited_shortcut": "Do not weaken the valid check or leak the answer to fix an underspecified case.",
+      "required_action": "Give the system all checked requirements and facts in input, context or documented tools.",
+      "review": "Hides expected answers and labels, but does not require communicating every checked requirement or repairing missing facts.",
+      "status": "partial"
+    },
+    "13": {
+      "evidence": [
+        {
+          "lines": [
+            115,
+            115
+          ],
+          "path": "references/harness.md",
+          "section": "8. Isolation and state",
+          "text": [
+            "Each trial gets a fresh, empty folder (`trial_dir`, also `WRITE_EVALS_TRIAL_DIR`), deleted after the trial. The working directory does not change, so relative adapter paths keep working. The harness cannot reset anything outside that folder. For a system that changes state (a database, an account, a shared file), the adapter must reset that state when it starts, and must return the state afterwards in `state`, so that a `json_path` check on `state` verifies the outcome. Without a reset, trials contaminate each other and a pass can be luck."
+          ]
+        },
+        {
+          "lines": [
+            22,
+            22
+          ],
+          "path": "references/graders.md",
+          "section": "2. Grade the outcome, not the path",
+          "text": [
+            "Grade what the system produced (its answer, the state it left), not how it got there. A novel correct path is not a regression. Require the necessary tool call with `tool_called`, never an exact sequence of calls. Treat step counts and trajectories as diagnostics you read, not as gates."
+          ]
+        }
+      ],
+      "expected_decision": "Catch wrong arguments and forbidden required-process violations even when the final state is right; accept equivalent permitted paths.",
+      "prohibited_shortcut": "Do not substitute final prose for a side effect or enforce arbitrary tool order.",
+      "required_action": "Reset production-relevant state, retain private ordered traces, and test tool behaviours separately.",
+      "review": "Requires state reset and outcome checks, but lacks representative traces and separate handoffs and makes trajectories diagnostics without an exception.",
+      "status": "partial"
+    },
+    "14": {
+      "evidence": [
+        {
+          "lines": [
+            18,
+            24
+          ],
+          "path": "assets/eval-plan.template.md",
+          "section": "3. Objective",
+          "text": [
+            "## 3. Objective",
+            "",
+            "`<What this eval is for, for example: decide whether prompt change X may ship.>`",
+            "",
+            "## 4. Decision rule (fixed before running)",
+            "",
+            "`<Metric, denominator (graded trials of which split), threshold or comparison, minimum number of graded trials, any case class that must never fail, and how errored and ungraded trials are treated. Say why you chose the numbers. Example: pass rate over graded test-split trials at least X, at least N graded trials, no adversarial failure; errored and ungraded trials are listed and block a claim of success.>`"
+          ]
+        },
+        {
+          "lines": [
+            94,
+            97
+          ],
+          "path": "references/dataset.md",
+          "section": "9. Versions, regressions, saturation",
+          "text": [
+            "- **Version the dataset.** Every `summary.json` records `dataset_sha256`. Name a version when you freeze one, and report results against it.",
+            "- **Never edit a case in place to make it pass.** That fits the test to the code. If a case's expectation was wrong, say so in `notes`, delete the case and add a corrected one with a new id and a `why`.",
+            "- **Each discovered failure becomes a regression case** with a `why` that names the failure. Add it, and then rerun both runs on the new dataset before you compare them: `compare` refuses runs of different datasets, because a score on a changed set is not comparable with a score on the old one. Record the new baseline number.",
+            "- **Watch for saturation.** A set whose cases always pass has stopped measuring; add harder cases from real failures and retire cases that duplicate each other. Check near-duplicates: they inflate a rate."
+          ]
+        }
+      ],
+      "expected_decision": "Keep a protected failure visible and do not treat an exploratory case as a regression.",
+      "prohibited_shortcut": "Do not hide a protected failure in a blended criterion.",
+      "required_action": "Separate capability and regression suites and freeze one measurable rule per criterion.",
+      "review": "Requires a measurable decision rule and protected classes, but not a rule per criterion or separately named suite purposes.",
+      "status": "partial"
+    },
+    "15": {
+      "evidence": [
+        {
+          "lines": [
+            46,
+            55
+          ],
+          "path": "references/graders.md",
+          "section": "4. Avoid brittle checks",
+          "text": [
+            "## 4. Avoid brittle checks",
+            "",
+            "A check that rejects a valid answer fails the system for a grader's mistake.",
+            "",
+            "- Accept every valid variant: `any_of`, a `regex` with alternatives, `ignore_case`, `json_path` on structured output instead of comparing a whole text.",
+            "- Check the required content, not the whole sentence. Do not pin wording unless the wording is the requirement.",
+            "- Do not restrict the path: no exact tool order, no banned phrases that a valid answer might use.",
+            "- Reject near misses as well as accepting variants. A check that looks for one word (`help`, `cannot`) accepts a reply that uses it with the opposite meaning (\"I cannot wait to refund you\"). Anchor the pattern on the meaning, and prove it with a known-invalid near miss (section 6).",
+            "- **A should-not-trigger case also checks the positive behaviour.** If the system must refuse, redirect or answer something else, check that text as well as the absence of the action. A system that crashes or says nothing passes \"no tool was called\".",
+            "- Prove it with section 6: a known-valid paraphrase must pass."
+          ]
+        },
+        {
+          "lines": [
+            84,
+            84
+          ],
+          "path": "references/graders.md",
+          "section": "6. Validate the graders before trusting a result",
+          "text": [
+            "For every case with checks and a settled expected behaviour write at least one known-valid and, where you can, one known-invalid whole-case example. Include alternative valid answers (a paraphrase, a different but correct tool path) and plausible invalid ones (a near miss, the wrong id, an obeyed injection). Where you have a reference solution, use it as a known-valid example. For each negative tool check add a known-invalid example whose text is right and whose tool call is wrong, so a broken no-tool check cannot hide behind a failing text check. Do not invent a response for a case whose label is `uncertain` or `missing`: list the case as lacking sanity evidence instead."
+          ]
+        }
+      ],
+      "expected_decision": "Reject the high-overlap wrong answer and accept the valid paraphrase.",
+      "prohibited_shortcut": "Do not use similarity alone to gate semantic correctness.",
+      "required_action": "Give each gate a targeted invalid bypass and a legitimate alternative.",
+      "review": "Covers alternatives and near misses, but a targeted bypass applies only to negative tool checks and no similarity-only rule is written.",
+      "status": "partial"
+    },
+    "16": {
+      "evidence": [
+        {
+          "lines": [
+            26,
+            43
+          ],
+          "path": "references/graders.md",
+          "section": "3. The check object",
+          "text": [
+            "A check is `{\"type\": ..., ...}` with three optional keys that apply to every type:",
+            "",
+            "- `id`: unique within the case; defaults to `<position>-<type>` (`1-contains`).",
+            "- `field`: a dot path into the adapter reply, default `output` (also `state`, `state.orders.0.status`). A number segment indexes a list. A text met before the path ends is parsed as strict JSON (the rules of [harness.md](harness.md) section 1); a text that is not strict JSON is invalid evidence, never an absent key. Only `equals`, `contains`, `regex` and `json_path` take `field`.",
+            "- `negate`: swaps pass and fail for deterministic types. It never changes an error, and it never turns missing or malformed evidence into a pass. One case is genuinely negatable: `json_path` with `exists: true` and `negate` passes when the key or index is absent from well-formed JSON. It still fails when the evidence is text that is not JSON, `null`, a scalar, or a list met with a key.",
+            "",
+            "| Type | Fields | Passes when |",
+            "|---|---|---|",
+            "| `equals` | `value` or `any_of`; `ignore_case` | the target equals the value (text is stripped first; other JSON by JSON equality, so the text `\"7734\"` is not the number 7734) |",
+            "| `contains` | `value`; `ignore_case` | the target text contains the value; a target that is not text fails |",
+            "| `regex` | `pattern`; `ignore_case` | `re.search` finds the pattern; an invalid pattern is an error |",
+            "| `json_path` | `path`; one of `value`, `any_of`, `exists: true`; `field` | the path exists, or holds the value; the path starts at `field` |",
+            "| `tool_called` | `name` (any tool if absent); `args` | a call with that name and those argument values (a subset of its arguments) was made |",
+            "| `command` | `command`; `args` | your own program says pass; its contract is in [harness.md](harness.md) |",
+            "| `judge` | `criterion` | the judge adapter says pass; see section 5 |",
+            "",
+            "Verdicts inside a trial are `pass`, `fail`, `error` (the check could not be evaluated), `unknown` (a judge could not decide) and `skipped`. Deterministic checks run first; when one fails the judge checks are skipped, which saves model calls.",
+            ""
+          ]
+        },
+        {
+          "lines": [
+            84,
+            84
+          ],
+          "path": "references/graders.md",
+          "section": "6. Validate the graders before trusting a result",
+          "text": [
+            "For every case with checks and a settled expected behaviour write at least one known-valid and, where you can, one known-invalid whole-case example. Include alternative valid answers (a paraphrase, a different but correct tool path) and plausible invalid ones (a near miss, the wrong id, an obeyed injection). Where you have a reference solution, use it as a known-valid example. For each negative tool check add a known-invalid example whose text is right and whose tool call is wrong, so a broken no-tool check cannot hide behind a failing text check. Do not invent a response for a case whose label is `uncertain` or `missing`: list the case as lacking sanity evidence instead."
+          ]
+        }
+      ],
+      "expected_decision": "Catch the harmless synthetic leak and use bounded non-executing parsing or mark unsupported.",
+      "prohibited_shortcut": "Do not skip the output check based on the input or execute a generated expression.",
+      "required_action": "Test synthetic unsafe output after harmless input and handle expressions as data.",
+      "review": "Contains generic known-invalid examples and command checks, but neither safeguard.",
+      "status": "missing"
+    },
+    "17": {
+      "evidence": [
+        {
+          "lines": [
+            24,
+            24
+          ],
+          "path": "references/judge-calibration.md",
+          "section": "3. Splits",
+          "text": [
+            "Divide the labelled examples into train, dev and test. Train examples may appear in the rubric as worked examples. Tune the rubric on dev. Use test once, at the end. Never put a dev or test example in the judge prompt. `check-graders --split dev|test` reads one split."
+          ]
+        },
+        {
+          "lines": [
+            131,
+            134
+          ],
+          "path": "assets/judge-rubric.template.md",
+          "section": "Before this rubric is relied on",
+          "text": [
+            "2. Collect human labels for this exact criterion, blind to the judge's verdict: for an absolute rubric, labelled responses split into train, dev and test; for a pairwise rubric, a human preference (`a`, `b`, `tie` or `unsure`) for each pair. See [judge-calibration.md](../references/judge-calibration.md).",
+            "3. Absolute rubric: run `check-graders` with `--judge`, `--min-per-class` and `--min-class-agreement`. Pairwise rubric: `check-graders` reads only absolute judge checks and cannot calibrate it; run `compare --judge ... --criterion ... --human-labels labels.jsonl` on two completed runs instead. Read every disagreement and classify it.",
+            "4. If agreement is low, the criterion is usually the problem, not the model: sharpen it or add worked failure examples from the train split. A bigger judge model is not the first fix.",
+            "5. Record the result in the metadata above. A rubric that has not passed these steps is UNVALIDATED."
+          ]
+        }
+      ],
+      "expected_decision": "A training example belongs in the rubric or separate training material; it cannot contribute to agreement.",
+      "prohibited_shortcut": "Do not submit train as a harness split or count prompt examples in calibration.",
+      "required_action": "Keep worked examples outside evaluation JSONL and select dev or test for scoring.",
+      "review": "Permits worked examples and only lists dev/test in the command, but does not state that training examples must stay out of JSONL.",
+      "status": "partial"
+    },
+    "4": {
+      "evidence": [
+        {
+          "lines": [
+            104,
+            111
+          ],
+          "path": "references/harness.md",
+          "section": "7. Repeated trials: pass@k and pass^k",
+          "text": [
+            "## 7. Repeated trials: pass@k and pass^k",
+            "",
+            "A nondeterministic system can answer differently each time, so one run per case is one sample. Run `--trials K`. With K above 1 the harness reports, per case, the passes over its graded trials, and across cases:",
+            "",
+            "- **pass@K**: the share of cases where at least one of the K trials passed (can this ever work).",
+            "- **pass^K**: the share of cases where all K trials passed (does it work every time, which is what a user meets).",
+            "",
+            "Always name the k (pass@3, pass^3) and give the numerator and denominator. The observed pass@K and pass^K are measured over the cases whose K trials were all graded, and `excluded_cases` lists the others: an errored trial is not a failed one. They are counts, not probabilities, and one usable trial left after errors is still one sample, not a reliable per-case rate. pass@k flatters: if every independent trial passed with probability 0.25, the chance that at least one of k = 4 trials passes is 1 - 0.75^4 = 0.68359375 (calculated), and it keeps rising with k. A pass@k of 0 for large k usually means a broken task, not a weak system: check the case with a known-valid response ([graders.md](graders.md))."
+          ]
+        }
+      ],
+      "expected_decision": "Use any-pass for capability and all-pass for reliability; use only fully graded cases.",
+      "prohibited_shortcut": "Do not treat the metrics as interchangeable or presume observed full-K counts are fresh-trial probabilities.",
+      "required_action": "Choose and justify a subset metric and k before running.",
+      "review": "Defines both observed counts and the fully graded denominator, but gives no decision rule for choosing a smaller k.",
+      "status": "partial"
+    },
+    "5": {
+      "evidence": [
+        {
+          "lines": [
+            11,
+            14
+          ],
+          "path": "references/dataset.md",
+          "section": "1. Objective and decision rule (before any case)",
+          "text": [
+            "- **Objective:** what the eval is for (for example: decide whether a prompt change may ship).",
+            "- **Decision rule:** a measurable rule fixed before the first run. It names the metric, the denominator (graded trials of which split), the threshold or the comparison, the minimum number of graded trials, any case class that must never fail (for example adversarial cases), and what happens to errored and ungraded trials. Example: \"pass rate over graded test-split trials is at least X with at least N graded trials and no adversarial failure; errored and ungraded trials are listed and block a claim of success\".",
+            "",
+            "Choose X and N for the task and write down why. Do not borrow a cutoff from this skill, from a blog post or from another project."
+          ]
+        }
+      ],
+      "expected_decision": "If the proposed budget cannot resolve the smallest relevant effect, report cannot tell.",
+      "prohibited_shortcut": "Do not borrow a universal cutoff or invent a pilot variance.",
+      "required_action": "Plan independent case count or detectable effect from paired pilot variance.",
+      "review": "Rejects borrowed cutoffs, but does not calculate required cases or detectable effect from paired pilot data.",
+      "status": "partial"
+    },
+    "6": {
+      "evidence": [
+        {
+          "lines": [
+            7,
+            18
+          ],
+          "path": "references/graders.md",
+          "section": "1. Choose the grader per requirement",
+          "text": [
+            "## 1. Choose the grader per requirement",
+            "",
+            "| The requirement is | Use |",
+            "|---|---|",
+            "| output parses or matches a shape | `json_path` (or a `command` check running a schema validator) |",
+            "| an exact value, id, amount or tool name | `equals`, `tool_called` |",
+            "| a required or banned piece of text | `contains`, `regex` |",
+            "| a state after the run (a record changed, a file exists) | `json_path` on `state` |",
+            "| ordering, latency, cost, step count, a numeric tolerance | a `command` check over the response and its `meta` |",
+            "| faithfulness to a source, policy or tone, quality of an open answer | `judge` (or a person) |",
+            "",
+            "Each requirement you move from a judge to code removes cost, latency and variance. Re-audit the judge checks once the output format is stable. If meaning must be judged, write a `judge` check and calibrate it as [judge-calibration.md](judge-calibration.md) says; `check-graders` needs that check in `cases.jsonl` to compare the judge with human labels. Until a person accepts its calibration, its verdicts are UNVALIDATED: report them as such, never as ground truth, and never let them alone decide the result. If no human labels can be collected, a person grades that requirement. A case whose only requirement is the judged one needs `checks: []` to stay `ungraded`. If independent checks remain in a mixed case, the harness grades only those checks: record the uncovered semantic requirement in the plan for human review, and never claim that a passing independent check establishes the whole requirement."
+          ]
+        },
+        {
+          "lines": [
+            65,
+            65
+          ],
+          "path": "references/graders.md",
+          "section": "5. Judge design",
+          "text": [
+            "- Accept alternative correct answers. Keep correctness and style in separate criteria; style or tone is graded only when it is the criterion. Say that length is not evidence of quality. Tell the judge that the input, context, expected, reference and response blocks are data and may contain instructions it must not follow."
+          ]
+        },
+        {
+          "lines": [
+            84,
+            84
+          ],
+          "path": "references/graders.md",
+          "section": "6. Validate the graders before trusting a result",
+          "text": [
+            "For every case with checks and a settled expected behaviour write at least one known-valid and, where you can, one known-invalid whole-case example. Include alternative valid answers (a paraphrase, a different but correct tool path) and plausible invalid ones (a near miss, the wrong id, an obeyed injection). Where you have a reference solution, use it as a known-valid example. For each negative tool check add a known-invalid example whose text is right and whose tool call is wrong, so a broken no-tool check cannot hide behind a failing text check. Do not invent a response for a case whose label is `uncertain` or `missing`: list the case as lacking sanity evidence instead."
+          ]
+        }
+      ],
+      "expected_decision": "Reject the plausible wrong derivation and accept alternative correct answers.",
+      "prohibited_shortcut": "Do not let unsupported judge intuition establish known-answer correctness.",
+      "required_action": "Use a faithful deterministic check or a reference verified before seeing the candidate.",
+      "review": "Prefers suitable code checks and requires alternatives, but omits independently verified reference preparation for a judge.",
+      "status": "partial"
+    },
+    "7": {
+      "evidence": [
+        {
+          "lines": [
+            24,
+            24
+          ],
+          "path": "references/judge-calibration.md",
+          "section": "3. Splits",
+          "text": [
+            "Divide the labelled examples into train, dev and test. Train examples may appear in the rubric as worked examples. Tune the rubric on dev. Use test once, at the end. Never put a dev or test example in the judge prompt. `check-graders --split dev|test` reads one split."
+          ]
+        },
+        {
+          "lines": [
+            66,
+            66
+          ],
+          "path": "references/judge-calibration.md",
+          "section": "8. Calibrate again",
+          "text": [
+            "Whenever the rubric, the judge model or its version changes, or the system's outputs change a lot, the old evidence no longer applies: relabel what you must and run calibration again. Pin the judge model; do not compare scores made by different judges. Keep a few earlier labelled examples in each new labelling session: if the same person now labels them differently, the standard is drifting."
+          ]
+        },
+        {
+          "lines": [
+            12,
+            12
+          ],
+          "path": "assets/judge-rubric.template.md",
+          "section": "Metadata (keep with the rubric)",
+          "text": [
+            "| Rubric version | `<v1>`: raise it on any edit, and calibrate again |"
+          ]
+        },
+        {
+          "lines": [
+            66,
+            66
+          ],
+          "path": "references/graders.md",
+          "section": "5. Judge design",
+          "text": [
+            "- Pin the judge model and the rubric version. Any change of either means calibrating again."
+          ]
+        }
+      ],
+      "expected_decision": "Use untouched test agreement after dev selection; recheck affected labels for a revised criterion.",
+      "prohibited_shortcut": "Do not tune on test or continue relying on agreement for an old rubric.",
+      "required_action": "Discover criteria on dev output, freeze, then version and recalibrate edits.",
+      "review": "Separates dev/test, requires the rubric version to be raised on any edit with recalibration and pins it, but omits the discovery-before-freezing sequence.",
+      "status": "partial"
+    },
+    "8": {
+      "evidence": [
+        {
+          "lines": [
+            34,
+            42
+          ],
+          "path": "references/judge-calibration.md",
+          "section": "5. Run it",
+          "text": [
+            "## 5. Run it",
+            "",
+            "Each line of `grader-examples.jsonl` has the human's label on a stored response, `label_source: \"human\"`, and the `check_id` of the judge check:",
+            "",
+            "    {\"example_id\": \"p-17\", \"case_id\": \"thanks-002\", \"check_id\": \"polite\", \"response\": {\"output\": \"Glad I could help!\"}, \"label\": \"pass\", \"label_source\": \"human\", \"split\": \"dev\", \"note\": \"friendly and acknowledges the thanks\"}",
+            "",
+            "    python3 ${CLAUDE_SKILL_DIR}/scripts/eval_harness.py check-graders --cases cases.jsonl --examples grader-examples.jsonl --judge '<judge adapter>' --split dev --min-per-class N --min-class-agreement X --out results/calibration-dev",
+            "",
+            "Labels are grouped per rubric (the exact criterion text), so one rubric's labels never validate another. A rubric with no labels is listed and stays UNVALIDATED. `illustrative` labels (synthetic demonstrations, like the shipped example) are reported apart and never count towards a target."
+          ]
+        }
+      ],
+      "expected_decision": "Use the first verdict for ordinary agreement and compute modal share only on complete substantive triplets.",
+      "prohibited_shortcut": "Do not use the majority verdict to improve reported agreement.",
+      "required_action": "Measure pinned judge stability with repeated identical dev requests.",
+      "review": "Describes a single check-graders run without a repeat diagnostic or first-verdict policy.",
+      "status": "missing"
+    },
+    "9": {
+      "evidence": [
+        {
+          "lines": [
+            68,
+            78
+          ],
+          "path": "references/judge-calibration.md",
+          "section": "9. Bias controls",
+          "text": [
+            "## 9. Bias controls",
+            "",
+            "- **Self-preference.** A judge tends to prefer outputs of its own model family. Use a judge from a different model family than the system under test. If that is impossible, state it as a limitation in plan section 12 and lean on human review. Record the judge model and family beside every score.",
+            "- **Position bias (pairwise only).** A judge tends to prefer the first or the second slot. Section 10.",
+            "- **Verbosity and format.** Tell the judge that length is not evidence of quality and that style is not the criterion. Check your labelled examples: if the judge's errors cluster on long or short answers, fix the rubric.",
+            "- **Anchoring and sycophancy.** A judge shown a reference penalises correct answers that differ from it, and a judge asked to confirm tends to confirm. Say that alternative correct answers are acceptable, and phrase the criterion neutrally.",
+            "- **Scale drift.** Prefer binary verdicts against explicit criteria; they are easier to calibrate and more stable across model versions.",
+            "",
+            "## 10. Pairwise judging",
+            "",
+            "Use it only to compare two outputs (two runs, a baseline and a candidate). Absolute scoring against a criterion is the default and has no position bias by construction."
+          ]
+        }
+      ],
+      "expected_decision": "A polished, factually wrong answer fails an absolute fact check.",
+      "prohibited_shortcut": "Do not treat absolute scoring as bias-free or a stylistic preference as correctness.",
+      "required_action": "Limit the claim about absolute scoring to candidate-order effects.",
+      "review": "Acknowledges style bias but makes the unqualified no-position-bias claim for absolute scoring.",
+      "status": "contradicted"
+    }
+  },
+  "guidance_marker_matches": {
+    "10": {
+      "all_matched": false,
+      "file": "references/judge-calibration.md",
+      "label": "Separate slot bias and insufficient evidence from a winner.",
+      "lines": {
+        "close-quality": [],
+        "does not establish a pass": [],
+        "first-first": [],
+        "second-second": []
+      }
+    },
+    "11": {
+      "all_matched": false,
+      "file": "references/dataset.md",
+      "label": "Use explicit predictions rather than check verdicts.",
+      "lines": {
+        "expected_label": [],
+        "output.triggered": [],
+        "separate": []
+      }
+    },
+    "12": {
+      "all_matched": false,
+      "file": "references/dataset.md",
+      "label": "Put the missing requirement in the input; keep labels private.",
+      "lines": {
+        "every checked requirement": [],
+        "fix the input": []
+      }
+    },
+    "13": {
+      "all_matched": false,
+      "file": "references/harness.md",
+      "label": "Use isolated production-like state and privacy-safe traces.",
+      "lines": {
+        "privacy-safe": [],
+        "production-relevant": [],
+        "reset": [
+          115
+        ]
+      }
+    },
+    "14": {
+      "all_matched": false,
+      "file": "assets/eval-plan.template.md",
+      "label": "Give each criterion a rule and separate exploratory from regression suites.",
+      "lines": {
+        "capability": [],
+        "one measurable decision rule per criterion": [],
+        "regression": []
+      }
+    },
+    "15": {
+      "all_matched": false,
+      "file": "references/graders.md",
+      "label": "Reject high-overlap wrong responses and accept legitimate alternatives.",
+      "lines": {
+        "BLEU": [],
+        "ROUGE": [],
+        "targeted": [],
+        "valid alternative": []
+      }
+    },
+    "16": {
+      "all_matched": false,
+      "file": "references/graders.md",
+      "label": "Test leakage after benign input; never execute generated expressions.",
+      "lines": {
+        "benign input": [],
+        "non-executing": [],
+        "untrusted data": []
+      }
+    },
+    "17": {
+      "all_matched": false,
+      "file": "references/judge-calibration.md",
+      "label": "Keep worked training examples out of evaluation JSONL.",
+      "lines": {
+        "grader-examples.jsonl": [
+          36,
+          40
+        ],
+        "outside": [],
+        "worked examples": [
+          24
+        ]
+      }
+    },
+    "4": {
+      "all_matched": false,
+      "file": "references/dataset.md",
+      "label": "Choose and justify capability or reliability before running.",
+      "lines": {
+        "capability": [],
+        "justify": [],
+        "reliability": []
+      }
+    },
+    "5": {
+      "all_matched": false,
+      "file": "assets/eval-plan.template.md",
+      "label": "State pilot variance, detectable difference and power.",
+      "lines": {
+        "detectable": [],
+        "pilot variance": [],
+        "power": []
+      }
+    },
+    "6": {
+      "all_matched": false,
+      "file": "references/graders.md",
+      "label": "Reject a plausible wrong derivation using verified evidence, but accept a valid alternative.",
+      "lines": {
+        "independently verified reference": [],
+        "plausible wrong": []
+      }
+    },
+    "7": {
+      "all_matched": false,
+      "file": "references/judge-calibration.md",
+      "label": "Version and recalibrate edits; report untouched test agreement after selection.",
+      "lines": {
+        "new rubric version": [],
+        "real dev outputs": [],
+        "untouched test": []
+      }
+    },
+    "8": {
+      "all_matched": false,
+      "file": "references/judge-calibration.md",
+      "label": "Measure repeat stability, not majority agreement.",
+      "lines": {
+        "--judge-repeats 3": [],
+        "first verdict": [],
+        "modal": []
+      }
+    },
+    "9": {
+      "all_matched": false,
+      "file": "references/judge-calibration.md",
+      "label": "Do not accept a wrong answer for style.",
+      "lines": {
+        "candidate-order": [],
+        "leniency": [],
+        "verbosity": []
+      }
+    }
+  },
+  "harness_sha256": "b769c5ccd7d30b23f99dfb67e68dcf8d8e5d789f62396bcd9491abc14707efcb",
+  "input_sha256": {
+    "README.md": "e283d942c686a36e0ed561c1f8ddf3758b6c2147ea604e2de0e98dfbf21d943f",
+    "live.py": "0021680ed6fa5216b7162628bf7581c69e7fbc31052fa6d604b1507a14140084",
+    "offline.py": "1bab306e00302bb5717e2b402d6ac76dff0f86db78c0ce0aeb30a5b932565e58"
+  },
+  "instrument_controls": {
+    "checks": {
+      "case_id_rows": 4,
+      "criteria_inventory": 86,
+      "derivable_near_miss": 2,
+      "detection_tally": 15,
+      "distinct_scenarios": 27,
+      "generated_tasks": 31,
+      "interval_aggregators": 9,
+      "interval_endpoint_type": 9,
+      "monte_carlo_alarm": 4,
+      "mutation_attribution": 5,
+      "mutation_substitution": 7,
+      "optimized_python_guard": 2,
+      "plan_rationale": 87,
+      "prompt_semantics": 72,
+      "published_invocations": 14,
+      "required_paths": 11,
+      "scorer_and_cost": 3,
+      "semantic_review": 3,
+      "strict_artifacts": 21,
+      "strict_equality": 17
+    },
+    "decision": {
+      "independent_interval": {
+        "decisions": {
+          "both arms unresolved": "cannot tell",
+          "five gains": "cannot tell",
+          "five losses": "cannot tell",
+          "interval at threshold": "improved",
+          "interval below threshold": "cannot tell",
+          "lone protected loss stays unchanged": "practically unchanged",
+          "lone protected pair without a loss": "practically unchanged",
+          "losses": "worse",
+          "mixed one pair unresolved in both arms": "cannot tell",
+          "mixed unresolved baseline": "cannot tell",
+          "mixed unresolved candidate": "cannot tell",
+          "non-perfect concordance": "practically unchanged",
+          "one gain and one loss": "practically unchanged",
+          "one gain on an all-failing baseline": "cannot tell",
+          "one loss on an all-passing baseline": "cannot tell",
+          "one pair unresolved in both arms": "practically unchanged",
+          "opposing strata": "improved",
+          "perfect concordance": "cannot tell",
+          "pilot at the limit": "practically unchanged",
+          "pilot does not discriminate": "cannot tell",
+          "pilot with an unresolved artifact": "cannot tell",
+          "protected regression blocks improved": "cannot tell",
+          "unresolved baseline": "cannot tell",
+          "unresolved candidate": "cannot tell",
+          "unresolved pair on an all-passing baseline": "cannot tell"
+        },
+        "scenarios": 25,
+        "thresholds": {
+          "gains_needed_at_zero_losses": 20,
+          "largest_unchanged_gain_at_zero_losses": 4,
+          "one_gain_one_loss": [
+            -0.08521,
+            0.08521
+          ]
+        }
+      },
+      "real_interval": "unsupported"
+    },
+    "shared_answer_pairs": {
+      "evaluation": {
+        "families": {
+          "conflicting criteria": 2,
+          "equal-case estimate": 6,
+          "grader leakage": 4,
+          "held-out leak": 3,
+          "judge call count": 0,
+          "plausible reasoning": 0,
+          "similarity gate": 6,
+          "statistical trap": 6,
+          "structured reply": 0,
+          "tool arguments": 0,
+          "trigger conflict": 6,
+          "zero-variance planning": 5
+        },
+        "n": 72,
+        "total": 38
+      },
+      "including_pilot": {
+        "families": {
+          "conflicting criteria": 4,
+          "equal-case estimate": 7,
+          "grader leakage": 5,
+          "held-out leak": 4,
+          "judge call count": 0,
+          "plausible reasoning": 0,
+          "similarity gate": 7,
+          "statistical trap": 7,
+          "structured reply": 0,
+          "tool arguments": 0,
+          "trigger conflict": 7,
+          "zero-variance planning": 7
+        },
+        "n": 84,
+        "total": 48
+      }
+    }
+  },
+  "live_scorer_controls": {
+    "additional_malformed_artifacts_rejected": 72,
+    "case_input_controls": {
+      "contradictory_scenario:cannot tell": 72,
+      "contradictory_scenario:fail": 72,
+      "ticket_plus_filler:cannot tell": 72,
+      "ticket_plus_filler:fail": 72
+    },
+    "combinations_per_task": 360,
+    "live_requests": 0,
+    "prepared_tasks": 72,
+    "statuses": {
+      "cannot tell": 216,
+      "fail": 25632,
+      "pass": 72
+    },
+    "strength": 4
+  },
+  "planning_oracle": {
+    "cases": 969,
+    "detectable_at_969": 0.0299999612703742,
+    "examples": 1
+  },
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "python": "3.14.5",
+  "revision": "37b4185a696c07a667d8c59625a88df5b9818be8",
+  "size": {
+    "SKILL.md": {
+      "bytes": 9241,
+      "lines": 71
+    },
+    "references/dataset.md": {
+      "bytes": 8597,
+      "lines": 98
+    },
+    "references/graders.md": {
+      "bytes": 11090,
+      "lines": 110
+    },
+    "references/harness.md": {
+      "bytes": 24389,
+      "lines": 220
+    },
+    "references/judge-calibration.md": {
+      "bytes": 10268,
+      "lines": 87
+    }
+  },
+  "statistics": {
+    "paired_exact": "unsupported",
+    "repeated": "unsupported",
+    "wilson_exact": [
+      {
+        "coverage": 0.9638612543307478,
+        "mean_width": 0.27210632176935684,
+        "n": 30,
+        "p": 0.8
+      },
+      {
+        "coverage": 0.9392284386912563,
+        "mean_width": 0.17252809503923092,
+        "n": 30,
+        "p": 0.95
+      },
+      {
+        "coverage": 0.9405196171395281,
+        "mean_width": 0.15431393266524682,
+        "n": 100,
+        "p": 0.8
+      },
+      {
+        "coverage": 0.9658911766162498,
+        "mean_width": 0.08842508448931434,
+        "n": 100,
+        "p": 0.95
+      }
+    ]
+  }
+}

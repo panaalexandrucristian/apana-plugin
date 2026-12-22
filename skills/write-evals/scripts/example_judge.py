@@ -8,7 +8,7 @@ disagreement that check-graders is there to expose.
 
 Contract (references/harness.md):
   absolute: reads {"mode": "absolute", "criterion", "response", ...}, writes {"verdict": pass|fail|unknown, "reason"}
-  pairwise: reads {"mode": "pairwise", "criterion", "first", "second", ...}, writes {"preferred": first|second|tie, "reason"}
+  pairwise: reads {"mode": "pairwise", "criterion", "first", "second", ...}, writes {"preferred": first|second|tie|unsure, "reason"}
 
 Rule: for a courtesy criterion (it contains "acknowledg"), a response passes when its output contains the
 word "welcome". Any other criterion gets "unknown". Pairwise prefers the output that contains "welcome";

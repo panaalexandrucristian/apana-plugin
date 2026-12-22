@@ -1,0 +1,88 @@
+Excerpt from the targeted unittest run against a6827bc; repeated subtest errors and tracebacks omitted.
+
+ERROR: test_absolute_repeats_keep_first_errors_and_abstentions_when_all_groups_are_incomplete (__main__.ImprovementTests.test_absolute_repeats_keep_first_errors_and_abstentions_when_all_groups_are_incomplete)
+SystemExit: 2
+ERROR: test_binomial_tail_and_lower_boundaries (__main__.ImprovementTests.test_binomial_tail_and_lower_boundaries)
+AttributeError: module 'eval_harness' has no attribute 'binomial_upper_tail'
+ERROR: test_classification_truth_prediction_and_outcome_interactions (__main__.ImprovementTests.test_classification_truth_prediction_and_outcome_interactions) (status='confirmed', truth=True, kind='valid', outcome='pass')
+AttributeError: module 'eval_harness' has no attribute 'classification_metrics'
+ERROR: test_cluster_uncertainty (__main__.ImprovementTests.test_cluster_uncertainty)
+AttributeError: module 'eval_harness' has no attribute 'rate_uncertainty'
+ERROR: test_mcnemar_reports_a_bound_only_when_the_probability_rounds_to_zero (__main__.ImprovementTests.test_mcnemar_reports_a_bound_only_when_the_probability_rounds_to_zero) (losses=0, gains=1)
+AttributeError: module 'eval_harness' has no attribute 'paired_evidence'
+ERROR: test_paired_uncertainty (__main__.ImprovementTests.test_paired_uncertainty)
+AttributeError: module 'eval_harness' has no attribute 'paired_evidence'
+ERROR: test_paired_uncertainty_empty_and_singleton (__main__.ImprovementTests.test_paired_uncertainty_empty_and_singleton) (k=1, empty=True)
+KeyError: 'paired'
+ERROR: test_pairwise_order_matrix (__main__.ImprovementTests.test_pairwise_order_matrix) (first='unsure', second='error')
+KeyError: 'preferred'
+ERROR: test_pairwise_repeat_errors_and_abstentions_do_not_change_first_decisions (__main__.ImprovementTests.test_pairwise_repeat_errors_and_abstentions_do_not_change_first_decisions)
+TypeError: judge_pair() takes 5 positional arguments but 7 were given
+ERROR: test_pairwise_repeats_count_attempted_judged_and_skipped_orders (__main__.ImprovementTests.test_pairwise_repeats_count_attempted_judged_and_skipped_orders)
+SystemExit: 2
+ERROR: test_pairwise_repeats_keep_first_errors_and_abstentions_when_all_groups_are_incomplete (__main__.ImprovementTests.test_pairwise_repeats_keep_first_errors_and_abstentions_when_all_groups_are_incomplete)
+SystemExit: 2
+ERROR: test_printed_pair_intervals_come_from_their_own_evidence (__main__.ImprovementTests.test_printed_pair_intervals_come_from_their_own_evidence)
+KeyError: 'uncertainty'
+ERROR: test_rate_uncertainty_reaches_run_and_compare_reports (__main__.ImprovementTests.test_rate_uncertainty_reaches_run_and_compare_reports)
+KeyError: 'uncertainty'
+ERROR: test_repeat_stability_names_only_complete_unstable_groups (__main__.ImprovementTests.test_repeat_stability_names_only_complete_unstable_groups)
+SystemExit: 2
+ERROR: test_trial_count_eligibility_and_outcome_interactions (__main__.ImprovementTests.test_trial_count_eligibility_and_outcome_interactions) (k=1, complete=True, focal='pass')
+TypeError: breakdown() takes 2 positional arguments but 3 were given
+ERROR: test_winner_and_tie_uncertainty_over_repeated_uneven_pairs (__main__.ImprovementTests.test_winner_and_tie_uncertainty_over_repeated_uneven_pairs)
+KeyError: 'unsure'
+FAIL: test_case_mean_line_needs_a_graded_case (__main__.ImprovementTests.test_case_mean_line_needs_a_graded_case)
+AssertionError: 0 != 1 : write-evals run: 1 cases, 2 trial(s) each, 2 trials, split: all
+Outcomes over all trials: pass 2/2, fail 0/2, execution_error 0/2, grading_error 0/2, ungraded 0/2
+Pass rate over graded trials (pass + fail): 2/2 (1.0000); excluded: {'execution_error': 0, 'grading_error': 0, 'ungraded': 0}
+FAIL: test_classification (__main__.ImprovementTests.test_classification)
+AssertionError: 2 != 1 : usage: eval_harness.py [-h] {run,check-graders,compare} ...
+eval_harness.py: error: unrecognized arguments: --classification
+FAIL: test_classification_uncertainty_with_uneven_predictions (__main__.ImprovementTests.test_classification_uncertainty_with_uneven_predictions)
+AssertionError: 2 != 1 : usage: eval_harness.py [-h] {run,check-graders,compare} ...
+eval_harness.py: error: unrecognized arguments: --classification
+FAIL: test_compare_repeats_rejects_non_dev_before_judging (__main__.ImprovementTests.test_compare_repeats_rejects_non_dev_before_judging)
+AssertionError: 'two --split dev runs' not found in 'usage: eval_harness.py [-h] {run,check-graders,compare} ...\neval_harness.py: error: unrecognized arguments: --judge-repeats 3\n'
+FAIL: test_invalid_expected_label_is_refused_before_adapters (__main__.ImprovementTests.test_invalid_expected_label_is_refused_before_adapters) (value=None)
+AssertionError: 'cases.jsonl:1: expected_label must be a non-empty string' not found in 'usage: eval_harness.py [-h] {run,check-graders,compare} ...\neval_harness.py: error: unrecognized arguments: --classification\n'
+FAIL: test_judge_repeats_reject_dev_examples_of_held_out_cases (__main__.ImprovementTests.test_judge_repeats_reject_dev_examples_of_held_out_cases)
+AssertionError: 'test-split' not found in 'usage: eval_harness.py [-h] {run,check-graders,compare} ...\neval_harness.py: error: unrecognized arguments: --judge-repeats 3\n'
+FAIL: test_judge_repeats_reject_only_selected_held_out_examples_of_any_check_type (__main__.ImprovementTests.test_judge_repeats_reject_only_selected_held_out_examples_of_any_check_type) (selected=None)
+AssertionError: 2 != 1 : usage: eval_harness.py [-h] {run,check-graders,compare} ...
+eval_harness.py: error: unrecognized arguments: --judge-repeats 3
+FAIL: test_judge_repeats_requires_a_judge_and_exactly_three_on_dev (__main__.ImprovementTests.test_judge_repeats_requires_a_judge_and_exactly_three_on_dev) (command='check-graders', repeats='3')
+AssertionError: '--judge-repeats 3 requires --split dev and --judge' not found in 'usage: eval_harness.py [-h] {run,check-graders,compare} ...\neval_harness.py: error: unrecognized arguments: --judge-repeats 3\n'
+FAIL: test_judge_repeats_triple_only_check_labels_and_leave_whole_case_labels_single (__main__.ImprovementTests.test_judge_repeats_triple_only_check_labels_and_leave_whole_case_labels_single)
+AssertionError: 2 not found in (0, 1) : usage: eval_harness.py [-h] {run,check-graders,compare} ...
+eval_harness.py: error: unrecognized arguments: --judge-repeats 3
+FAIL: test_judge_repetition (__main__.ImprovementTests.test_judge_repetition)
+AssertionError: 2 != 1 : usage: eval_harness.py [-h] {run,check-graders,compare} ...
+eval_harness.py: error: unrecognized arguments: --judge-repeats 3
+FAIL: test_non_object_outputs_and_invalid_labels_are_malformed (__main__.ImprovementTests.test_non_object_outputs_and_invalid_labels_are_malformed) (name='shapes')
+AssertionError: 2 != 1 : usage: eval_harness.py [-h] {run,check-graders,compare} ...
+eval_harness.py: error: unrecognized arguments: --classification
+FAIL: test_optional_metrics_require_their_own_flag (__main__.ImprovementTests.test_optional_metrics_require_their_own_flag)
+AssertionError: 2 != 0 : error: /var/folders/hj/_v79y2cn7sq81stpsbd_d5p80000gn/T/write-evals-case-xi5_itwz/cases.jsonl:1: unknown field(s) expected_label
+FAIL: test_pairwise_judge_reason_must_be_nonblank_text (__main__.ImprovementTests.test_pairwise_judge_reason_must_be_nonblank_text) (reason='missing')
+AssertionError: {'ab'[64 chars]"tie", "reason": non-empty text}'}, 'ba': {'er[88 chars]t}'}} != {'ab'[64 chars]"tie"|"unsure", "reason": non-empty text}'}, '[106 chars]t}'}}
+Diff is 694 characters long. Set self.maxDiff to None to see it.
+FAIL: test_pairwise_repeats_report_stays_when_no_order_was_attempted (__main__.ImprovementTests.test_pairwise_repeats_report_stays_when_no_order_was_attempted)
+AssertionError: 2 != 1 : usage: eval_harness.py [-h] {run,check-graders,compare} ...
+eval_harness.py: error: unrecognized arguments: --judge-repeats 3
+FAIL: test_subset_metrics (__main__.ImprovementTests.test_subset_metrics)
+AssertionError: 2 != 1 : usage: eval_harness.py [-h] {run,check-graders,compare} ...
+eval_harness.py: error: unrecognized arguments: --metric-k 1
+FAIL: test_subset_metrics_without_graded_case (__main__.ImprovementTests.test_subset_metrics_without_graded_case)
+AssertionError: 2 != 1 : usage: eval_harness.py [-h] {run,check-graders,compare} ...
+eval_harness.py: error: unrecognized arguments: --metric-k 2
+FAIL: test_subset_uncertainty_at_k_equal_to_trials (__main__.ImprovementTests.test_subset_uncertainty_at_k_equal_to_trials)
+AssertionError: 2 != 1 : usage: eval_harness.py [-h] {run,check-graders,compare} ...
+eval_harness.py: error: unrecognized arguments: --metric-k 4
+FAIL: test_unsure_check_labels_are_not_attempted_in_repeat_mode (__main__.ImprovementTests.test_unsure_check_labels_are_not_attempted_in_repeat_mode)
+AssertionError: 2 != 1 : usage: eval_harness.py [-h] {run,check-graders,compare} ...
+eval_harness.py: error: unrecognized arguments: --judge-repeats 3
+FAIL: test_a_pairwise_request_is_answered_with_preferred (__main__.WrapperSkeletonTests.test_a_pairwise_request_is_answered_with_preferred)
+AssertionError: 1 != 0 : 
+Ran 37 tests in 8.287s
+FAILED (failures=47, errors=89)

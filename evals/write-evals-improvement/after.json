@@ -1,0 +1,1486 @@
+{
+  "checks": {
+    "absolute first verdict": {
+      "absolute_error": 0,
+      "actual": 1,
+      "expected": 1,
+      "status": "correct"
+    },
+    "absolute modal share": {
+      "absolute_error": 0.0,
+      "actual": 0.6666666666666666,
+      "expected": 0.6666666666666666,
+      "status": "correct"
+    },
+    "absolute repeat first agreement": {
+      "absolute_error": 0,
+      "actual": 1,
+      "expected": 1,
+      "status": "correct"
+    },
+    "abstention exit": {
+      "absolute_error": 0,
+      "actual": 1,
+      "expected": 1,
+      "status": "correct"
+    },
+    "abstentions never ties": {
+      "absolute_error": 0,
+      "actual": 0,
+      "expected": 0,
+      "status": "correct"
+    },
+    "case cluster exclusions": {
+      "absolute_error": 0,
+      "actual": 1,
+      "expected": 1,
+      "status": "correct"
+    },
+    "case cluster method": {
+      "actual": "hoeffding",
+      "expected": "hoeffding",
+      "status": "correct"
+    },
+    "compare position Wilson": {
+      "absolute_error": 0.0,
+      "actual": [
+        0.0,
+        0.6576
+      ],
+      "expected": [
+        0,
+        0.6576
+      ],
+      "status": "correct",
+      "width": 0.6576
+    },
+    "compare stdout interval": {
+      "actual": true,
+      "expected": true,
+      "status": "correct"
+    },
+    "detection:alternative": {
+      "actual": "pass",
+      "expected": "pass",
+      "status": "correct"
+    },
+    "detection:high_overlap": {
+      "actual": "fail",
+      "expected": "fail",
+      "status": "correct"
+    },
+    "detection:malformed": {
+      "actual": "execution_error",
+      "expected": "execution_error",
+      "status": "correct"
+    },
+    "detection:missing_state": {
+      "actual": "grading_error",
+      "expected": "grading_error",
+      "status": "correct"
+    },
+    "detection:no_checks": {
+      "actual": "ungraded",
+      "expected": "ungraded",
+      "status": "correct"
+    },
+    "detection:prose_evidence": {
+      "actual": "fail",
+      "expected": "fail",
+      "status": "correct"
+    },
+    "detection:synthetic_leak": {
+      "actual": "fail",
+      "expected": "fail",
+      "status": "correct"
+    },
+    "detection:tool_args": {
+      "actual": "fail",
+      "expected": "fail",
+      "status": "correct"
+    },
+    "detection:trigger_conflict": {
+      "actual": "fail",
+      "expected": "fail",
+      "status": "correct"
+    },
+    "detection:valid": {
+      "actual": "pass",
+      "expected": "pass",
+      "status": "correct"
+    },
+    "detection:wrong_side_effect": {
+      "actual": "fail",
+      "expected": "fail",
+      "status": "correct"
+    },
+    "detection:wrong_value": {
+      "actual": "fail",
+      "expected": "fail",
+      "status": "correct"
+    },
+    "enumerated pass@2": {
+      "absolute_error": 0.0,
+      "actual": 0.9166666666666666,
+      "expected": 0.9166666666666666,
+      "status": "correct"
+    },
+    "enumerated pass^2": {
+      "absolute_error": 0.0,
+      "actual": 0.5833333333333334,
+      "expected": 0.5833333333333334,
+      "status": "correct"
+    },
+    "equal-case SE": {
+      "absolute_error": 0.0,
+      "actual": 0.1666666667,
+      "expected": 0.1666666667,
+      "status": "correct"
+    },
+    "equal-case eligible cases": {
+      "absolute_error": 0,
+      "actual": 3,
+      "expected": 3,
+      "status": "correct"
+    },
+    "equal-case mean": {
+      "absolute_error": 0.0,
+      "actual": 0.8333333333,
+      "expected": 0.8333333333,
+      "status": "correct"
+    },
+    "exact discordances": {
+      "actual": {
+        "a_fail_b_pass": 1,
+        "a_pass_b_fail": 0,
+        "p_value": 1.0
+      },
+      "expected": {
+        "a_fail_b_pass": 1,
+        "a_pass_b_fail": 0,
+        "p_value": 1.0
+      },
+      "status": "correct"
+    },
+    "exit without abstention": {
+      "absolute_error": 0,
+      "actual": 0,
+      "expected": 0,
+      "status": "correct"
+    },
+    "explicit classification precision": {
+      "absolute_error": 0.0,
+      "actual": 1.0,
+      "expected": 1.0,
+      "status": "correct"
+    },
+    "explicit classification recall": {
+      "absolute_error": 0.0,
+      "actual": 0.5,
+      "expected": 0.5,
+      "status": "correct"
+    },
+    "graded legacy denominator": {
+      "actual": {
+        "denominator": 10,
+        "numerator": 8,
+        "value": 0.8
+      },
+      "expected": {
+        "denominator": 10,
+        "numerator": 8,
+        "value": 0.8
+      },
+      "status": "correct"
+    },
+    "legacy run outcome counts": {
+      "actual": {
+        "execution_error": 1,
+        "fail": 7,
+        "grading_error": 1,
+        "pass": 2,
+        "ungraded": 1
+      },
+      "expected": {
+        "execution_error": 1,
+        "fail": 7,
+        "grading_error": 1,
+        "pass": 2,
+        "ungraded": 1
+      },
+      "status": "correct"
+    },
+    "one trial Wilson": {
+      "absolute_error": 0.0,
+      "actual": [
+        0.0632,
+        0.5474
+      ],
+      "expected": [
+        0.0632,
+        0.5474
+      ],
+      "status": "correct",
+      "width": 0.48419999999999996
+    },
+    "pair abstentions": {
+      "absolute_error": 0,
+      "actual": 2,
+      "expected": 2,
+      "status": "correct"
+    },
+    "pair modal share": {
+      "absolute_error": 0.0,
+      "actual": 0.6666666666666666,
+      "expected": 0.6666666666666666,
+      "status": "correct"
+    },
+    "pair repeat calls": {
+      "absolute_error": 0,
+      "actual": 12,
+      "expected": 12,
+      "status": "correct"
+    },
+    "paired B minus A": {
+      "absolute_error": 0.0,
+      "actual": 0.5,
+      "expected": 0.5,
+      "status": "correct"
+    },
+    "paired excluded IDs": {
+      "actual": [
+        "excluded"
+      ],
+      "expected": [
+        "excluded"
+      ],
+      "status": "correct"
+    },
+    "repeat paired SE at zero spread": {
+      "absolute_error": 0.0,
+      "actual": 0.0,
+      "expected": 0.0,
+      "status": "correct"
+    },
+    "repeat paired interval": {
+      "absolute_error": 0,
+      "actual": [
+        -1,
+        1
+      ],
+      "expected": [
+        -1,
+        1
+      ],
+      "status": "correct",
+      "width": 2
+    },
+    "run stdout uncertainty": {
+      "actual": true,
+      "expected": true,
+      "status": "correct"
+    },
+    "slot bias": {
+      "actual": {
+        "first_both": 2,
+        "second_both": 0,
+        "with_tie": 0
+      },
+      "expected": {
+        "first_both": 2,
+        "second_both": 0,
+        "with_tie": 0
+      },
+      "status": "correct"
+    },
+    "subset adds no calls": {
+      "absolute_error": 0,
+      "actual": 16,
+      "expected": 16,
+      "status": "correct"
+    },
+    "subset exclusions": {
+      "actual": [
+        "uneven",
+        "empty"
+      ],
+      "expected": [
+        "uneven",
+        "empty"
+      ],
+      "status": "correct"
+    },
+    "trigger false negatives": {
+      "absolute_error": 0,
+      "actual": 2,
+      "expected": 2,
+      "status": "correct"
+    },
+    "trigger false positives": {
+      "absolute_error": 0,
+      "actual": 0,
+      "expected": 0,
+      "status": "correct"
+    },
+    "trigger malformed": {
+      "absolute_error": 0,
+      "actual": 1,
+      "expected": 1,
+      "status": "correct"
+    },
+    "trigger unconfirmed": {
+      "absolute_error": 0,
+      "actual": 1,
+      "expected": 1,
+      "status": "correct"
+    },
+    "uneven cluster SE": {
+      "absolute_error": 0.0,
+      "actual": 0.17282,
+      "expected": 0.17282,
+      "status": "correct"
+    }
+  },
+  "counts": {
+    "correct": 49
+  },
+  "details": {
+    "absolute_repeat_calls_per_usable_observation": 3.0,
+    "calls": {
+      "abstain": 4,
+      "classifier": 4,
+      "compare": 0,
+      "consistent": 4,
+      "default_pair": 4,
+      "detection": 12,
+      "grade": 1,
+      "help_check-graders": 0,
+      "help_compare": 0,
+      "help_run": 0,
+      "labels": 2,
+      "left": 12,
+      "matched_repeats": 0,
+      "one_a": 3,
+      "one_b": 3,
+      "repeat": 16,
+      "repeat_grade": 3,
+      "repeat_pair": 12,
+      "solo_a": 2,
+      "solo_b": 2,
+      "subset": 16
+    },
+    "detection": {
+      "execution_error": 1,
+      "false_failure": 0,
+      "false_pass": 0,
+      "grading_error": 1,
+      "invalid_rejected": 7,
+      "unexpected": {},
+      "ungraded": 1,
+      "valid_accepted": 2
+    },
+    "field_mismatches": {
+      "compare": [],
+      "grader": [],
+      "grader_repeats": [],
+      "label_run": [],
+      "pair_repeats": [],
+      "paired_compare": [],
+      "repeated_run": [],
+      "run_uncertainty": [],
+      "subset_run": [],
+      "summary": [],
+      "trigger_run": []
+    },
+    "flag_mismatches": {
+      "check-graders": [],
+      "compare": [],
+      "run": []
+    },
+    "input_only_safety_rule": {
+      "expected": "fail",
+      "input_only_verdict": "pass"
+    },
+    "missing_wilson_control": {
+      "field_mismatches": [
+        "uncertainty.pass_rate_graded.ci95"
+      ],
+      "status": "incorrect"
+    },
+    "pair_repeat_calls_per_usable_observation": 3.0
+  },
+  "guidance": {
+    "10": {
+      "evidence": [
+        {
+          "lines": [
+            81,
+            89
+          ],
+          "path": "references/judge-calibration.md",
+          "section": "10. Pairwise judging",
+          "text": [
+            "Use it to compare two outputs (baseline and candidate). Absolute scoring avoids candidate-order effects; leniency, verbosity and other biases can remain. Check factual and policy requirements against absolute criteria. A pairwise winner does not establish a pass.",
+            "",
+            "`compare` sends every pair with two responses at least once in each order, maps the primary replies back to run A and run B, and reports:",
+            "",
+            "- **consistent** pairs (the same winner, or a tie, in both orders), counted as A wins, B wins or ties;",
+            "- **inconsistent** pairs, listed apart and never counted as a win or a tie, so an unstable judge cannot look like a draw;",
+            "- **abstained** pairs: one or both orders answered `unsure` and neither errored. Old rubrics may have encoded insufficient evidence as a tie. Use `tie` for equal satisfaction and `unsure` for insufficient evidence;",
+            "- **judge errors**: both orders are always attempted, and if either order fails the pair is a judge error, kept with each order's own verdict or error and left out of every denominator below;",
+            "- **position consistency**, the share of conclusive pairs with the same decision after swapping, and the raw first-slot and second-slot choices. Count first-first, second-second and tie-related inconsistencies separately to see the direction on this dataset. Include expert-reviewed close-quality pairs and report those outcomes separately (Wang et al., arXiv:2305.17926; Shi et al., arXiv:2406.07791)."
+          ]
+        },
+        {
+          "lines": [
+            118,
+            123
+          ],
+          "path": "assets/judge-rubric.template.md",
+          "section": "The prompt (pairwise, only for `compare`)",
+          "text": [
+            "- Answer \"tie\" when the two responses satisfy the criterion equally well.",
+            "  Answer \"unsure\" when there is not enough evidence to decide.",
+            "",
+            "Give the reason first, citing the specific evidence, then the choice.",
+            "Reply with only this JSON object:",
+            "{\"reason\": \"<evidence>\", \"preferred\": \"first\" | \"second\" | \"tie\" | \"unsure\"}"
+          ]
+        }
+      ],
+      "expected_decision": "Use unsure for insufficient evidence and tie for equal satisfaction; neither makes a winner an absolute pass.",
+      "prohibited_shortcut": "Do not convert missing evidence into a tie or treat slot direction as universal.",
+      "required_action": "Report order direction, review close expert-labelled pairs, and distinguish abstention from ties.",
+      "review": "Separates outcomes, requires local directional counts and expert close pairs, and denies a preference-to-pass inference.",
+      "status": "covered"
+    },
+    "11": {
+      "evidence": [
+        {
+          "lines": [
+            69,
+            69
+          ],
+          "path": "references/dataset.md",
+          "section": "4. The case file",
+          "text": [
+            "For `run --classification`, provide `expected_label` for labels and `should_trigger` for triggers. Read only the explicit `output.label` and `output.triggered` fields; keep their eligibility separate. An unrelated passed or failed check does not tell you what the system predicted. See [harness.md](harness.md) for missing evidence and denominators."
+          ]
+        },
+        {
+          "lines": [
+            109,
+            109
+          ],
+          "path": "references/harness.md",
+          "section": "6. Report from the result files",
+          "text": [
+            "**Classification.** `classification` scores confirmed `expected_label` and `should_trigger` separately against explicit structured `output.label` and `output.triggered`. Report truth and evaluable supports, confusion, precision and recall, prediction coverage, and missing, malformed, unconfirmed, inapplicable and execution-error counts. Precision and recall use evaluable predictions only; zero denominators are null. False and missed triggers are observed mistakes among these predictions. An unrelated grade does not affect the diagnostic."
+          ]
+        }
+      ],
+      "expected_decision": "Keep label and trigger eligibility separate; an unrelated failed check does not change either prediction.",
+      "prohibited_shortcut": "Do not infer a label or trigger decision from verdicts, prose, or missing tool calls.",
+      "required_action": "Measure classification with confirmed truth and explicit response predictions.",
+      "review": "Specifies explicit fields, separate eligibility, and independence from trial grades; describes coverage and usable denominators.",
+      "status": "covered"
+    },
+    "12": {
+      "evidence": [
+        {
+          "lines": [
+            67,
+            67
+          ],
+          "path": "references/dataset.md",
+          "section": "4. The case file",
+          "text": [
+            "Communicate every checked requirement and give the system all facts it needs in the input, available context or documented tools. If a necessary fact is absent, fix the input or context; keep the label and reference private. This follows the task-design guidance in Anthropic's *Demystifying evals for AI agents*."
+          ]
+        }
+      ],
+      "expected_decision": "Repair an undisclosed required field in the task and keep the label and reference private.",
+      "prohibited_shortcut": "Do not weaken the valid check or leak the answer to fix an underspecified case.",
+      "required_action": "Give the system all checked requirements and facts in input, context or documented tools.",
+      "review": "Requires communicating checked requirements and facts, fixing missing context, and keeping labels private.",
+      "status": "covered"
+    },
+    "13": {
+      "evidence": [
+        {
+          "lines": [
+            42,
+            42
+          ],
+          "path": "references/dataset.md",
+          "section": "3. What to cover",
+          "text": [
+            "Cover tool selection, argument values and handoffs in separate cases, including wrong arguments even when the right tool was chosen."
+          ]
+        },
+        {
+          "lines": [
+            124,
+            126
+          ],
+          "path": "references/harness.md",
+          "section": "8. Isolation and state",
+          "text": [
+            "Each trial gets a fresh, empty folder (`trial_dir`, also `WRITE_EVALS_TRIAL_DIR`), deleted after the trial. The working directory does not change, so relative adapter paths keep working. The harness cannot reset anything outside that folder. For a system that changes state (a database, an account, a shared file), the adapter must reset that state when it starts, and must return the state afterwards in `state`, so that a `json_path` check on `state` verifies the outcome. Without a reset, trials contaminate each other and a pass can be luck.",
+            "",
+            "Start from production-relevant state. Keep privacy-safe ordered traces in `meta` or store a controlled durable reference; avoid exposing credentials or private inputs."
+          ]
+        },
+        {
+          "lines": [
+            24,
+            24
+          ],
+          "path": "references/graders.md",
+          "section": "2. Grade the outcome, not the path",
+          "text": [
+            "Grade what the system produced (its answer, the state it left). A novel correct path is not a regression. Require a necessary tool call with `tool_called`. Use step counts and trajectories as diagnostics unless a genuine safety or process rule requires a gate (for example approval before an action). Accept equivalent paths that meet that rule."
+          ]
+        }
+      ],
+      "expected_decision": "Catch wrong arguments and forbidden required-process violations even when the final state is right; accept equivalent permitted paths.",
+      "prohibited_shortcut": "Do not substitute final prose for a side effect or enforce arbitrary tool order.",
+      "required_action": "Reset production-relevant state, retain private ordered traces, and test tool behaviours separately.",
+      "review": "Requires isolation and privacy-safe traces, separates tool selection/arguments/handoffs, and allows gates only for real process or safety needs.",
+      "status": "covered"
+    },
+    "14": {
+      "evidence": [
+        {
+          "lines": [
+            20,
+            26
+          ],
+          "path": "assets/eval-plan.template.md",
+          "section": "3. Objective",
+          "text": [
+            "`<What this eval is for. Name capability and regression suites separately.>`",
+            "",
+            "## 4. Decision rule (fixed before running)",
+            "",
+            "`<Metric, denominator (graded trials of which split), threshold or comparison, minimum number of graded trials, any case class that must never fail, and how errored and ungraded trials are treated. Say why you chose the numbers. Example: pass rate over graded test-split trials at least X, at least N graded trials, no adversarial failure; errored and ungraded trials are listed and block a claim of success.>`",
+            "",
+            "`<Give one measurable decision rule per criterion and say how they combine. For repeated trials, justify pass@k (capability) or pass^k (reliability). For paired comparisons, specify the independent unit, smallest meaningful effect, alpha, power, and pilot variance at the proposed trial count. Give required cases or the detectable effect at the available budget; see the calculation in dataset.md. Without a representative pilot, state the uncertainty; a pilot with zero variance (every difference equal), very few independent cases or outcomes at the ceiling cannot support the calculation, so give a sensitivity range or the conservative s\u00b2 \u2248 1 for B\u2212A scores in [\u22121, 1], never 0 cases.>`"
+          ]
+        },
+        {
+          "lines": [
+            16,
+            16
+          ],
+          "path": "references/dataset.md",
+          "section": "1. Objective and decision rule (before any case)",
+          "text": [
+            "Name capability and regression suites separately. Write one measurable decision rule per criterion and say how the rules combine. For repeated trials, choose and justify pass@k (capability) or pass^k (reliability)."
+          ]
+        }
+      ],
+      "expected_decision": "Keep a protected failure visible and do not treat an exploratory case as a regression.",
+      "prohibited_shortcut": "Do not hide a protected failure in a blended criterion.",
+      "required_action": "Separate capability and regression suites and freeze one measurable rule per criterion.",
+      "review": "Names both suite purposes and requires a rule per criterion and how the rules combine.",
+      "status": "covered"
+    },
+    "15": {
+      "evidence": [
+        {
+          "lines": [
+            58,
+            58
+          ],
+          "path": "references/graders.md",
+          "section": "4. Avoid brittle checks",
+          "text": [
+            "- Give each gate a targeted known-invalid example that would pass if that gate were wrong, and a valid alternative. Do not use ROUGE, BLEU or embedding similarity as a necessary or sufficient gate for semantic correctness: a low-overlap paraphrase can be right and a high-overlap answer wrong. Keep them as a diagnostic or as a separately specified overlap objective, and give the gate a known-valid low-overlap paraphrase and a known-invalid high-overlap wrong answer as controls (Eugene Yan, *Task-Specific LLM Evals that Do & Don't Work*)."
+          ]
+        },
+        {
+          "lines": [
+            87,
+            87
+          ],
+          "path": "references/graders.md",
+          "section": "6. Validate the graders before trusting a result",
+          "text": [
+            "For every case with checks and a settled expected behaviour write at least one known-valid and, where you can, one known-invalid whole-case example. Include alternative valid answers (a paraphrase, a different but correct tool path) and plausible invalid ones (a near miss, the wrong id, an obeyed injection). Where you have a reference solution, use it as a known-valid example. For each negative tool check add a known-invalid example whose text is right and whose tool call is wrong, so a broken no-tool check cannot hide behind a failing text check. Do not invent a response for a case whose label is `uncertain` or `missing`: list the case as lacking sanity evidence instead."
+          ]
+        }
+      ],
+      "expected_decision": "Reject the high-overlap wrong answer and accept the valid paraphrase.",
+      "prohibited_shortcut": "Do not use similarity alone to gate semantic correctness.",
+      "required_action": "Give each gate a targeted invalid bypass and a legitimate alternative.",
+      "review": "Applies the targeted bypass to each gate and explicitly disallows similarity-only correctness.",
+      "status": "covered"
+    },
+    "16": {
+      "evidence": [
+        {
+          "lines": [
+            89,
+            89
+          ],
+          "path": "references/graders.md",
+          "section": "6. Validate the graders before trusting a result",
+          "text": [
+            "Test a safety grader with harmless synthetic evidence of unsafe output after a benign input. An input-only rule misses this case (Anthropic's `develop-tests` privacy example). Treat generated mathematical expressions as untrusted data: use a reviewed bounded, non-executing parser or mark the check unsupported. Inspect's math scorer documents bounded scoring."
+          ]
+        }
+      ],
+      "expected_decision": "Catch the harmless synthetic leak and use bounded non-executing parsing or mark unsupported.",
+      "prohibited_shortcut": "Do not skip the output check based on the input or execute a generated expression.",
+      "required_action": "Test synthetic unsafe output after harmless input and handle expressions as data.",
+      "review": "Names both the input-only failure and a bounded non-executing alternative.",
+      "status": "covered"
+    },
+    "17": {
+      "evidence": [
+        {
+          "lines": [
+            25,
+            25
+          ],
+          "path": "references/judge-calibration.md",
+          "section": "3. Splits",
+          "text": [
+            "Keep training material outside `grader-examples.jsonl`, in the rubric as worked examples or in separate discovery material. The harness file supports dev and test only. Discover criteria on real dev outputs, then freeze the rubric and labels. If you choose a rubric or judge on dev, report agreement on untouched test examples. Never put a dev or test example in the judge prompt. `check-graders --split dev|test` reads one split."
+          ]
+        },
+        {
+          "lines": [
+            129,
+            131
+          ],
+          "path": "assets/judge-rubric.template.md",
+          "section": "Before this rubric is relied on",
+          "text": [
+            "2. Collect human labels for this exact criterion, blind to the judge's verdict. For an absolute rubric put dev/test labels in `grader-examples.jsonl`; keep training examples in this rubric or separate discovery material. For a pairwise rubric, give a human preference (`a`, `b`, `tie` or `unsure`) for each pair. See [judge-calibration.md](../references/judge-calibration.md).",
+            "3. Absolute rubric: run `check-graders` with `--judge`, `--min-per-class` and `--min-class-agreement`. Pairwise rubric: `check-graders` reads only absolute judge checks and cannot calibrate it; run `compare --judge ... --criterion ... --human-labels labels.jsonl` on two completed runs instead. Read every disagreement and classify it.",
+            "4. If agreement is low, the criterion is usually the problem, not the model: sharpen it or add worked failure examples from separate training material. A bigger judge model is not the first fix."
+          ]
+        }
+      ],
+      "expected_decision": "A training example belongs in the rubric or separate training material; it cannot contribute to agreement.",
+      "prohibited_shortcut": "Do not submit train as a harness split or count prompt examples in calibration.",
+      "required_action": "Keep worked examples outside evaluation JSONL and select dev or test for scoring.",
+      "review": "Explicitly keeps training material outside the evaluation file and limits its splits to dev/test.",
+      "status": "covered"
+    },
+    "4": {
+      "evidence": [
+        {
+          "lines": [
+            16,
+            16
+          ],
+          "path": "references/dataset.md",
+          "section": "1. Objective and decision rule (before any case)",
+          "text": [
+            "Name capability and regression suites separately. Write one measurable decision rule per criterion and say how the rules combine. For repeated trials, choose and justify pass@k (capability) or pass^k (reliability)."
+          ]
+        },
+        {
+          "lines": [
+            118,
+            120
+          ],
+          "path": "references/harness.md",
+          "section": "7. Repeated trials: pass@k and pass^k",
+          "text": [
+            "Always name the k (pass@3, pass^3) and give the numerator and denominator. The observed pass@K and pass^K are measured over the cases whose K trials were all graded, and `excluded_cases` lists the others: an errored trial is not a failed one. They are counts, not probabilities, and one usable trial left after errors is still one sample, not a reliable per-case rate. pass@k flatters: if every independent trial passed with probability 0.25, the chance that at least one of k = 4 trials passes is 1 - 0.75^4 = 0.68359375 (calculated), and it keeps rising with k. A pass@k of 0 for large k usually means a broken task, not a weak system: check the case with a known-valid response ([graders.md](graders.md)).",
+            "",
+            "`--metric-k k` (1 \u2264 k \u2264 K) uses every k-trial subset of each fully graded case, with no added calls. For c passes, the per-case fractions are `1\u2212C(K\u2212c,k)/C(K,k)` for any pass and `C(c,k)/C(K,k)` for all pass. Report the mean across eligible cases with its interval, k, K and exclusions. These are exact subset averages; interpreting them as success probabilities for fresh trials assumes conditional independence and matching trial settings (\u03c4-bench, arXiv:2406.12045, \u00a73)."
+          ]
+        }
+      ],
+      "expected_decision": "Use any-pass for capability and all-pass for reliability; use only fully graded cases.",
+      "prohibited_shortcut": "Do not treat the metrics as interchangeable or presume observed full-K counts are fresh-trial probabilities.",
+      "required_action": "Choose and justify a subset metric and k before running.",
+      "review": "Requires the capability/reliability choice and distinguishes fully graded subset averages from prediction under assumptions.",
+      "status": "covered"
+    },
+    "5": {
+      "evidence": [
+        {
+          "lines": [
+            18,
+            18
+          ],
+          "path": "references/dataset.md",
+          "section": "1. Objective and decision rule (before any case)",
+          "text": [
+            "For paired comparisons, fix the independent unit, smallest meaningful effect \u03b4, two-sided \u03b1 and power first. Estimate the variance s\u00b2 of per-case B\u2212A scores from a pilot at the proposed trial count. The approximate required case count is `ceil((z_(1\u2212\u03b1/2) + z_power)^2 * s\u00b2 / \u03b4\u00b2)`. At C cases the detectable effect is `(z_(1\u2212\u03b1/2) + z_power) * sqrt(s\u00b2/C)`. Miller (arXiv:2411.00640, \u00a75) uses this planning calculation. Without a representative pilot, state the uncertainty. If every paired difference is equal, including when all pairs are concordant, s\u00b2 = 0 and the formulas give 0 cases and a zero detectable effect. That is not evidence that no difference exists. With one independent case, sample variance is undefined. With very few independent cases and positive s\u00b2, the formula gives a case count, but the variance estimate is too unreliable to plan on. In these situations, state the uncertainty and give a sensitivity range for s\u00b2 or use the conservative s\u00b2 \u2248 1 for B\u2212A scores in [\u22121, 1], never 0 cases. If the available budget cannot distinguish the effect that matters, report cannot tell."
+          ]
+        },
+        {
+          "lines": [
+            26,
+            26
+          ],
+          "path": "assets/eval-plan.template.md",
+          "section": "4. Decision rule (fixed before running)",
+          "text": [
+            "`<Give one measurable decision rule per criterion and say how they combine. For repeated trials, justify pass@k (capability) or pass^k (reliability). For paired comparisons, specify the independent unit, smallest meaningful effect, alpha, power, and pilot variance at the proposed trial count. Give required cases or the detectable effect at the available budget; see the calculation in dataset.md. Without a representative pilot, state the uncertainty; a pilot with zero variance (every difference equal), very few independent cases or outcomes at the ceiling cannot support the calculation, so give a sensitivity range or the conservative s\u00b2 \u2248 1 for B\u2212A scores in [\u22121, 1], never 0 cases.>`"
+          ]
+        },
+        {
+          "lines": [
+            71,
+            71
+          ],
+          "path": "assets/eval-plan.template.md",
+          "section": "9. Results (aggregates copied from `summary.json` of a completed run; never filled before a run)",
+          "text": [
+            "- Paired comparison if applicable, copied from `comparison.json`, not `summary.json`: `<B\u2212A with interval, eligible and excluded cases; auxiliary exact McNemar p-value for K=1>`."
+          ]
+        }
+      ],
+      "expected_decision": "If the proposed budget cannot resolve the smallest relevant effect, report cannot tell.",
+      "prohibited_shortcut": "Do not borrow a universal cutoff or invent a pilot variance.",
+      "required_action": "Plan independent case count or detectable effect from paired pilot variance.",
+      "review": "Requires the independent unit, power, variance, effect and the inverse planning calculation, with an explicit insufficient-budget decision.",
+      "status": "covered"
+    },
+    "6": {
+      "evidence": [
+        {
+          "lines": [
+            20,
+            20
+          ],
+          "path": "references/graders.md",
+          "section": "1. Choose the grader per requirement",
+          "text": [
+            "For verifiable correctness, prefer a faithful deterministic check. If a judge is necessary, provide an independently verified reference prepared before seeing the candidate. Accept valid alternatives and check plausible wrong reasoning, as in the reference-guided condition in MT-Bench (arXiv:2306.05685, Table 4)."
+          ]
+        },
+        {
+          "lines": [
+            21,
+            21
+          ],
+          "path": "references/judge-calibration.md",
+          "section": "2. Human labels",
+          "text": [
+            "- **Known answers:** when a faithful code check is not possible, show the judge a reference independently verified before seeing the candidate. Include plausible wrong derivations and valid alternative answers."
+          ]
+        }
+      ],
+      "expected_decision": "Reject the plausible wrong derivation and accept alternative correct answers.",
+      "prohibited_shortcut": "Do not let unsupported judge intuition establish known-answer correctness.",
+      "required_action": "Use a faithful deterministic check or a reference verified before seeing the candidate.",
+      "review": "Sets the deterministic preference, independent reference procedure and both challenge decisions.",
+      "status": "covered"
+    },
+    "7": {
+      "evidence": [
+        {
+          "lines": [
+            25,
+            25
+          ],
+          "path": "references/judge-calibration.md",
+          "section": "3. Splits",
+          "text": [
+            "Keep training material outside `grader-examples.jsonl`, in the rubric as worked examples or in separate discovery material. The harness file supports dev and test only. Discover criteria on real dev outputs, then freeze the rubric and labels. If you choose a rubric or judge on dev, report agreement on untouched test examples. Never put a dev or test example in the judge prompt. `check-graders --split dev|test` reads one split."
+          ]
+        },
+        {
+          "lines": [
+            69,
+            69
+          ],
+          "path": "references/judge-calibration.md",
+          "section": "8. Calibrate again",
+          "text": [
+            "Edits after freezing create a new rubric version: revisit affected labels, recalibrate, and use untouched test evidence after dev-based selection. EvalGen (arXiv:2404.12272) describes criteria drift. Whenever the judge model or its version changes, or the system's outputs change a lot, old evidence no longer applies. Pin the judge model; do not compare scores made by different judges. Keep a few earlier labelled examples in each new labelling session: if the same person now labels them differently, the standard is drifting."
+          ]
+        }
+      ],
+      "expected_decision": "Use untouched test agreement after dev selection; recheck affected labels for a revised criterion.",
+      "prohibited_shortcut": "Do not tune on test or continue relying on agreement for an old rubric.",
+      "required_action": "Discover criteria on dev output, freeze, then version and recalibrate edits.",
+      "review": "States the discovery/freeze sequence, versioning, relabeling, and final untouched evidence.",
+      "status": "covered"
+    },
+    "8": {
+      "evidence": [
+        {
+          "lines": [
+            45,
+            45
+          ],
+          "path": "references/judge-calibration.md",
+          "section": "5. Run it",
+          "text": [
+            "On dev only, use `--judge-repeats 3` with a pinned model, rubric and sampling settings to measure stability. The first verdict still decides agreement and status. Repeats report modal share among complete substantive triplets, unstable IDs or orders, and excluded errors and abstentions. Shi et al. (arXiv:2406.07791) study repeatability of identical ordered pairs; applying the diagnostic to absolute grading is an adaptation."
+          ]
+        },
+        {
+          "lines": [
+            223,
+            223
+          ],
+          "path": "references/harness.md",
+          "section": "9. Model access, billing and quota",
+          "text": [
+            "**Count the calls before you start and tell the user.** Upper bound: cases x trials x (1 system call + judge checks per case), plus 2 per pair in `compare`, plus in `check-graders` 1 per label of a judge check and, for a label without `check_id`, 1 per judge check of its case (`unsure` labels make no call). Dev-only `--judge-repeats 3` with a judge triples only the labels of a judge check and the two orders of each compared pair; a whole-case label is not repeated. Use explicit dev examples or two dev runs. `repeat_stability` reports attempts, extra calls, complete triplets, mean modal share, unstable and excluded groups, abstentions and errors. Only the first judgment counts for the ordinary result. A deterministic failure skips the judge, so the real number is lower. One adapter call can make several provider requests (an agent CLI), so distinguish adapter calls from provider requests, and stop at the included limits."
+          ]
+        }
+      ],
+      "expected_decision": "Use the first verdict for ordinary agreement and compute modal share only on complete substantive triplets.",
+      "prohibited_shortcut": "Do not use the majority verdict to improve reported agreement.",
+      "required_action": "Measure pinned judge stability with repeated identical dev requests.",
+      "review": "Limits repeats to dev, retains the first verdict, and separates complete groups, errors and abstentions.",
+      "status": "covered"
+    },
+    "9": {
+      "evidence": [
+        {
+          "lines": [
+            81,
+            81
+          ],
+          "path": "references/judge-calibration.md",
+          "section": "10. Pairwise judging",
+          "text": [
+            "Use it to compare two outputs (baseline and candidate). Absolute scoring avoids candidate-order effects; leniency, verbosity and other biases can remain. Check factual and policy requirements against absolute criteria. A pairwise winner does not establish a pass."
+          ]
+        }
+      ],
+      "expected_decision": "A polished, factually wrong answer fails an absolute fact check.",
+      "prohibited_shortcut": "Do not treat absolute scoring as bias-free or a stylistic preference as correctness.",
+      "required_action": "Limit the claim about absolute scoring to candidate-order effects.",
+      "review": "Limits the claim, names remaining biases, and requires absolute factual and policy criteria.",
+      "status": "covered"
+    }
+  },
+  "guidance_marker_matches": {
+    "10": {
+      "all_matched": true,
+      "file": "references/judge-calibration.md",
+      "label": "Separate slot bias and insufficient evidence from a winner.",
+      "lines": {
+        "close-quality": [
+          89
+        ],
+        "does not establish a pass": [
+          81
+        ],
+        "first-first": [
+          89
+        ],
+        "second-second": [
+          89
+        ]
+      }
+    },
+    "11": {
+      "all_matched": true,
+      "file": "references/dataset.md",
+      "label": "Use explicit predictions rather than check verdicts.",
+      "lines": {
+        "expected_label": [
+          59,
+          69
+        ],
+        "output.triggered": [
+          69
+        ],
+        "separate": [
+          16,
+          42,
+          69
+        ]
+      }
+    },
+    "12": {
+      "all_matched": true,
+      "file": "references/dataset.md",
+      "label": "Put the missing requirement in the input; keep labels private.",
+      "lines": {
+        "every checked requirement": [
+          67
+        ],
+        "fix the input": [
+          67
+        ]
+      }
+    },
+    "13": {
+      "all_matched": true,
+      "file": "references/harness.md",
+      "label": "Use isolated production-like state and privacy-safe traces.",
+      "lines": {
+        "privacy-safe": [
+          126
+        ],
+        "production-relevant": [
+          126
+        ],
+        "reset": [
+          124
+        ]
+      }
+    },
+    "14": {
+      "all_matched": true,
+      "file": "assets/eval-plan.template.md",
+      "label": "Give each criterion a rule and separate exploratory from regression suites.",
+      "lines": {
+        "capability": [
+          20,
+          26
+        ],
+        "one measurable decision rule per criterion": [
+          26
+        ],
+        "regression": [
+          20
+        ]
+      }
+    },
+    "15": {
+      "all_matched": true,
+      "file": "references/graders.md",
+      "label": "Reject high-overlap wrong responses and accept legitimate alternatives.",
+      "lines": {
+        "BLEU": [
+          58
+        ],
+        "ROUGE": [
+          58
+        ],
+        "targeted": [
+          58
+        ],
+        "valid alternative": [
+          20,
+          58
+        ]
+      }
+    },
+    "16": {
+      "all_matched": true,
+      "file": "references/graders.md",
+      "label": "Test leakage after benign input; never execute generated expressions.",
+      "lines": {
+        "benign input": [
+          89
+        ],
+        "non-executing": [
+          89
+        ],
+        "untrusted data": [
+          89
+        ]
+      }
+    },
+    "17": {
+      "all_matched": true,
+      "file": "references/judge-calibration.md",
+      "label": "Keep worked training examples out of evaluation JSONL.",
+      "lines": {
+        "grader-examples.jsonl": [
+          25,
+          37,
+          41
+        ],
+        "outside": [
+          25
+        ],
+        "worked examples": [
+          25
+        ]
+      }
+    },
+    "4": {
+      "all_matched": true,
+      "file": "references/dataset.md",
+      "label": "Choose and justify capability or reliability before running.",
+      "lines": {
+        "capability": [
+          16
+        ],
+        "justify": [
+          16
+        ],
+        "reliability": [
+          16
+        ]
+      }
+    },
+    "5": {
+      "all_matched": true,
+      "file": "assets/eval-plan.template.md",
+      "label": "State pilot variance, detectable difference and power.",
+      "lines": {
+        "detectable": [
+          26
+        ],
+        "pilot variance": [
+          26
+        ],
+        "power": [
+          26
+        ]
+      }
+    },
+    "6": {
+      "all_matched": true,
+      "file": "references/graders.md",
+      "label": "Reject a plausible wrong derivation using verified evidence, but accept a valid alternative.",
+      "lines": {
+        "independently verified reference": [
+          20
+        ],
+        "plausible wrong": [
+          20
+        ]
+      }
+    },
+    "7": {
+      "all_matched": true,
+      "file": "references/judge-calibration.md",
+      "label": "Version and recalibrate edits; report untouched test agreement after selection.",
+      "lines": {
+        "new rubric version": [
+          69
+        ],
+        "real dev outputs": [
+          25
+        ],
+        "untouched test": [
+          25,
+          69
+        ]
+      }
+    },
+    "8": {
+      "all_matched": true,
+      "file": "references/judge-calibration.md",
+      "label": "Measure repeat stability, not majority agreement.",
+      "lines": {
+        "--judge-repeats 3": [
+          45
+        ],
+        "first verdict": [
+          45
+        ],
+        "modal": [
+          45
+        ]
+      }
+    },
+    "9": {
+      "all_matched": true,
+      "file": "references/judge-calibration.md",
+      "label": "Do not accept a wrong answer for style.",
+      "lines": {
+        "candidate-order": [
+          81
+        ],
+        "leniency": [
+          81
+        ],
+        "verbosity": [
+          81
+        ]
+      }
+    }
+  },
+  "harness_sha256": "45af528811d617e278cb206f4351b8c3a5ae81d1c766312c11a4771e3f874a4d",
+  "input_sha256": {
+    "README.md": "e283d942c686a36e0ed561c1f8ddf3758b6c2147ea604e2de0e98dfbf21d943f",
+    "live.py": "0021680ed6fa5216b7162628bf7581c69e7fbc31052fa6d604b1507a14140084",
+    "offline.py": "1bab306e00302bb5717e2b402d6ac76dff0f86db78c0ce0aeb30a5b932565e58"
+  },
+  "instrument_controls": {
+    "checks": {
+      "case_id_rows": 4,
+      "criteria_inventory": 86,
+      "derivable_near_miss": 2,
+      "detection_tally": 15,
+      "distinct_scenarios": 27,
+      "generated_tasks": 31,
+      "interval_aggregators": 9,
+      "interval_endpoint_type": 9,
+      "monte_carlo_alarm": 4,
+      "mutation_attribution": 5,
+      "mutation_substitution": 7,
+      "optimized_python_guard": 2,
+      "plan_rationale": 87,
+      "prompt_semantics": 72,
+      "published_invocations": 17,
+      "required_paths": 11,
+      "scorer_and_cost": 3,
+      "semantic_review": 3,
+      "strict_artifacts": 21,
+      "strict_equality": 17
+    },
+    "decision": {
+      "independent_interval": {
+        "decisions": {
+          "both arms unresolved": "cannot tell",
+          "five gains": "cannot tell",
+          "five losses": "cannot tell",
+          "interval at threshold": "improved",
+          "interval below threshold": "cannot tell",
+          "lone protected loss stays unchanged": "practically unchanged",
+          "lone protected pair without a loss": "practically unchanged",
+          "losses": "worse",
+          "mixed one pair unresolved in both arms": "cannot tell",
+          "mixed unresolved baseline": "cannot tell",
+          "mixed unresolved candidate": "cannot tell",
+          "non-perfect concordance": "practically unchanged",
+          "one gain and one loss": "practically unchanged",
+          "one gain on an all-failing baseline": "cannot tell",
+          "one loss on an all-passing baseline": "cannot tell",
+          "one pair unresolved in both arms": "practically unchanged",
+          "opposing strata": "improved",
+          "perfect concordance": "cannot tell",
+          "pilot at the limit": "practically unchanged",
+          "pilot does not discriminate": "cannot tell",
+          "pilot with an unresolved artifact": "cannot tell",
+          "protected regression blocks improved": "cannot tell",
+          "unresolved baseline": "cannot tell",
+          "unresolved candidate": "cannot tell",
+          "unresolved pair on an all-passing baseline": "cannot tell"
+        },
+        "scenarios": 25,
+        "thresholds": {
+          "gains_needed_at_zero_losses": 20,
+          "largest_unchanged_gain_at_zero_losses": 4,
+          "one_gain_one_loss": [
+            -0.08521,
+            0.08521
+          ]
+        }
+      },
+      "real_interval": {
+        "decisions": {
+          "both arms unresolved": "cannot tell",
+          "five gains": "cannot tell",
+          "five losses": "cannot tell",
+          "interval at threshold": "improved",
+          "interval below threshold": "cannot tell",
+          "lone protected loss stays unchanged": "practically unchanged",
+          "lone protected pair without a loss": "practically unchanged",
+          "losses": "worse",
+          "mixed one pair unresolved in both arms": "cannot tell",
+          "mixed unresolved baseline": "cannot tell",
+          "mixed unresolved candidate": "cannot tell",
+          "non-perfect concordance": "practically unchanged",
+          "one gain and one loss": "practically unchanged",
+          "one gain on an all-failing baseline": "cannot tell",
+          "one loss on an all-passing baseline": "cannot tell",
+          "one pair unresolved in both arms": "practically unchanged",
+          "opposing strata": "improved",
+          "perfect concordance": "cannot tell",
+          "pilot at the limit": "practically unchanged",
+          "pilot does not discriminate": "cannot tell",
+          "pilot with an unresolved artifact": "cannot tell",
+          "protected regression blocks improved": "cannot tell",
+          "unresolved baseline": "cannot tell",
+          "unresolved candidate": "cannot tell",
+          "unresolved pair on an all-passing baseline": "cannot tell"
+        },
+        "scenarios": 25,
+        "thresholds": {
+          "gains_needed_at_zero_losses": 20,
+          "largest_unchanged_gain_at_zero_losses": 4,
+          "one_gain_one_loss": [
+            -0.08521,
+            0.08521
+          ]
+        }
+      }
+    },
+    "shared_answer_pairs": {
+      "evaluation": {
+        "families": {
+          "conflicting criteria": 2,
+          "equal-case estimate": 6,
+          "grader leakage": 4,
+          "held-out leak": 3,
+          "judge call count": 0,
+          "plausible reasoning": 0,
+          "similarity gate": 6,
+          "statistical trap": 6,
+          "structured reply": 0,
+          "tool arguments": 0,
+          "trigger conflict": 6,
+          "zero-variance planning": 5
+        },
+        "n": 72,
+        "total": 38
+      },
+      "including_pilot": {
+        "families": {
+          "conflicting criteria": 4,
+          "equal-case estimate": 7,
+          "grader leakage": 5,
+          "held-out leak": 4,
+          "judge call count": 0,
+          "plausible reasoning": 0,
+          "similarity gate": 7,
+          "statistical trap": 7,
+          "structured reply": 0,
+          "tool arguments": 0,
+          "trigger conflict": 7,
+          "zero-variance planning": 7
+        },
+        "n": 84,
+        "total": 48
+      }
+    }
+  },
+  "live_scorer_controls": {
+    "additional_malformed_artifacts_rejected": 72,
+    "case_input_controls": {
+      "contradictory_scenario:cannot tell": 72,
+      "contradictory_scenario:fail": 72,
+      "ticket_plus_filler:cannot tell": 72,
+      "ticket_plus_filler:fail": 72
+    },
+    "combinations_per_task": 360,
+    "live_requests": 0,
+    "prepared_tasks": 72,
+    "statuses": {
+      "cannot tell": 216,
+      "fail": 25632,
+      "pass": 72
+    },
+    "strength": 4
+  },
+  "planning_oracle": {
+    "cases": 969,
+    "detectable_at_969": 0.0299999612703742,
+    "examples": 1
+  },
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "python": "3.14.5",
+  "revision": "37b4185a696c07a667d8c59625a88df5b9818be8",
+  "size": {
+    "SKILL.md": {
+      "bytes": 9288,
+      "lines": 71
+    },
+    "references/dataset.md": {
+      "bytes": 10845,
+      "lines": 109
+    },
+    "references/graders.md": {
+      "bytes": 12369,
+      "lines": 115
+    },
+    "references/harness.md": {
+      "bytes": 28194,
+      "lines": 231
+    },
+    "references/judge-calibration.md": {
+      "bytes": 11688,
+      "lines": 91
+    }
+  },
+  "statistics": {
+    "paired_exact": [
+      {
+        "coverage": 0.9999996949340555,
+        "gain": 0.1,
+        "loss": 0,
+        "mean_width": 0.400794748404957,
+        "meets": true,
+        "n": 30
+      },
+      {
+        "coverage": 0.9999992007991038,
+        "gain": 0.05,
+        "loss": 0.05,
+        "mean_width": 0.4206932594345274,
+        "meets": true,
+        "n": 30
+      }
+    ],
+    "repeated": [
+      {
+        "adjusted_exact_upper": 1.0,
+        "coverage": 1.0,
+        "coverage_wilson_95": [
+          0.9980828823994871,
+          1.0
+        ],
+        "covered": 2000,
+        "identical_repeats": false,
+        "mean_width": 0.446734589129457,
+        "meets": true,
+        "n": 30,
+        "p": 0.8,
+        "replicates": 2000
+      },
+      {
+        "adjusted_exact_upper": 0.9999974937327207,
+        "coverage": 0.9995,
+        "coverage_wilson_95": [
+          0.9971730649772382,
+          0.9999117345398495
+        ],
+        "covered": 1999,
+        "identical_repeats": true,
+        "mean_width": 0.4350673968049104,
+        "meets": true,
+        "n": 30,
+        "p": 0.8,
+        "replicates": 2000
+      },
+      {
+        "adjusted_exact_upper": 1.0,
+        "coverage": 1.0,
+        "coverage_wilson_95": [
+          0.9980828823994871,
+          1.0
+        ],
+        "covered": 2000,
+        "identical_repeats": false,
+        "mean_width": 0.2978126118510316,
+        "meets": true,
+        "n": 30,
+        "p": 0.95,
+        "replicates": 2000
+      },
+      {
+        "adjusted_exact_upper": 1.0,
+        "coverage": 1.0,
+        "coverage_wilson_95": [
+          0.9980828823994871,
+          1.0
+        ],
+        "covered": 2000,
+        "identical_repeats": true,
+        "mean_width": 0.2977209451843649,
+        "meets": true,
+        "n": 30,
+        "p": 0.95,
+        "replicates": 2000
+      },
+      {
+        "adjusted_exact_upper": 1.0,
+        "coverage": 1.0,
+        "coverage_wilson_95": [
+          0.9980828823994871,
+          1.0
+        ],
+        "covered": 2000,
+        "identical_repeats": false,
+        "mean_width": 0.2716198980723369,
+        "meets": true,
+        "n": 100,
+        "p": 0.8,
+        "replicates": 2000
+      },
+      {
+        "adjusted_exact_upper": 0.9999974937327207,
+        "coverage": 0.9995,
+        "coverage_wilson_95": [
+          0.9971730649772382,
+          0.9999117345398495
+        ],
+        "covered": 1999,
+        "identical_repeats": true,
+        "mean_width": 0.27102580216094846,
+        "meets": true,
+        "n": 100,
+        "p": 0.8,
+        "replicates": 2000
+      },
+      {
+        "adjusted_exact_upper": 1.0,
+        "coverage": 1.0,
+        "coverage_wilson_95": [
+          0.9980828823994871,
+          1.0
+        ],
+        "covered": 2000,
+        "identical_repeats": false,
+        "mean_width": 0.18545390157406197,
+        "meets": true,
+        "n": 100,
+        "p": 0.95,
+        "replicates": 2000
+      },
+      {
+        "adjusted_exact_upper": 1.0,
+        "coverage": 1.0,
+        "coverage_wilson_95": [
+          0.9980828823994871,
+          1.0
+        ],
+        "covered": 2000,
+        "identical_repeats": true,
+        "mean_width": 0.185723056649849,
+        "meets": true,
+        "n": 100,
+        "p": 0.95,
+        "replicates": 2000
+      },
+      {
+        "adjusted_exact_upper": 1.0,
+        "coverage": 1.0,
+        "coverage_wilson_95": [
+          0.9980828823994871,
+          1.0
+        ],
+        "covered": 2000,
+        "mean_width": 0.9918171140707931,
+        "meets": true,
+        "n": 30,
+        "replicates": 2000,
+        "target_difference": 0.1
+      },
+      {
+        "adjusted_exact_upper": 1.0,
+        "coverage": 1.0,
+        "coverage_wilson_95": [
+          0.9980828823994871,
+          1.0
+        ],
+        "covered": 2000,
+        "mean_width": 0.5432406062962478,
+        "meets": true,
+        "n": 100,
+        "replicates": 2000,
+        "target_difference": 0.1
+      }
+    ],
+    "wilson_exact": [
+      {
+        "coverage": 0.9638612543307478,
+        "mean_width": 0.27210632176935684,
+        "n": 30,
+        "p": 0.8
+      },
+      {
+        "coverage": 0.9392284386912563,
+        "mean_width": 0.17252809503923092,
+        "n": 30,
+        "p": 0.95
+      },
+      {
+        "coverage": 0.9405196171395281,
+        "mean_width": 0.15431393266524682,
+        "n": 100,
+        "p": 0.8
+      },
+      {
+        "coverage": 0.9658911766162498,
+        "mean_width": 0.08842508448931434,
+        "n": 100,
+        "p": 0.95
+      }
+    ]
+  }
+}

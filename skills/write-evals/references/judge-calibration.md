@@ -18,10 +18,11 @@ A judge is a measuring instrument made of a language model. It is useful and bia
 - **Independent second labeller (a diagnostic):** have a second person label a subset independently and compare the two sets. Frequent disagreement between the two people means the criterion is ambiguous: rewrite it before you label more. This agreement is a diagnostic of ambiguity, not a mathematical upper bound on how well a judge can agree with a person.
 - **What to label:** responses that look like the real system's, in both classes and in meaningful numbers, with hard cases near the boundary. Do not label only the responses the judge failed, or you measure one error direction and miss false passes.
 - **Privacy:** remove unnecessary personal data from every labelled response before it is saved ([dataset.md](dataset.md)).
+- **Known answers:** when a faithful code check is not possible, show the judge a reference independently verified before seeing the candidate. Include plausible wrong derivations and valid alternative answers.
 
 ## 3. Splits
 
-Divide the labelled examples into train, dev and test. Train examples may appear in the rubric as worked examples. Tune the rubric on dev. Use test once, at the end. Never put a dev or test example in the judge prompt. `check-graders --split dev|test` reads one split.
+Keep training material outside `grader-examples.jsonl`, in the rubric as worked examples or in separate discovery material. The harness file supports dev and test only. Discover criteria on real dev outputs, then freeze the rubric and labels. If you choose a rubric or judge on dev, report agreement on untouched test examples. Never put a dev or test example in the judge prompt. `check-graders --split dev|test` reads one split.
 
 ## 4. The acceptance rule, written before you measure
 
@@ -41,6 +42,8 @@ Each line of `grader-examples.jsonl` has the human's label on a stored response,
 
 Labels are grouped per rubric (the exact criterion text), so one rubric's labels never validate another. A rubric with no labels is listed and stays UNVALIDATED. `illustrative` labels (synthetic demonstrations, like the shipped example) are reported apart and never count towards a target.
 
+On dev only, use `--judge-repeats 3` with a pinned model, rubric and sampling settings to measure stability. The first verdict still decides agreement and status. Repeats report modal share among complete substantive triplets, unstable IDs or orders, and excluded errors and abstentions. Shi et al. (arXiv:2406.07791) study repeatability of identical ordered pairs; applying the diagnostic to absolute grading is an adaptation.
+
 ## 6. Read the report, then every disagreement
 
 For each rubric `grader-check.json` gives, for the human labels: the confusion counts, the agreement and Wilson 95% interval per human class, false passes (human `fail`, judge `pass`) and false failures (human `pass`, judge `fail`), raw agreement, Cohen's kappa (null when undefined, for example with one class), the judge's `unknown` replies and errors (kept out of the agreement), and each disagreement with its ids, both verdicts and the judge's reason.
@@ -49,7 +52,7 @@ Read every disagreement and classify it:
 
 | It is | Do |
 |---|---|
-| a judge error | add a worked example (from the train split) or sharpen the criterion; recalibrate |
+| a judge error | add a worked example from separate training material or sharpen the criterion; recalibrate |
 | a label error | correct the label, note why |
 | rubric ambiguity or a product decision nobody made | decide it, write it into the criterion as an example, and relabel the affected examples |
 
@@ -63,7 +66,7 @@ Never settle a disagreement by majority vote without reading the reasons: the mi
 
 ## 8. Calibrate again
 
-Whenever the rubric, the judge model or its version changes, or the system's outputs change a lot, the old evidence no longer applies: relabel what you must and run calibration again. Pin the judge model; do not compare scores made by different judges. Keep a few earlier labelled examples in each new labelling session: if the same person now labels them differently, the standard is drifting.
+Edits after freezing create a new rubric version: revisit affected labels, recalibrate, and use untouched test evidence after dev-based selection. EvalGen (arXiv:2404.12272) describes criteria drift. Whenever the judge model or its version changes, or the system's outputs change a lot, old evidence no longer applies. Pin the judge model; do not compare scores made by different judges. Keep a few earlier labelled examples in each new labelling session: if the same person now labels them differently, the standard is drifting.
 
 ## 9. Bias controls
 
@@ -75,13 +78,14 @@ Whenever the rubric, the judge model or its version changes, or the system's out
 
 ## 10. Pairwise judging
 
-Use it only to compare two outputs (two runs, a baseline and a candidate). Absolute scoring against a criterion is the default and has no position bias by construction.
+Use it to compare two outputs (baseline and candidate). Absolute scoring avoids candidate-order effects; leniency, verbosity and other biases can remain. Check factual and policy requirements against absolute criteria. A pairwise winner does not establish a pass.
 
-`compare` sends every pair to the judge twice, once in each order, maps the answers back to run A and run B, and reports:
+`compare` sends every pair with two responses at least once in each order, maps the primary replies back to run A and run B, and reports:
 
 - **consistent** pairs (the same winner, or a tie, in both orders), counted as A wins, B wins or ties;
 - **inconsistent** pairs, listed apart and never counted as a win or a tie, so an unstable judge cannot look like a draw;
+- **abstained** pairs: one or both orders answered `unsure` and neither errored. Old rubrics may have encoded insufficient evidence as a tie. Use `tie` for equal satisfaction and `unsure` for insufficient evidence;
 - **judge errors**: both orders are always attempted, and if either order fails the pair is a judge error, kept with each order's own verdict or error and left out of every denominator below;
-- **position consistency**, the share of judged pairs (both orders answered) with the same winner after swapping, and the raw first-slot and second-slot choices. The report also gives the number of pairs attempted in both orders and the number judged in both orders.
+- **position consistency**, the share of conclusive pairs with the same decision after swapping, and the raw first-slot and second-slot choices. Count first-first, second-second and tie-related inconsistencies separately to see the direction on this dataset. Include expert-reviewed close-quality pairs and report those outcomes separately (Wang et al., arXiv:2305.17926; Shi et al., arXiv:2406.07791).
 
-Judging both orders detects position instability; it does not remove it, and consistent verdicts can still be biased. The study of position bias at [arXiv 2406.07791](https://arxiv.org/html/2406.07791v7) defines position consistency this way and finds that a high position consistency does not guarantee fairness: a judge can be consistent and still prefer the first or the last slot. Calibrate a pairwise judge with `compare --human-labels labels.jsonl`, one line per pair: `{"case_id": ..., "trial": 1, "preferred": "a" | "b" | "tie" | "unsure"}`. An inconsistent pair counts as a disagreement; a judge error pair is not compared with a label. It stays UNVALIDATED until a person has reviewed enough task-specific evidence.
+Judging both orders detects position instability; it does not remove it, and consistent verdicts can still be biased. The study of position bias at [arXiv 2406.07791](https://arxiv.org/html/2406.07791v7) finds that a high position consistency does not guarantee fairness: a judge can be consistent and still prefer the first or the last slot. Calibrate a pairwise judge with `compare --human-labels labels.jsonl`, one line per pair: `{"case_id": ..., "trial": 1, "preferred": "a" | "b" | "tie" | "unsure"}`. An inconsistent pair or a judge abstention on a clear human label counts as a disagreement. Human `unsure` and unusable pairs do not enter agreement. It stays UNVALIDATED until a person has reviewed enough task-specific evidence.
