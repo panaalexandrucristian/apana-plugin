@@ -6,6 +6,7 @@ import { delimiter, dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { brotliCompressSync } from "node:zlib";
 
 const platformPackage = "@opencode/cli-darwin-arm64";
 const registry = "https://registry.npmjs.org";
@@ -476,6 +477,120 @@ test("a changed probe requires recertification without blocking standalone verif
   assert.equal(s.run(["--check"], s.options), 0);
   assert.equal(s.run([], s.options), 0);
   assert.equal(s.counts.probes, 4);
+});
+
+// OpenCode's embedded web UI (packages/cli/src/app-archive.ts): u32 length, JSON index, brotli bodies.
+function webArchive(files) {
+  let at = 0;
+  const index = {};
+  const bodies = Object.entries(files).map(([name, text]) => {
+    const body = brotliCompressSync(Buffer.from(text));
+    index[name] = [at, body.length];
+    at += body.length;
+    return body;
+  });
+  const json = Buffer.from(JSON.stringify(index));
+  const header = Buffer.alloc(4);
+  header.writeUInt32LE(json.length);
+  return Buffer.concat([header, json, ...bodies]);
+}
+
+const webUi = { "index.html": "<html>stock</html>", "app.js": "app()", "assets/deep/style.css": "body{}" };
+
+function embedInStock(s, files) {
+  writeFileSync(s.stock, Buffer.concat([Buffer.from("#!/bin/sh\necho stock\nexit 0\n"), webArchive(files), Buffer.from("trailer")]));
+  s.publishPayload(readFileSync(s.stock));
+}
+
+// Stand-ins for git and bun, so that the installer's own build steps run. The bun one does with the web UI what
+// upstream's build.ts does: it embeds the files of OPENCODE_WEB_DIR, nothing under --skip-web-ui, and fails otherwise.
+function standInBuild(s, { drop = "" } = {}) {
+  const tools = join(s.root, ".bun/bin");
+  const compile = join(s.root, "compile.mjs");
+  const fetched = join(s.root, "git-ran");
+  const embedded = join(s.root, "embedded.json");
+  writeFileSync(join(tools, "git"), `#!/bin/sh\ntouch '${fetched}'\ncase "$1" in rev-parse) echo ${commit} ;; checkout) mkdir -p packages/cli ;; esac\n`, { mode: 0o755 });
+  writeFileSync(join(tools, "bun"), `#!/bin/sh\ncase "$1" in --version) echo bun ;; run) exec '${process.execPath}' '${compile}' "$@" ;; esac\n`, { mode: 0o755 });
+  writeFileSync(compile, `
+    import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    import { brotliCompressSync } from "node:zlib";
+    ${webArchive}
+    const args = process.argv.slice(2);
+    const root = process.env.OPENCODE_WEB_DIR;
+    const files = {};
+    if (!args.includes("--skip-web-ui")) {
+      if (!root) { console.error("Rune Web bundle not found"); process.exit(1); }
+      for (const name of readdirSync(root, { recursive: true }).sort()) {
+        if (name !== ${JSON.stringify(drop)} && statSync(join(root, name)).isFile()) files[name] = readFileSync(join(root, name), "utf8");
+      }
+    }
+    writeFileSync(${JSON.stringify(embedded)}, JSON.stringify(files));
+    const out = join(args.find((arg) => arg.startsWith("--outdir=")).slice(9), "cli-darwin-arm64/bin");
+    mkdirSync(out, { recursive: true });
+    const head = '#!/bin/sh\\necho "Rust read scanner self-test passed"\\necho "opencode v2.6.7"\\nexit 0\\n';
+    writeFileSync(join(out, "opencode"), Buffer.concat([Buffer.from(head), webArchive(files)]));
+    chmodSync(join(out, "opencode"), 0o755);
+  `);
+  return { fetched, embedded, options: { ...s.options, builder: undefined } };
+}
+
+test("the built binary carries the web UI of the stock binary", async (t) => {
+  const s = await setup(t, "2.6.7");
+  embedInStock(s, webUi);
+  const stand = standInBuild(s);
+  assert.equal(s.run([], stand.options), 0);
+  assert.deepEqual(JSON.parse(readFileSync(stand.embedded, "utf8")), webUi);
+  assert.equal(s.run(["--check"], s.options), 0);
+});
+
+test("a build whose web files differ from stock is not published", async (t) => {
+  const s = await setup(t, "2.6.7");
+  embedInStock(s, webUi);
+  const stand = standInBuild(s, { drop: "app.js" });
+  assert.throws(() => s.run([], stand.options), /stage web check failed: the built binary does not carry the stock web files/);
+  assert.equal(existsSync(s.selected), false);
+  assert.equal(existsSync(s.launcher), false);
+  assert.equal(existsSync(s.builds), false);
+});
+
+test("a stock binary whose web UI cannot be read safely stops the install before anything is fetched", async (t) => {
+  for (const [label, files, pattern] of [
+    ["no archive", undefined, /stage web failed: expected one web archive in .*, found 0/],
+    ["a path that leaves the folder", { "index.html": "x", "../escaped": "y" }, /stage web failed: unsafe path in the web archive: \.\.\/escaped/],
+    ["an absolute path", { "index.html": "x", "/etc/escaped": "y" }, /stage web failed: unsafe path in the web archive: \/etc\/escaped/],
+  ]) {
+    await t.test(label, async (t) => {
+      const s = await setup(t, "2.6.7");
+      if (files) embedInStock(s, files);
+      const stand = standInBuild(s);
+      assert.throws(() => s.run([], stand.options), pattern);
+      assert.equal(existsSync(stand.fetched), false);
+      assert.equal(existsSync(s.selected), false);
+      assert.equal(existsSync(s.builds), false);
+    });
+  }
+});
+
+test("an artifact built before the recipe was part of the key is not reused", async (t) => {
+  const s = await setup(t, "2.6.7");
+  const sha = (value) => createHash("sha256").update(value).digest("hex");
+  // The artifact key as 0.54.0 computed it, without the recipe: the same release, commit, patch, tools and payload.
+  // A managed build without the web UI has that key.
+  const oldKey = sha(JSON.stringify(["2.6.7", commit, sha(readFileSync(join(s.copied, "assets/read-backend.patch"))),
+    "darwin", "arm64", ["bun", "rustc", "cargo"], s.net.metadata.dist.integrity]));
+  assert.equal(s.run([], s.options), 0);
+  const record = JSON.parse(readFileSync(s.selected));
+  if (record.key !== oldKey) {
+    cpSync(join(s.builds, record.key), join(s.builds, oldKey), { recursive: true });
+    rmSync(join(s.builds, record.key), { recursive: true });
+  }
+  writeFileSync(s.selected, JSON.stringify({ ...record, key: oldKey, buildKey: oldKey }));
+  // An upgrade: the installed copy of the installer is the older one.
+  writeFileSync(join(s.state, "bin/install.mjs"), "// 0.54.0\n");
+  assert.equal(s.run([], s.options), 0);
+  assert.equal(s.counts.builds, 2);
+  assert.notEqual(JSON.parse(readFileSync(s.selected)).key, oldKey);
 });
 
 test("tools found only on PATH build in an isolated HOME with a disposable CARGO_HOME", async (t) => {

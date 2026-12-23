@@ -5,6 +5,7 @@ import { accessSync, chmodSync, closeSync, constants, copyFileSync, existsSync, 
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliDecompressSync } from "node:zlib";
 
 const platformPackage = "@opencode/cli-darwin-arm64";
 const upstream = "https://github.com/anomalyco/opencode";
@@ -13,6 +14,9 @@ const maxArchive = 512 * 1024 * 1024;
 const here = dirname(fileURLToPath(import.meta.url));
 const patch = join(here, "../assets/read-backend.patch");
 const digest = (value) => createHash("sha256").update(value).digest("hex");
+// Part of the artifact key: change it when the build steps change what ends up in the binary, so that an artifact
+// built the old way is not reused.
+const recipe = "web-ui-from-stock";
 const semver = /^\d+\.\d+\.\d+$/;
 const commitPattern = /^[0-9a-f]{40}$/;
 const executable = (path) => {
@@ -186,7 +190,38 @@ function probe(script, stock, binary, release) {
   });
 }
 
-function build(stage, { bun, env, release, commit }) {
+// The web UI embedded in an OpenCode binary (upstream packages/cli/src/app-archive.ts): a little-endian u32 length,
+// a JSON index of path -> [offset, length], then the brotli bodies. Returns path -> decompressed bytes.
+function webFiles(binary) {
+  const data = readFileSync(binary);
+  const marker = '"index.html":[';
+  const maxIndex = 4 * 1024 * 1024;
+  const found = [];
+  for (let hit = data.indexOf(marker); hit !== -1; hit = data.indexOf(marker, hit + 1)) {
+    for (let at = hit - 1; at >= 4 && hit - at < maxIndex; at--) {
+      if (data[at] !== 0x7b) continue;
+      const length = data.readUInt32LE(at - 4);
+      if (length <= hit - at || length > maxIndex) continue;
+      try {
+        found.push({ body: at + length, index: JSON.parse(data.toString("utf8", at, at + length)) });
+        break;
+      } catch {
+        // Not the start of the index.
+      }
+    }
+  }
+  if (found.length !== 1) throw new Error(`expected one web archive in ${binary}, found ${found.length}`);
+  const [{ body, index }] = found;
+  return new Map(Object.entries(index).map(([name, [offset, size]]) => {
+    // The names become files under the stage.
+    if (/[\\\0]/.test(name) || name.split("/").some((part) => ["", ".", ".."].includes(part))) {
+      throw new Error(`unsafe path in the web archive: ${name}`);
+    }
+    return [name, brotliDecompressSync(data.subarray(body + offset, body + offset + size))];
+  }));
+}
+
+function build(stage, { bun, env, release, commit, stock }) {
   const source = join(stage, "source");
   mkdirSync(source);
   const options = { cwd: source, env: { ...env, ...gitEnv } };
@@ -197,6 +232,17 @@ function build(stage, { bun, env, release, commit }) {
       throw new Error(`stage ${name} failed: ${error.message}`);
     }
   };
+  // Upstream builds its web UI from a separate Rust/wasm project (PowerShell, wasm-bindgen). The stock binary, already
+  // checked against the npm payload, carries the same files: take them from there.
+  const web = join(stage, "web");
+  const files = stepOf("web", () => {
+    const found = webFiles(stock);
+    for (const [name, bytes] of found) {
+      mkdirSync(dirname(join(web, name)), { recursive: true });
+      writeFileSync(join(web, name), bytes);
+    }
+    return found;
+  });
   stepOf("fetch", () => {
     command("git", ["init", "-q"], options);
     command("git", ["fetch", "--depth=1", upstream, `refs/tags/v${release}`], options);
@@ -218,10 +264,16 @@ function build(stage, { bun, env, release, commit }) {
   }));
   stepOf("compile", () => command(bun, ["run", "script/build.ts", "--single", "--skip-install", `--outdir=${join(stage, "out")}`], {
     cwd: join(source, "packages/cli"),
-    env: { ...env, OPENCODE_CHANNEL: "latest", OPENCODE_VERSION: release, OPENCODE_TARGET: "darwin-arm64" },
+    env: { ...env, OPENCODE_CHANNEL: "latest", OPENCODE_VERSION: release, OPENCODE_TARGET: "darwin-arm64", OPENCODE_WEB_DIR: web },
     stdio: ["ignore", "inherit", "inherit"],
   }));
   const binary = join(stage, "out/cli-darwin-arm64/bin/opencode");
+  stepOf("web check", () => {
+    const built = webFiles(binary);
+    if (built.size !== files.size || [...files].some(([name, bytes]) => !built.get(name)?.equals(bytes))) {
+      throw new Error("the built binary does not carry the stock web files");
+    }
+  });
   const home = join(stage, "verify-home");
   mkdirSync(home);
   const native = stepOf("native self-test", () => command(binary, ["--version"], {
@@ -355,7 +407,7 @@ export function run(args, {
     };
     const versions = [[bunBin, "--version"], [rustcBin, "--version"], [cargoBin, "--version"]]
       .map(([tool, flag]) => command(tool, [flag], { env: buildEnv }));
-    const key = digest(JSON.stringify([found.release, found.commit, patchHash, platform, arch, versions, found.payloadIntegrity]));
+    const key = digest(JSON.stringify([recipe, found.release, found.commit, patchHash, platform, arch, versions, found.payloadIntegrity]));
     const cachedDigest = (key) => {
       try {
         return artifactDigest(root, join("builds", key));
@@ -379,7 +431,7 @@ export function run(args, {
     let candidateEntry = join("builds", artifactKey);
     artifactHash ??= cachedDigest(artifactKey);
     if (artifactHash === undefined) {
-      const binary = builder(stage, { bun: bunBin, env: buildEnv, release: found.release, commit: found.commit });
+      const binary = builder(stage, { bun: bunBin, env: buildEnv, release: found.release, commit: found.commit, stock: id.target });
       candidateRoot = stage;
       candidateEntry = "ready";
       const ready = join(candidateRoot, candidateEntry);
