@@ -9,7 +9,7 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** Skills that run in OpenCode. A new directory under skills/ must be added here or to CLAUDE_ONLY_SKILLS (a test enforces it). */
 export const OPENCODE_SKILLS = Object.freeze([
-  "android-emulator-tuning", "android-navigate", "android-ui-step", "class-graph", "compact-handoff", "compact-session",
+  "android-emulator-tuning", "android-navigate", "android-ui-step", "certain-decisions", "class-graph", "compact-handoff", "compact-session",
   "explica-clar", "install-opencode-auto", "install-opencode-plugin", "logic-test-debug", "make-plan", "opencode-claude-mem", "opencode-claude-rules", "opencode-plugin-skills-sync", "opencode-rust-read", "opencode-setup", "opencode-shell-guard", "opencode-tool-mask",
   "openrouter-connector", "pr-convention-check", "raspuns-50", "review-diff", "review-plan", "uninstall-opencode-auto", "variant-check", "write-evals",
 ]);
