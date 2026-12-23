@@ -33,6 +33,13 @@ export default {
     } catch {
       console.warn("[apana] Make plan is unavailable");
     }
+    let fileSummary;
+    try {
+      const { setupFileSummary } = await import("./private/opencode/file-summary.mjs");
+      fileSummary = await setupFileSummary(ctx);
+    } catch {
+      console.warn("[apana] Make plan's file-summary agent is unavailable");
+    }
     let reviewDiff;
     try {
       const { setupReviewDiff } = await import("./private/opencode/review-diff.mjs");
@@ -60,6 +67,7 @@ export default {
         apana.dispose();
         await advisor?.dispose();
         await makePlan?.dispose();
+        await fileSummary?.dispose();
         await reviewDiff?.dispose();
         await connectOpenRouter?.dispose();
       } finally {

@@ -52,6 +52,63 @@ async function settle(rt, n, ms = 30000) {
 }
 const toolResults = (request) => (request.body.messages ?? []).filter((m) => m.role === "tool").map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)));
 
+it("restricts the make-plan file-summary child to its assigned source and leaves the parent read alone", {
+  skip: process.env.APANA_OPENCODE_RUNTIME !== "1" || !/^v?2\.[456]\./.test(version ?? ""),
+  timeout: 60_000,
+}, async () => {
+  const dir = join(realpathSync(tempDir("apana-file-summary-")), "run");
+  const source = join(dir, "ws", "Source.kt");
+  const brief = `Plan run: ${join(dir, "plan")}\nSource path: ${source}\nReport path: Source.kt`;
+  const childCalls = [
+    { name: "read", args: { path: "Decoy.kt" } },
+    { name: "read", args: { path: source, offset: 2, limit: 1 } },
+  ];
+  const parentCalls = [
+    { name: "read", args: { path: "Decoy.kt" } },
+    { name: "subagent", args: {
+      agent: "apana-file-summary", description: "File summary: Source.kt", prompt: brief,
+      model: "stub/m#high", background: true,
+    } },
+  ];
+  const rt = await start({
+    env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ provider: { stub: { models: {
+      m: { variants: { high: { reasoningEffort: "high" } } },
+    } } } }) },
+    dir,
+    setup: (sub) => {
+      writeFileSync(sub("ws/Source.kt"), "package fixture\nconst val limit = 3\n");
+      writeFileSync(sub("ws/Decoy.kt"), "DECOY_CONTENT");
+    },
+    respond: ({ body, tools }) => {
+      if (!tools.length) return { text: "title" };
+      const request = { body };
+      const child = textOfRole(request, "user").includes(brief);
+      const tool = (child ? childCalls : parentCalls).shift();
+      return tool ? { tool } : { text: child ? "CHILD_DONE" : "PARENT_DONE" };
+    },
+  });
+  const parent = await rt.session();
+  await rt.prompt(parent, "Summarize Source.kt", { resume: true });
+  const inParent = (request) => textOfRole(request, "user").startsWith("Summarize Source.kt");
+  await until(() => rt.mainRequests().some((request) => inParent(request) &&
+    /CHILD_DONE|Unknown agent/.test(`${textOfRole(request, "user")}\n${toolResults(request).join("\n")}`)),
+    "the parent did not receive the subagent report");
+  const requests = rt.mainRequests();
+  const child = requests.filter((request) => !inParent(request) && textOfRole(request, "user").includes(brief));
+  assert.ok(child.length > 0, "the named child was launched");
+  for (const { body } of child) assert.deepEqual(body.tools.map((tool) => tool.function?.name ?? tool.name), ["read"]);
+  const result = toolResults(child.at(-1)).join("\n");
+  assert.match(result, /only.*assigned source/i);
+  assert.doesNotMatch(result, /DECOY_CONTENT/);
+  assert.match(result, /2: const val limit = 3/);
+  assert.match(requests.filter(inParent).flatMap(toolResults).join("\n"), /DECOY_CONTENT/);
+  const launch = (await rt.messages(parent)).flatMap(({ content }) => content ?? []).find((part) => part.name === "subagent");
+  const childID = launch.state.metadata.sessionID;
+  assert.ok(childID, "the native launch stores the child ID for files-read");
+  const reply = (await rt.messages(childID)).find(({ type }) => type === "assistant");
+  assert.equal(reply.model.variant, "high");
+});
+
 async function advisorTerminal(rt, session, title, action, signal = join(rt.dir, "advisor-request-pending")) {
   const { binary, base, env } = rt.terminal();
   await promisify(execFile)("python3", ["-B", join(ROOT, "private/opencode/test/support/advisor-terminal.py"),

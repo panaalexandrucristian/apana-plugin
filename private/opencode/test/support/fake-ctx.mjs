@@ -45,6 +45,14 @@ export function fakeCtx({ directory = tempDir("apana-ws-"), project, directories
       undo();
     },
   });
+  const hook = (domain) => async (name, callback) => {
+    const label = `${domain}.hook:${name}`;
+    guard(label);
+    const key = `${domain}.${name}`;
+    if (!hooks.has(key)) hooks.set(key, []);
+    hooks.get(key).push(callback);
+    return registration(label, () => hooks.set(key, hooks.get(key).filter((entry) => entry !== callback)));
+  };
   const ctx = {
     agent: { transform: async () => registration("agent.transform") },
     rpc: { register: async () => registration("rpc.register") },
@@ -81,12 +89,7 @@ export function fakeCtx({ directory = tempDir("apana-ws-"), project, directories
       },
     },
     session: {
-      hook: async (name, callback) => {
-        guard(`session.hook:${name}`);
-        if (!hooks.has(`session.${name}`)) hooks.set(`session.${name}`, []);
-        hooks.get(`session.${name}`).push(callback);
-        return registration(`session.hook:${name}`, () => hooks.set(`session.${name}`, hooks.get(`session.${name}`).filter((f) => f !== callback)));
-      },
+      hook: hook("session"),
       get: async ({ sessionID }) => {
         guard("session.get");
         if (sessions.has(sessionID)) return structuredClone(sessions.get(sessionID));
@@ -158,16 +161,11 @@ export function fakeCtx({ directory = tempDir("apana-ws-"), project, directories
         });
         return registration("tool.transform", () => added.forEach((name) => tools.delete(name)));
       },
-      hook: async (name, callback) => {
-        guard(`tool.hook:${name}`);
-        const key = `tool.${name}`;
-        if (!hooks.has(key)) hooks.set(key, []);
-        hooks.get(key).push(callback);
-        return registration(`tool.hook:${name}`, () => hooks.set(key, hooks.get(key).filter((f) => f !== callback)));
-      },
+      hook: hook("tool"),
     },
     location: { directory, project: { id: "prj_test", directory: project ?? directory } },
     permission: {
+      hook: hook("permission"),
       assert: async (input) => {
         guard("permission.assert");
         permission.calls.push(structuredClone(input));

@@ -26,7 +26,7 @@ describe("make-plan skill", () => {
     assert.ok(match, "frontmatter");
     assert.match(match[1], /^name: make-plan$/m);
     assert.match(match[1], /^argument-hint: \[what to plan\]$/m);
-    assert.match(match[1], /^allowed-tools: Bash\(git log \*\) Bash\(git show \*\) Bash\(mkdir \*\) Bash\(date \*\) Bash\(node \*files-read\.mjs \*\) Bash\(node \*check-plan\.mjs \*\)$/m);
+    assert.match(match[1], /^allowed-tools: Bash\(git log \*\) Bash\(git show \*\) Bash\(mkdir \*\) Bash\(date \*\) Bash\(node \*files-read\.mjs \*\) Bash\(node \*check-plan\.mjs \*\) Bash\(node \*check-file-summary\.mjs \*\)$/m);
     assert.match(match[1], /^description: "Write an implementation plan that is grounded before it is drafted/m);
   });
 
@@ -287,6 +287,21 @@ describe("make-plan skill", () => {
     assert.match(text, /with no setting, pass no `model`/);
   });
 
+  it("uses the research model and effort for one file-summary agent per call-tree source before drafting", () => {
+    const text = section("## Part 2: research before drafting");
+    assert.match(text, /Layers helper's initial brief .*class-graph\/SKILL\.md/);
+    assert.match(text, /Once you have the tree, make a list of its distinct checkout-relative source paths/);
+    assert.match(text, /one fresh file-summary subagent per listed path/);
+    assert.match(text, /`helpers` model as for research.*`#variant`; if unset, omit `model`/);
+    assert.match(text, /Plan run: <absolute plan folder>\n    Source path: <absolute path of this source file>\n    Report path: <checkout-relative source path>/);
+    assert.match(text, /In OpenCode, use the `apana-file-summary` agent with just those three lines/);
+    assert.match(text, /In Claude Code, use the research subagent type and append .*file-summary-agent\.md` verbatim/);
+    assert.match(text, /Wait for the file-summary replies before drafting/);
+    assert.match(text, /check-file-summary\.mjs <saved JSON path> <checkout-relative source path> <absolute source path>/);
+    assert.match(text, /Part 3 writer can open those reports as navigation aids/);
+    assert.match(readFileSync(join(ROOT, "skills", "make-plan", "file-summary-agent.md"), "utf8"), /Read the entire source with the read tool/);
+  });
+
   it("starts the four helpers on the helpers setting", () => {
     const text = section("## Part 2: research before drafting");
     assert.match(text, /start the four helpers in one message, in parallel, with the `helpers` setting as their `model`/);
@@ -298,6 +313,11 @@ describe("make-plan in OpenCode", () => {
     const skill = (await loadCatalog()).skills.find((s) => s.id === "make-plan");
     assert.ok(skill);
     assert.ok(!skill.content.includes("${CLAUDE_"));
+    const makePlan = join(ROOT, "skills", "make-plan");
+    for (const path of ["file-summary-agent.md", "scripts/check-file-summary.mjs", "../class-graph/SKILL.md"]) {
+      assert.ok(skill.content.includes(`${makePlan}/${path}`), `${path} is resolved`);
+      assert.ok(readFileSync(join(makePlan, path), "utf8"), `${path} exists`);
+    }
     const reviewPlan = `${join(ROOT, "skills", "make-plan")}/../review-plan/SKILL.md`;
     assert.ok(skill.content.includes(reviewPlan), "the review-plan path is resolved");
     assert.ok(readFileSync(join(ROOT, "skills", "make-plan", "..", "review-plan", "SKILL.md"), "utf8"), "and it exists");
@@ -334,7 +354,7 @@ describe("make-plan review rounds by platform", () => {
     assert.match(text, /starts each reviewer through the code of `start-reviewer\.mjs`, not with `subagent`/);
     assert.match(section("## Settings"), /In OpenCode `reviewer` is also the `--model` of a wave and `rounds` its `--rounds`/);
     assert.match(section("## Settings"), /use 2 review rounds/);
-    assert.match(source(), /^allowed-tools: Bash\(git log \*\) Bash\(git show \*\) Bash\(mkdir \*\) Bash\(date \*\) Bash\(node \*files-read\.mjs \*\) Bash\(node \*check-plan\.mjs \*\)$/m);
+    assert.match(source(), /^allowed-tools: Bash\(git log \*\) Bash\(git show \*\) Bash\(mkdir \*\) Bash\(date \*\) Bash\(node \*files-read\.mjs \*\) Bash\(node \*check-plan\.mjs \*\) Bash\(node \*check-file-summary\.mjs \*\)$/m);
   });
 
   it("states the rules of a wave round: the order of the edits, what stops a wave, the operator's budget, and the one-reviewer fallback", () => {

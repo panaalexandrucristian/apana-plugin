@@ -395,7 +395,7 @@ describe("make-plan check-plan.mjs", () => {
 
   it("is referenced by the skill, with the permission to run it", () => {
     const skill = readFileSync(join(dirname(SCRIPT), "..", "SKILL.md"), "utf8");
-    assert.match(skill, /^allowed-tools: .*Bash\(node \*files-read\.mjs \*\) Bash\(node \*check-plan\.mjs \*\)$/m);
+    assert.match(skill, /^allowed-tools: .*Bash\(node \*files-read\.mjs \*\) Bash\(node \*check-plan\.mjs \*\)(?: |$)/m);
     assert.ok(skill.includes("${CLAUDE_SKILL_DIR}/scripts/check-plan.mjs"));
     assert.match(skill, /after the third failed attempt of a step, stop retrying/);
   });

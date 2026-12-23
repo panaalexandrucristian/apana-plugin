@@ -110,6 +110,9 @@ describe("opencode-plugin.js", () => {
     assert.equal(typeof result, "function");
     assert.deepEqual(warnings, []);
     assert.ok(fake.registry.has("class-graph") && fake.registry.has("logic-test-debug"), "both parts registered their skills");
+    assert.equal(fake.hooks.get("permission.evaluate").length, 1, "the file-summary permission hook is installed");
+    await result();
+    assert.equal(fake.hooks.get("permission.evaluate").length, 0, "plugin cleanup removes the file-summary hook");
   });
   it("keeps logic-test-debug and undoes the rest when the larger integration cannot be set up, without a raw error", async () => {
     const plugin = await load();

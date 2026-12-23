@@ -2,7 +2,7 @@
 name: make-plan
 description: "Write an implementation plan that is grounded before it is drafted: ask the user the functional questions only they can answer (plain wording, one batch, a recommended answer for each), answer every technical question yourself from the code, the project's documentation, git history and primary web sources, draft at least two approaches, compare each with pros and cons and keep exactly one, and write a TDD plan in phases (unit tests and an end-to-end test, on a device for Android) that changes only what is strictly necessary, moves files with git mv, has no assumptions and no open questions, and is saved with every step in files outside the repository that are never committed; then review it in rounds with a fresh reviewer. Use when the user runs /apana:make-plan or asks for a plan before implementing a change."
 argument-hint: [what to plan]
-allowed-tools: Bash(git log *) Bash(git show *) Bash(mkdir *) Bash(date *) Bash(node *files-read.mjs *) Bash(node *check-plan.mjs *)
+allowed-tools: Bash(git log *) Bash(git show *) Bash(mkdir *) Bash(date *) Bash(node *files-read.mjs *) Bash(node *check-plan.mjs *) Bash(node *check-file-summary.mjs *)
 ---
 
 The main agent coordinates and writes the plan. Helpers research, and a fresh reviewer challenges each round. A plan is the only thing this skill produces: it never edits application code, never runs a build or the plan's tests, never carries the plan out, and never stages or commits anything.
@@ -26,6 +26,7 @@ Create one folder per invocation outside every repository, so that nothing in it
 | `04-review-round-<n>.md` | the reviewer's complete report, word for word, starting with its `## Review report`, with its `## Proposed plan edits` and `## Questions for the owner`, then your `## Applied edits` (what you applied to `plan.md`, or `None`) and the snapshot record defined in Part 5; in an OpenCode wave run `review-wave.mjs apply` writes it, from the accepted reports of the lenses, and you never write it by hand |
 | `plan.md` | the final plan: the line `Approach chosen: X (comparison in 03-comparison.md)`, `## Phase N` sections with `Test first:` and `Then:`, `## Network requests` (the chosen approach's `Network:` content), `## End-to-end`, `Criterion: ... Check: ... Status: planned, not run` lines, and `## Decision needed from the user`; no question, no assumption, no rejected approach |
 | `05-files-read.md` | written by `files-read.mjs`, never by hand, and rewritten after every step: the project files that you and each subagent of this plan opened with the read tool or printed with `cat`, `nl`, `head`, `tail`, `sed`, `awk`, `less`, `more` or `bat` in a shell command, and the lines or pages that reached the agent (other shell output, search hits and failed reads are not listed), with a `Coverage:` line that says what evidence is missing |
+| `file-summaries/<checkout-relative source path>.json` | one validated file-summary agent reply per source file in the research call tree, when available. `01-research.md` links the reports under `## Layers` |
 
 ### Check every step
 
@@ -58,6 +59,18 @@ Compare the answer with the research, review findings and newest comparable impl
 ## Part 2: research before drafting
 
 Once the request is clear, run the checks that `review-plan` runs first, to ground the plan, not to challenge one. Read the sections `Git history required`, `Agents before the review` (all four helpers and `Dating a precedent`) and `Web lookup` of `${CLAUDE_SKILL_DIR}/../review-plan/SKILL.md` and follow them with these changes: there is no plan yet, so each helper gets the request (with the owner's answers verbatim), the checkout path and the technologies the request names; start the four helpers in one message, in parallel, with the `helpers` setting as their `model`; and the Precedents helper looks for the most recently introduced implementation of each responsibility the request involves. Give the helpers the descriptions `Standards helper`, `Practices helper`, `Precedents helper`, `Layers helper` and start each brief with the line `Plan run: <absolute plan folder>`, so that `05-files-read.md` lists their reads under their role. If delegation is unavailable, do the four jobs yourself.
+
+Use a supplied call tree when it already covers the requested flow. Otherwise, for Kotlin or Java, include in the Layers helper's initial brief a request to trace the relevant entry points, callers and dependencies using `${CLAUDE_SKILL_DIR}/../class-graph/SKILL.md`. Ask for a tree scoped to the request with source paths, line evidence and any cuts or unresolved edges. A relationship found by `class-graph` is a lead, not a resolved runtime call.
+
+Once you have the tree, make a list of its distinct checkout-relative source paths, including its entry points. Resolve paths to canonical absolute paths before deduplicating, keeping only source files inside the checkout. Start one fresh file-summary subagent per listed path, in parallel where supported. Use the `helpers` model as for research, passing the entire reference including its `#variant`; if unset, omit `model`. Give each child the description `File summary: <checkout-relative path>` and this brief:
+
+    Plan run: <absolute plan folder>
+    Source path: <absolute path of this source file>
+    Report path: <checkout-relative source path>
+
+In OpenCode, use the `apana-file-summary` agent with just those three lines: it already has the summary instructions and its read permission is scoped to the assigned source. If that agent is unavailable, record the missing summary. In Claude Code, use the research subagent type and append `${CLAUDE_SKILL_DIR}/file-summary-agent.md` verbatim to the brief; the read limit there is a prompt instruction.
+
+Wait for the file-summary replies before drafting. Save each returned JSON object verbatim under `file-summaries/<checkout-relative source path>.json`, preserving subdirectories so matching basenames cannot overwrite each other. Check it with `node ${CLAUDE_SKILL_DIR}/scripts/check-file-summary.mjs <saved JSON path> <checkout-relative source path> <absolute source path>`. Link each accepted summary from `## Layers` in `01-research.md` beside the call-tree evidence; list unreported files and why (read error, invalid reply, unavailable delegation or no usable tree). The main agent and the Part 3 writer can open those reports as navigation aids and verify claims against source. The Part 5 reviewers keep their existing restriction on opening files in the plan folder.
 
 The helpers' output is context, not evidence: before it goes into a plan, read the cited files and confirm the history yourself. Also find in the repository how this project tests (unit tests and end-to-end checks) and how an end-to-end check runs here: for an Android project, on an emulator or device, and the repository's own skill or script for it if one exists. Write all of it in `01-research.md`. If no end-to-end check can run, the plan says so as a gap, names what is needed and invents none.
 
