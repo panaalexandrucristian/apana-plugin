@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { STALE_MS, createCompaction } from "../compaction.mjs";
 import { setupApana } from "../plugin.mjs";
@@ -22,6 +24,103 @@ function setup(options = {}) {
 const install = async (s) => s.compaction.install((pending) => pending);
 const run = (s, id = sid, messages = [{ role: "user", id: "msg_1", content: [{ type: "text", text: "task" }] }]) => s.fake.fire("session.compaction", { sessionID: id, messages, system: [], tools: {}, options: {}, agent: "build", model: {} });
 const state = (s, id = sid) => s.fake.ctx.storage.get(`compact/${id}`);
+
+// A reviewer of review-diff: a session start-reviewer.mjs marked, whose brief ends with the patch.
+const PATCH = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-## Patch\n+## Patch é\n";
+const BRIEF = `You are a subagent spawned by another session.\nIndependent review pass: review the current diff.\n\n## Patch\n\nquoted in the evidence\n\n## Patch\n\n${PATCH}`;
+const reviewer = (options = {}) => {
+  const data = tempDir("apana-data-");
+  const fake = fakeCtx({ sessions: { [sid]: { model: options.model, metadata: { apana: { review: "diff" } } } }, models: options.models, failAt: options.failAt });
+  const calls = [];
+  const compaction = createCompaction(fake.ctx, {
+    env: { XDG_DATA_HOME: data },
+    prepareSnapshot: async (snapshot) => {
+      calls.push(snapshot);
+      if (options.prepareError) throw options.prepareError;
+      return options.result ?? prepared;
+    },
+  });
+  return { fake, calls, compaction, file: join(data, "opencode", "apana", "review-patches", `${sid}.patch`) };
+};
+
+describe("the compaction of a review-diff reviewer", () => {
+  const messages = () => [userMessage("msg_1", BRIEF), { role: "assistant", id: "msg_2", content: [{ type: "text", text: "read" }] }];
+
+  it("is the verified transcript, with the patch moved to a file, and leaves OpenCode its recent tail", async () => {
+    const s = reviewer();
+    await install(s);
+    const given = messages();
+    // Ahead of its threshold OpenCode hands over the messages before a reply, which it keeps in its tail with all after it.
+    s.fake.state.context = [{ type: "user", id: "msg_1" }, { type: "assistant", id: "msg_2" }, { type: "assistant", id: "msg_3" }];
+    const event = await run(s, sid, given);
+    // What comes after is only in the tail, and a `keepID` key here, even undefined, takes the tail away.
+    assert.deepEqual(event.result, { summary: prepared.text });
+    assert.equal(readFileSync(s.file, "utf8"), PATCH);
+    const [brief, reply] = s.calls[0].messages;
+    assert.ok(brief.content[0].text.startsWith(BRIEF.slice(0, BRIEF.lastIndexOf("\n## Patch\n\n"))), "everything before the patch stays");
+    assert.ok(brief.content[0].text.includes(`File: ${s.file}\n`));
+    assert.ok(!brief.content[0].text.includes("+## Patch é"), "the patch is gone from the transcript");
+    assert.deepEqual(reply, given[1]);
+    assert.equal(given[0].content[0].text, BRIEF, "the messages OpenCode handed over are not changed");
+  });
+  it("takes the recent tail away when OpenCode handed over the whole context, which would then be there twice", async () => {
+    const s = reviewer();
+    await install(s);
+    // /compact, an overflow or no prepared result: the messages reach the latest reply; the compaction being made is after it.
+    s.fake.state.context = [{ type: "user", id: "msg_1" }, { type: "assistant", id: "msg_2" }, { type: "compaction", id: "msg_3", status: "running" }];
+    const event = await run(s, sid, messages());
+    assert.deepEqual(event.result, { summary: prepared.text, metadata: { keepID: undefined } });
+  });
+  it("keeps the recent tail when the session's messages cannot be read: a tail in double loses nothing", async () => {
+    const s = reviewer();
+    await install(s);
+    s.fake.state.contextError = new Error("gone");
+    assert.deepEqual((await run(s, sid, messages())).result, { summary: prepared.text });
+  });
+  it("is the verified transcript again when the brief is already replaced", async () => {
+    const s = reviewer();
+    await install(s);
+    const given = [userMessage("msg_1", "# Same-session compact context\n\n## Patch\n\nkept")];
+    assert.equal((await run(s, sid, given)).result.summary, prepared.text);
+    assert.deepEqual(s.calls[0].messages, given);
+  });
+  it("is left to OpenCode when it cannot be prepared, would not shrink or is still too large, so that the review goes on", async () => {
+    const failing = [{ prepareError: new Error("media") }, { result: { ...prepared, beforeChars: 10, afterChars: 10 + PATCH.length } }, { result: { ...prepared, beforeChars: 900_000, afterChars: 200_001 } }];
+    for (const options of failing) {
+      const s = reviewer(options);
+      await install(s);
+      const event = await run(s, sid, messages());
+      assert.equal(event.result, undefined);
+    }
+  });
+
+  // OpenCode compacts `big` by itself at 231,200 tokens: its window of 272,000 less 15%.
+  const big = { id: "big", providerID: "p" };
+  const MODELS = [{ ...big, limit: { context: 400_000, input: 272_000 } }, { id: "huge", providerID: "p", limit: { context: 1_000_000 } }];
+  const installed = async (afterChars, { reply, ...options }) => {
+    const s = reviewer({ models: MODELS, ...options, result: { ...prepared, beforeChars: 900_000, afterChars } });
+    await install(s);
+    if (reply) s.fake.state.context = [{ type: "assistant", id: "msg_2", model: reply }];
+    // The model of the event is the compaction agent's, not the reviewer's.
+    const event = await s.fake.fire("session.compaction", { sessionID: sid, messages: messages(), model: { id: "huge", providerID: "p" } });
+    return event.result !== undefined;
+  };
+
+  it("has at most as many characters as the tokens at which OpenCode compacts the reviewer's model", async () => {
+    assert.equal(await installed(231_200, { model: big }), true);
+    assert.equal(await installed(231_201, { model: big }), false);
+  });
+  it("takes the model from the latest reply when the session was given none", async () => {
+    assert.equal(await installed(231_200, { reply: big }), true);
+    assert.equal(await installed(231_201, { reply: big }), false);
+  });
+  it("has at most 200,000 characters when the window cannot be known", async () => {
+    for (const options of [{}, { model: { ...big, providerID: "other" } }, { model: big, failAt: "model.list" }]) {
+      assert.equal(await installed(200_000, options), true);
+      assert.equal(await installed(200_001, options), false);
+    }
+  });
+});
 
 describe("asking for a compaction", () => {
   it("records the request before asking OpenCode, with the delivery the user chose", async () => {

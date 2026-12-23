@@ -2,14 +2,26 @@
 // the `compaction` hook then supplies, in place of a model summary, the verified transcript that compact.py prepares. Nothing
 // here ever falls back to the model's summarizer: a failure throws, which 2.4.2 records as a failed compaction and which keeps
 // the whole history. Per session, in plugin storage: requested -> preparing -> installed | noop | failed -> reported.
+//
+// A reviewer of review-diff (start-reviewer.mjs marks it) gets the same verified transcript on every compaction, with the patch of its
+// brief moved to a file. Nobody asked for that compaction, so there a failure is left to OpenCode: a background review that dies is
+// worse than a summary.
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ceilingOf, windowOf } from "./window.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./compact.py", import.meta.url));
 export const STALE_MS = 20 * 60_000;
 const TIMEOUT_MS = 600_000;
 const MAX_OUTPUT = 32 * 1024 * 1024;
+// A reviewer's replacement keeps the one before it, so a very long review only grows. Past a limit OpenCode's summary takes over,
+// and the next replacement starts from it. The limit is the ceiling at which OpenCode compacts the reviewer's model, read as
+// characters, so that no ratio of characters to tokens is assumed; with no known window it is this.
+const UNKNOWN_WINDOW_CHARS = 200_000;
 
 /** Runs compact.py on {sessionId, messages}. `children` collects the processes so that unloading the plugin can end them. */
 export function prepare(snapshot, { env = process.env, children = new Set() } = {}) {
@@ -70,6 +82,33 @@ const fail = (message) => {
   return error;
 };
 
+// The first line of the brief that start-reviewer.mjs sends; review-diff puts the patch last in it, under this heading.
+const SUBAGENT_LINE = "You are a subagent spawned by another session.\n";
+const PATCH_HEADING = "\n## Patch\n\n";
+
+/**
+ * Writes the patch of the brief to `file` and returns the messages with a pointer in its place, plus the characters taken out. Kept in
+ * the transcript, a large patch would come back with every replacement. Messages that hold no such brief (a later compaction, whose
+ * input is the earlier replacement) are returned as they are. A patch line starts with a diff prefix, so the last heading is its own.
+ */
+async function movePatch(messages, file) {
+  for (const [i, message] of messages.entries()) {
+    if (message.role !== "user" || !Array.isArray(message.content)) continue;
+    const j = message.content.findIndex((part) => part.type === "text" && part.text.startsWith(SUBAGENT_LINE));
+    if (j < 0) continue;
+    const { text } = message.content[j];
+    const at = text.lastIndexOf(PATCH_HEADING);
+    if (at < 0) break;
+    const patch = text.slice(at + PATCH_HEADING.length);
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+    await writeFile(file, patch, { mode: 0o600 });
+    const note = `Moved to a file when the context was compacted: the exact text that was here (${patch.length} characters, SHA-256 ${createHash("sha256").update(patch).digest("hex")}).\nFile: ${file}\nRead from it the hunks you need before you judge them.\n`;
+    const content = message.content.with(j, { ...message.content[j], text: `${text.slice(0, at)}${PATCH_HEADING}${note}` });
+    return { messages: messages.with(i, { ...message, content }), moved: patch.length };
+  }
+  return { messages, moved: 0 };
+}
+
 const successText = (s) =>
   `Context compacted in the same session. Characters (measured; n=1): ${s.before} -> ${s.after}. Recoverable history: ${s.artifact}`;
 const unconfirmedText = (s) =>
@@ -80,11 +119,13 @@ const failedText = (s) =>
   `Context unchanged: the compact-session replacement could not be prepared${s.reason ? ` (${s.reason})` : ""}. No model summary was requested; OpenCode records this run as a failed compaction.`;
 
 /**
- * @param ctx plugin context (session, storage). @param options.prepareSnapshot replaces prepare() in tests.
+ * @param ctx plugin context (session, storage). @param options.prepareSnapshot replaces prepare() in tests; options.env is where
+ * apana's data folder is.
  * The returned `install(keep)` registers the compaction hook through `keep` (which remembers the registration for rollback).
  */
-export function createCompaction(ctx, { prepareSnapshot = prepare, now = Date.now, newToken = randomUUID } = {}) {
+export function createCompaction(ctx, { prepareSnapshot = prepare, now = Date.now, newToken = randomUUID, env = process.env } = {}) {
   const children = new Set();
+  const patches = join(env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "opencode", "apana", "review-patches");
   const key = (sessionID) => `compact/${sessionID}`;
   const get = (sessionID) => ctx.storage.get(key(sessionID));
   const put = (sessionID, state) => ctx.storage.set(key(sessionID), state);
@@ -108,11 +149,55 @@ export function createCompaction(ctx, { prepareSnapshot = prepare, now = Date.no
     return token;
   }
 
+  /**
+   * Whether OpenCode handed over the whole context (/compact, an overflow, no prepared result), so that the latest reply is among the
+   * messages. Ahead of its threshold it hands over only what comes before a reply, which it keeps in its tail with all after it.
+   * In doubt no: a tail in double loses nothing, a tail taken away does.
+   */
+  async function wholeContext(sessionID, messages) {
+    try {
+      const latest = (await ctx.session.context({ sessionID })).findLast((m) => m.type === "assistant")?.id;
+      return latest !== undefined && messages.some((m) => m.id === latest);
+    } catch {
+      return false;
+    }
+  }
+
+  /** How long a reviewer's replacement may be, in characters: the compaction ceiling of its model, when OpenCode lists it. */
+  async function reviewLimit(sessionID, model) {
+    try {
+      // A session that was given no model runs on the default one, which its replies name.
+      model ??= (await ctx.session.context({ sessionID })).findLast((m) => m.type === "assistant")?.model;
+      const window = windowOf((await ctx.model.list()).data.find((m) => m.id === model?.id && m.providerID === model?.providerID)?.limit);
+      return window ? ceilingOf(window) : UNKNOWN_WINDOW_CHARS;
+    } catch {
+      return UNKNOWN_WINDOW_CHARS;
+    }
+  }
+
+  /** The verified transcript in place of a reviewer's model summary; any other session, and any failure, is left to OpenCode. */
+  async function replaceReview(event) {
+    const { sessionID } = event;
+    try {
+      const info = await ctx.session.get({ sessionID });
+      if (info?.metadata?.apana?.review !== "diff") return;
+      const whole = await wholeContext(sessionID, event.messages); // first: the session goes on while the transcript is prepared
+      const { messages, moved } = await movePatch(event.messages, join(patches, `${sessionID}.patch`));
+      const result = await prepareSnapshot({ sessionId: sessionID, messages }, { children });
+      if (!valid(result) || result.afterChars >= result.beforeChars + moved) throw new Error("the verified replacement does not reduce the context");
+      if (result.afterChars > (await reviewLimit(sessionID, info.model))) throw new Error("the verified replacement is too large");
+      // A `keepID` key, undefined, takes OpenCode's recent tail away: only for a transcript that already holds it.
+      event.result = { summary: result.text, ...(whole ? { metadata: { keepID: undefined } } : {}) };
+    } catch (error) {
+      console.warn(`apana review-diff: the context of ${sessionID} is left to OpenCode's summary (${error?.detail || error?.message})`);
+    }
+  }
+
   async function onCompaction(event) {
     const sessionID = event.sessionID;
     const state = await get(sessionID);
-    // Any other compaction (the user's /compact, an automatic one) is left to OpenCode.
-    if (state?.state !== "requested" || !fresh(state)) return;
+    // Any other compaction (the user's /compact, an automatic one) is left to OpenCode, except in a review-diff reviewer.
+    if (state?.state !== "requested" || !fresh(state)) return replaceReview(event);
     const { token } = state;
     await put(sessionID, { state: "preparing", token, at: now() });
     let result;

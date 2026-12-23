@@ -439,7 +439,7 @@ function realAutoTree() {
     copyFileSync(join(realAuto, part), join(skills, AUTO, part));
   }
   for (const part of ["opencode-auto/server.js", "opencode-auto/tui.js", "private/opencode-auto/server.mjs", "private/opencode-auto/tui.mjs",
-    "private/opencode/handoff.mjs", "skills/compact-handoff/scripts/make_context.py"]) {
+    "private/opencode/handoff.mjs", "private/opencode/window.mjs", "skills/compact-handoff/scripts/make_context.py"]) {
     mkdirSync(dirname(join(repo, part)), { recursive: true });
     writeFileSync(join(repo, part), "");
   }

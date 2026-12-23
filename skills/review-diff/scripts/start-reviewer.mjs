@@ -15,6 +15,8 @@
 // sends its last reply to the parent as a `<background-result kind="subagent">` message, as a `subagent` call does, and the brief starts with
 // the line that `subagent` puts first. After sending, the program reads the child's user messages back and refuses (and removes the
 // child) if none of them is the brief it sent; the JSON line says `verified: null` when no user message could be read.
+// A brief whose last part is the `Patch` section is a review-diff pass: the child is marked, so that apana's compaction hook gives it
+// the verified transcript in place of a model summary (private/opencode/compaction.mjs).
 // `--dry-run` writes the brief to that file and starts nothing. Standard output is one JSON line with the size and SHA-256 of every part,
 // never the text of one. Exit 0: started (or written). 2: wrong arguments. 3: refused, with the reason on standard error.
 // Needs `opencode` on PATH and, because it sends the brief as one argument of `opencode api`, an operating system that allows an argument
@@ -176,8 +178,8 @@ export function readSession(route, id) {
 }
 
 /** The one POST that creates a general child of `parent`; `id` makes a retry return the same session instead of a second one. Returns the server's receipt. */
-export function createChild(program, { parent, title, model, id }) {
-  return api(program, "POST", "/api/session", { ...(id ? { id } : {}), parentID: parent, agent: "general", title, ...(model ? { model } : {}) });
+export function createChild(program, { parent, title, model, id, metadata }) {
+  return api(program, "POST", "/api/session", { ...(id ? { id } : {}), parentID: parent, agent: "general", title, ...(model ? { model } : {}), ...(metadata ? { metadata } : {}) });
 }
 
 /** The one POST that sends `text` to a child; `id` makes a retry return the same message instead of a second one. Returns the server's receipt. */
@@ -244,7 +246,8 @@ export function main(argv, { env = process.env, stdin = () => readFileSync(0), w
   const found = api(program, "GET", `/api/session/${parent}`);
   if (!found?.id) refuse(`parent session ${parent} not found`);
   const model = options["--model"] ? parseModel(options["--model"]) : found.model;
-  const created = createChild(program, { parent, title: options["--description"], model });
+  const diffReview = summary.parts.at(-1).heading === "Patch";
+  const created = createChild(program, { parent, title: options["--description"], model, ...(diffReview ? { metadata: { apana: { review: "diff" } } } : {}) });
   if (!created?.id) refuse("the server did not return the id of the new session");
   try {
     promptChild(program, { sessionID: created.id, text: brief });

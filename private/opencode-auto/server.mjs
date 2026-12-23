@@ -11,9 +11,11 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HANDOFF_TIMEOUT_MS, parseHandoff, runHandoffScript } from "../opencode/handoff.mjs";
+import { ceilingOf, windowOf } from "../opencode/window.mjs";
 import { goalHandoff, pausedByInterrupt, sameGoal, samePause } from "./goal-handoff.mjs";
 
 export { parseHandoff, unquote } from "../opencode/handoff.mjs";
+export { ceilingOf, windowOf } from "../opencode/window.mjs";
 
 // import.meta.url is the real path of the file, also when the plugin folder is reached through a link (measured).
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -33,9 +35,6 @@ const RETRY_MS = 60_000;
 const LIST_TIMEOUT_MS = 30_000;
 const INTERRUPT_WAIT_MS = 10_000;
 const TRACKED = 2000;
-// OpenCode's own compaction ceiling: window - max(15% of the window, 16k when the window is at least 32k) (source of 2.3.0 and a measured bracket).
-const RESERVE_SHARE = 0.15;
-const RESERVE_MIN = 16_000;
 // A mode that stays on until the user ends it: reloaded after the handoff when the session loaded it (same list as claude-auto).
 const KEPT_SKILLS = ["caveman"];
 
@@ -50,15 +49,6 @@ export function contextOf(tokens) {
   if (!tokens || !Number.isFinite(tokens.input) || !Number.isFinite(tokens.output)) return null;
   return tokens.input + (tokens.cache?.read ?? 0) + (tokens.cache?.write ?? 0) + tokens.output + (tokens.reasoning ?? 0);
 }
-
-/** The window a model really has: the smaller of `input` and `context` when both are set, else whichever is. */
-export function windowOf(limit) {
-  if (!limit) return null;
-  const window = limit.input && limit.context ? Math.min(limit.input, limit.context) : limit.input || limit.context;
-  return Number.isFinite(window) && window > 0 ? window : null;
-}
-
-export const ceilingOf = (window) => window - Math.max(Math.floor(window * RESERVE_SHARE), window >= 2 * RESERVE_MIN ? RESERVE_MIN : 0);
 
 /**
  * Where a handoff starts: `step` at the end of a step, `tool` before a tool call (`margin` earlier, so that a tool result does not land in a

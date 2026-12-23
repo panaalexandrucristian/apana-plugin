@@ -152,7 +152,7 @@ describe("starting the reviewer", () => {
     const brief = `${PREFIX}Intro\n\n## Patch\n\n${PATCH}`;
     assert.deepEqual(calls(), [
       { method: "GET", path: "/api/session/ses_parent" },
-      { method: "POST", path: "/api/session", body: { parentID: "ses_parent", agent: "general", title: "Diff review pass 1", model: { id: "sonnet", providerID: "claude-agent", variant: "xhigh" } } },
+      { method: "POST", path: "/api/session", body: { parentID: "ses_parent", agent: "general", title: "Diff review pass 1", model: { id: "sonnet", providerID: "claude-agent", variant: "xhigh" }, metadata: { apana: { review: "diff" } } } },
       { method: "POST", path: "/api/session/ses_child/prompt", body: { text: brief } },
       { method: "GET", path: "/api/session/ses_child/message" },
     ]);
@@ -167,6 +167,14 @@ describe("starting the reviewer", () => {
     assert.equal(summary.parts[1].lines, 6);
     assert.equal(result.stdout.includes("SECRET_MARKER"), false, "the text of a part is never printed");
     assert.equal(result.stderr, "");
+  });
+
+  it("marks the child only when the brief ends with the patch: a plan reviewer keeps OpenCode's own compaction", () => {
+    for (const parts of [["--section", "The plan"], ["--section", "Patch"]]) {
+      const { run, file, calls } = workspace();
+      run(["--description", "d", ...parts, file("p", "x\n"), "--text", file("t", "after\n")]);
+      assert.equal("metadata" in calls()[1].body, false, parts[1]);
+    }
   });
 
   it("uses --model, with and without a variant, instead of the parent's", () => {
