@@ -118,7 +118,7 @@ describe("make-plan skill", () => {
 
   it("reviews in rounds with a fresh reviewer, the chosen model and review-plan's own review text", () => {
     const text = section("## Part 5: review rounds");
-    assert.match(text, /at least as many rounds as `rounds` says \(2 without a setting\)/);
+    assert.match(text, /up to as many rounds as `rounds` says \(2 without a setting\)/);
     assert.match(text, /fresh reviewer subagent, never a fork and never a resumed child/);
     assert.match(text, /Do not give it the conversation, your reasoning, the rejected approaches or an earlier reviewer's report/);
     for (const part of ["Each pass", "Part A", "Part B", "Part C", "Where fixes go"]) {
@@ -150,12 +150,12 @@ describe("make-plan skill", () => {
     assert.match(text, /`## Stop early: no further rounds` after the digest/);
   });
 
-  it("limits the rounds to the configured count and one confirmation round, and lets only a blocker start it", () => {
+  it("limits the rounds to the configured maximum count and allows 0 rounds to skip review", () => {
     const text = section("## Part 5: review rounds");
-    assert.match(text, /never more than one round after them: the confirmation round of the round limit below, so `rounds` \+ 1 rounds in all \(3 without a setting\)/);
-    assert.match(text, /\*\*Round limit\.\*\* A plan is reviewed at most `rounds` \+ 1 times, and a refinement never starts a round/);
-    assert.match(text, /After round `rounds`, if the edits applied since the latest snapshot include a `\[blocker\]`, start the confirmation round, `04-review-round-<rounds \+ 1>\.md`/);
-    assert.match(text, /each edit applied since the snapshot that round reviews \(its label, exact old text and exact new text\)/);
+    assert.match(text, /If `rounds` is `0`, skip this part completely/);
+    assert.match(text, /never more than `rounds` rounds in all/);
+    assert.match(text, /\*\*Round limit\.\*\* A plan is reviewed at most `rounds` times/);
+    assert.match(text, /After round `rounds`, no further round starts even if edits \(including `\[blocker\]` edits\) were applied/);
     assert.match(text, /Edits from owner replies and final checks follow the same rule: label each one and add it as a line to `## Applied edits` of the latest round file/);
     assert.match(text, /`## Stop at the round limit: no further rounds` after the digest/);
     assert.match(text, /list in the final message every edit that no reviewer saw as `not independently reviewed`, with its label/);
@@ -275,14 +275,22 @@ describe("make-plan skill", () => {
     assert.match(section("## Part 3: at least two approaches"), marker);
     assert.match(section("## Part 3: at least two approaches"), /`Approaches writer`/);
     const review = section("## Part 5: review rounds");
-    assert.match(review, /`Independent review pass: review the current plan\.` and on the next line `Plan run: <absolute plan folder>`/);
+    assert.match(review, /`Independent review pass: review the current plan\.` and on the next line `Plan run: <absolute plan folder>` and on the next line `Review round: <n> of <max> \(max\)\.`/);
     assert.match(review, /`Reviewer round <n>`/);
+  });
+
+  it("requires 100% certainty from direct evidence before taking decisions", () => {
+    const text = section("## Certain decisions");
+    assert.match(text, /100% sure/);
+    assert.match(text, /Search for more details first/);
+    assert.match(text, /Proceed once verified/);
+    assert.match(text, /Ask if uncertainty remains/);
   });
 
   it("takes the models and rounds from the settings line that the terminal command writes", () => {
     const text = section("## Settings");
     assert.match(text, /`\[make-plan settings\] writer=<ref> reviewer=<ref> helpers=<ref> rounds=<n>`/);
-    assert.match(text, /use 2 review rounds/);
+    assert.match(text, /use at most 2 review rounds/);
     assert.match(text, /`helpers` as the `model` of each of the four helpers of Part 2/);
     assert.match(text, /with no setting, pass no `model`/);
   });
@@ -353,7 +361,7 @@ describe("make-plan review rounds by platform", () => {
     assert.match(text, /In OpenCode each round is a wave, started with `review-wave\.mjs start`, collected with `collect` and merged with `apply`/);
     assert.match(text, /starts each reviewer through the code of `start-reviewer\.mjs`, not with `subagent`/);
     assert.match(section("## Settings"), /In OpenCode `reviewer` is also the `--model` of a wave and `rounds` its `--rounds`/);
-    assert.match(section("## Settings"), /use 2 review rounds/);
+    assert.match(section("## Settings"), /use at most 2 review rounds/);
     assert.match(source(), /^allowed-tools: Bash\(git log \*\) Bash\(git show \*\) Bash\(mkdir \*\) Bash\(date \*\) Bash\(node \*files-read\.mjs \*\) Bash\(node \*check-plan\.mjs \*\) Bash\(node \*check-file-summary\.mjs \*\)$/m);
   });
 
@@ -361,10 +369,8 @@ describe("make-plan review rounds by platform", () => {
     const text = section("### A round in OpenCode: the wave");
     assert.match(text, /`\[blocker\]` edits first/);
     assert.match(text, /only where its old text occurs exactly once in the plan as it is when the edit is applied/);
-    assert.match(text, /After round `rounds`, start the confirmation round only if an edit applied since that snapshot is a `\[blocker\]`/);
-    assert.match(text, /--confirm-since/);
-    assert.match(text, /the steps and criteria that those edits touch and those that depend on them/);
-    assert.match(text, /entirely when an edit lies outside the phases/);
+    assert.match(text, /Never start a round past `rounds`/);
+    assert.match(text, /once `rounds` is reached/);
     assert.match(text, /Without a `reviewer` setting the script cannot establish the model and refuses/);
     assert.match(text, /never write it, never set that variable and never change a command to get past it/);
     assert.match(text, /If no `wave\.json` exists in the plan folder yet, say why and run this round as one reviewer/);
@@ -460,7 +466,6 @@ describe("make-plan review rounds by platform", () => {
     const has = (pattern) => lines.filter((line) => pattern.test(line));
     for (const [name, pattern] of [
       ["start", /review-wave\.mjs start <plan folder> --round <n> --snapshot <snapshot folder> --checkout <checkout path> --rounds <configured count> --model <reviewer>$/],
-      ["the confirmation start", /review-wave\.mjs start <plan folder> --round <confirmation round> .* --confirm-since <previous snapshot folder>$/],
       ["collect", /review-wave\.mjs collect <plan folder> --round <n> --snapshot <snapshot folder>$/],
       ["the preview", /review-wave\.mjs apply <plan folder> --round <n> --snapshot <snapshot folder> --dry-run$/],
       ["the publication", /review-wave\.mjs apply <plan folder> --round <n> --snapshot <snapshot folder> --decision <decision file>$/],

@@ -2,8 +2,8 @@
 // Checks the files of one make-plan folder against the format the skill fixes, one step at a time or all of them.
 // Usage: node check-plan.mjs <plan-folder> <request|research|approaches|comparison|review|plan|files|snapshot|all> [--round N] [--rounds N] [--verify-reviewed-plan] [--out <folder>]
 // Exit 0: every check passed. Exit 1: the failures are printed, one per line, each naming the file and what to redo.
-// `all` allows `--rounds N` review rounds and one confirmation round after them (N + 1 in all); a round file beyond that fails.
-// A round at or after round N may end with `## Stop at the round limit: no further rounds` after its digest, with every applied edit a labeled line (`- <id> [blocker]: ...` or `[refinement]`); after round N only refinements may be left unreviewed.
+// `all` allows up to `--rounds N` review rounds (0 to 5; 0 skips review rounds completely); a round file beyond N fails.
+// Round N may end with `## Stop at the round limit: no further rounds` after its digest, with every applied edit a labeled line (`- <id> [blocker]: ...` or `[refinement]`); edits left unreviewed after round N are reported as warnings.
 // `snapshot` prints one JSON object { sha256, plan, filesRead }: the plan's digest and text from one read, and the text of 05-files-read.md (null when absent).
 // `snapshot --out <folder>` writes those two texts, exactly as read, to <folder>/plan.md and <folder>/files-read.md (no file when there is no list)
 // and prints { sha256, plan, filesRead } with the paths of the two files (filesRead null when there is none), so that no text passes through the caller.
@@ -297,9 +297,9 @@ function guarded(folder, fails, body) {
 }
 
 /** The lenses that the retained snapshot of a round requires: its own, or for the confirmation round those of the edits that the previous round applied. */
-function lensesFromSnapshot(folder, round, ledger, snapshot) {
+function lensesFromSnapshot(folder, round, ledger, snapshot, entry) {
   const skill = readFileSync(SKILL_PATH, "utf8");
-  if (round <= ledger.rounds) return lensesOf(snapshot, skill);
+  if (!entry?.confirm) return lensesOf(snapshot, skill);
   const file = join(folder, roundName(round - 1));
   const previous = existsSync(file) ? parseRound(readFileSync(file, "utf8")).record : undefined;
   const old = readKept(folder, round - 1, "snapshot-plan.md");
@@ -340,7 +340,7 @@ function waveRound(folder, round, ledger, fails) {
   if (!entry) bad(`wave.json has no record that round ${round} was started.`);
   else {
     if (entry.snapshotSha256 !== record.snapshotSha256) bad("wave.json records another snapshot for this round than the record does.");
-    if (Boolean(entry.confirm) !== (round > ledger.rounds)) bad(`wave.json: the confirmation flag of this round does not fit ${plural(ledger.rounds, "configured round")}.`);
+    if (round > ledger.rounds || (entry.confirm && round < 2)) bad(`wave.json: the confirmation flag of this round does not fit ${plural(ledger.rounds, "configured round")}.`);
     if (!entry.committed || entry.published?.roundSha256 !== sha256(rendered)) bad("wave.json does not record this round as published with the bytes that the record generates.");
   }
 
@@ -365,7 +365,7 @@ function waveRound(folder, round, ledger, fails) {
   let lenses;
   if (retained) {
     try {
-      lenses = lensesFromSnapshot(folder, round, ledger, snapshot.toString("utf8"));
+      lenses = lensesFromSnapshot(folder, round, ledger, snapshot.toString("utf8"), entry);
     } catch (error) {
       bad(`cannot derive the lenses of the retained snapshot: ${error.message}`);
     }
@@ -373,7 +373,7 @@ function waveRound(folder, round, ledger, fails) {
   if (lenses) {
     const ids = lenses.map((lens) => lens.id);
     if (![record.required, ...(entry ? [entry.required] : [])].every((recorded) => sameJson(recorded, ids))) bad(`the required lenses of the record or of wave.json (${(record.required ?? []).join(", ")}) are not the lenses of its retained snapshot (${ids.join(", ")}).`);
-    if (round <= ledger.rounds) {
+    if (!entry?.confirm) {
       const free = unassigned(snapshot.toString("utf8"), lenses);
       if (free.length) bad(`no lens owns ${free.join(", ")} of the retained snapshot.`);
     }
@@ -498,8 +498,8 @@ function waveView({ record, stop } = {}) {
 }
 
 function checkRounds(folder, fails, rounds, verifyReviewedPlan, wave) {
-  if (!Number.isInteger(rounds) || rounds < 1 || rounds > 5) {
-    fails.push("all: pass --rounds N, the configured review count from 1 to 5.");
+  if (!Number.isInteger(rounds) || rounds < 0 || rounds > 5) {
+    fails.push("all: pass --rounds N, the configured maximum review count from 0 to 5.");
     return;
   }
   const nums = [];
@@ -514,6 +514,11 @@ function checkRounds(folder, fails, rounds, verifyReviewedPlan, wave) {
     nums.push(n);
   }
   nums.sort((a, b) => a - b);
+
+  if (rounds === 0) {
+    for (const round of nums) fails.push(`04-review-round-${round}.md: round ${round} is beyond the round limit (0 configured).`);
+    return;
+  }
 
   const missing = (n) => fails.push(`04-review-round-${n}.md: the file does not exist. Write it.`);
   const skipped = [];
@@ -531,21 +536,19 @@ function checkRounds(folder, fails, rounds, verifyReviewedPlan, wave) {
     last = round;
   }
 
-  const limit = rounds + 1;
-  if (last > limit) fails.push(`04-review-round-${last}.md: round ${last} is beyond the round limit (${rounds} configured + 1 confirmation = ${limit}). Apply what it proposes, list the edits as not independently reviewed and stop.`);
+  const limit = rounds;
+  if (last > limit) fails.push(`04-review-round-${last}.md: round ${last} is beyond the round limit (${rounds} configured). Apply what it proposes, list the edits as not independently reviewed and stop.`);
 
   const { digest, noEdits, labeled, stop, closed, sealed, legacyStop, published, record } = wave ? waveView(latest) : legacyView(latest.text ?? "");
   const stopped = reportValid && noEdits && closed && stop === STOP_EARLY;
 
-  // The round limit: after the configured count, a round may end with edits that no round saw. Each applied edit is a labeled line;
-  // after round `rounds` only refinements may be left unreviewed, after the confirmation round (`rounds` + 1) any edit may.
+  // The round limit: at the configured maximum count, a round may end with edits that no round saw. Each applied edit is a labeled line.
   const unlabeled = labeled.filter((line) => !/\[(?:blocker|refinement)\]/.test(line));
   const blockers = labeled.filter((line) => /\[blocker\]/.test(line));
-  const atLimit = last >= rounds && reportValid && digest && closed && stop === ROUND_LIMIT;
+  const atLimit = last === rounds && reportValid && digest && closed && stop === ROUND_LIMIT;
   let limitStop = false;
   if (atLimit && !noEdits) {
     if (!labeled.length || unlabeled.length) fails.push(`04-review-round-${last}.md: after the round limit marker, \`## Applied edits\` lists each edit as a line \`- <id> [blocker]: ...\` or \`- <id> [refinement]: ...\`; label every one.`);
-    else if (last === rounds && blockers.length) fails.push(`04-review-round-${last}.md: a [blocker] edit was applied after round ${last}; start the confirmation round ${limit}, then put the limit marker after its digest.`);
     else limitStop = true;
   } else if (atLimit) limitStop = true;
 
@@ -658,8 +661,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
   }
   const rounds = flag("--rounds");
-  if (rounds < 1 || rounds > 5) {
-    console.error("usage: --rounds takes a whole number from 1 to 5.");
+  if (rounds < 0 || rounds > 5) {
+    console.error("usage: --rounds takes a whole number from 0 to 5.");
     process.exit(2);
   }
   const verifyReviewedPlan = rest.includes("--verify-reviewed-plan");
@@ -697,7 +700,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
   } else {
     const fails = checkPlan(folder, step, { rounds, round: flag("--round"), verifyReviewedPlan, mode });
-    if (step === "all" && !verifyReviewedPlan) {
+    if (step === "all" && !verifyReviewedPlan && rounds !== 0) {
       fails.push("warning: structural validation only; final plan bytes were not verified against a review.");
     }
     const errors = fails.filter((f) => !f.startsWith("warning:"));

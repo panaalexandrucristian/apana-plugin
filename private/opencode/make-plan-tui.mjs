@@ -102,8 +102,8 @@ export function setupMakePlanTui(context) {
       const rounds = await select({
         title: "Review rounds",
         current: RECOMMENDED_ROUNDS,
-        options: [1, 2, 3, 4, 5].map((value) => ({
-          title: value === 1 ? "1 round" : `${value} rounds`, value,
+        options: [0, 1, 2, 3, 4, 5].map((value) => ({
+          title: value === 0 ? "No review (0 rounds)" : value === 1 ? "1 round" : `${value} rounds`, value,
           ...(value === RECOMMENDED_ROUNDS ? { description: "Recommended" } : {}),
         })),
       });

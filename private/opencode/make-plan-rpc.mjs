@@ -12,7 +12,7 @@ export const makePlanRPC = {
       output: object({ models: { type: "array", items: object({ providerID: text, id: text, name: text, variants: strings }) } }),
     },
     start: {
-      input: object({ sessionID: text, request: text, writer: choice, reviewer: choice, helpers: choice, rounds: { type: "integer", minimum: 1, maximum: 5 } }),
+      input: object({ sessionID: text, request: text, writer: choice, reviewer: choice, helpers: choice, rounds: { type: "integer", minimum: 0, maximum: 5 } }),
       output: object({ message: text, ok: { type: "boolean" } }),
     },
   },

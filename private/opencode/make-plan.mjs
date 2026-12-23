@@ -32,7 +32,7 @@ export async function setupMakePlan(ctx) {
 
   async function start({ sessionID, request, writer, reviewer, helpers, rounds }) {
     try {
-      if (!Number.isInteger(rounds) || rounds < 1 || rounds > MAX_ROUNDS) return { ok: false, message: `Choose between 1 and ${MAX_ROUNDS} review rounds.` };
+      if (!Number.isInteger(rounds) || rounds < 0 || rounds > MAX_ROUNDS) return { ok: false, message: `Choose between 0 and ${MAX_ROUNDS} review rounds.` };
       const [, { data: models }, listed] = await Promise.all([sourceOf(sessionID), ctx.model.list(), ctx.skill.list()]);
       if (![writer, reviewer, helpers].every((choice) => find(models, choice))) return { ok: false, message: "That model or effort is no longer available. Choose again." };
       if (!(listed?.data ?? []).some((skill) => skill?.id === SKILL)) return { ok: false, message: "The make-plan skill is not loaded in this session." };

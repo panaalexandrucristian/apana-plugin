@@ -587,7 +587,8 @@ function lensText(lens, plan) {
 
 /** The brief of one lens: the same parts as `start-reviewer.mjs` takes, assembled by its own code. */
 function briefFor(lens, ctx) {
-  const queue = [`Independent review pass: review the current plan.\nPlan run: ${ctx.folder}\nCheckout: ${ctx.checkout}\n`, lensText(lens, ctx.plan)];
+  const roundLine = ctx.rounds !== undefined ? `Review round: ${ctx.round} of ${ctx.rounds} (max).\n` : `Review round: ${ctx.round}.\n`;
+  const queue = [`Independent review pass: review the current plan.\nPlan run: ${ctx.folder}\n${roundLine}Checkout: ${ctx.checkout}\n`, lensText(lens, ctx.plan)];
   const parts = [
     { name: "--text", values: ["-"] },
     { name: "--section", values: ["The plan", join(ctx.snapshot, "plan.md")] },
@@ -812,7 +813,7 @@ function prepare(options, env, ledger) {
   const snapshot = resolve(options.snapshot);
   const plan = readText(join(snapshot, "plan.md"), "the snapshot plan");
   const ctx = {
-    folder, snapshot, plan, round: options.round, checkout: options.checkout, skill: readFileSync(SKILL_PATH, "utf8"),
+    folder, snapshot, plan, round: options.round, rounds: ledger ? ledger.rounds : options.rounds, checkout: options.checkout, skill: readFileSync(SKILL_PATH, "utf8"),
     hasList: existsSync(join(snapshot, "files-read.md")), confirmSince: options.confirmSince ? resolve(options.confirmSince) : undefined,
   };
   readText(join(folder, "00-request.md"), "00-request.md");
@@ -840,22 +841,23 @@ function dryRun(options, env, write) {
 /** The check of the round against the ledger, under the guard; returns the wave record of this round. */
 function admit(ledger, options, ctx, snapshotSha256, approval) {
   if (options.rounds !== undefined && options.rounds !== ledger.rounds) refuse(`the round count of this run is ${ledger.rounds}, not ${options.rounds}: it cannot change once the wave has started`);
-  const limit = ledger.rounds + 1;
-  if (options.round > limit) refuse(`round ${options.round} is past the limit: ${ledger.rounds} configured rounds plus one confirmation`);
+  if (ledger.rounds === 0) refuse("the round count of this run is 0: no review wave may start");
+  const limit = ledger.rounds;
+  if (options.round > limit) refuse(`round ${options.round} is past the limit: ${ledger.rounds} configured maximum rounds`);
   if (options.round > 1) {
     const previous = ledger.waves[String(options.round - 1)];
     if (!previous) refuse(`round ${options.round - 1} has not been started: rounds run in order`);
     if (!previous.committed) refuse(`round ${options.round - 1} is not committed: publish its edits first`);
   }
-  const confirming = options.round === ledger.rounds + 1;
-  if (confirming !== (options.confirmSince !== undefined)) refuse(confirming ? "the round after the configured count is the confirmation round: pass --confirm-since <the snapshot of the previous round>" : "--confirm-since belongs only to the confirmation round");
+  const confirming = options.confirmSince !== undefined;
   if (confirming) {
-    const last = ledger.waves[String(ledger.rounds)];
-    const edits = [...(last.applied ?? []), ...(last.later ?? []).flatMap(({ edits: approved }) => approved)];
-    if (!edits.some((edit) => edit.label === "blocker")) refuse("no confirmation round: the edits applied after the last configured round include no [blocker]");
+    const last = ledger.waves[String(options.round - 1)];
+    const edits = [...(last?.applied ?? []), ...(last?.later ?? []).flatMap(({ edits: approved }) => approved)];
+    if (!edits.some((edit) => edit.label === "blocker")) refuse("no confirmation round: the edits applied after the previous round include no [blocker]");
   }
   const wave = ledger.waves[String(options.round)];
   if (wave && wave.snapshotSha256 !== snapshotSha256) refuse(`round ${options.round} already started on another snapshot (${wave.snapshotSha256.slice(0, 12)}): it cannot be started on this one`);
+  if (wave && Boolean(wave.confirm) !== confirming) refuse(wave.confirm ? `round ${options.round} already started as a confirmation round: pass --confirm-since` : `round ${options.round} already started as a full round: omit --confirm-since`);
   if (ledger.model !== options.model) refuse(`the model of this run is ${ledger.model}, not ${options.model}`);
   if (ledger.checkout !== options.checkout) refuse(`the checkout of this run is ${ledger.checkout}, not ${options.checkout}`);
   return wave ?? (ledger.waves[String(options.round)] = { snapshotSha256, snapshotDir: ctx.snapshot, parent: ledger.parent, confirm: confirming, lenses: {} });
@@ -1865,7 +1867,7 @@ const STOP_MARKERS = { early: "Stop early: no further rounds", limit: "Stop at t
 
 /**
  * Append the stop marker that the rules of a serial round allow to the published round file, under the guard, as one rename: `early` for a round that applied nothing and left no
- * finding deferred, `limit` once the configured rounds are used (a [blocker] applied at the last configured round needs its confirmation round first). Nothing is written while the
+ * finding deferred, `limit` once the configured maximum rounds are used. Nothing is written while the
  * publication is pending, the plan or an input changed after the round, a lens is blocked, or something other than a stop marker follows the record. A repeat is a replay.
  * A blocked lens, and a lens that asks an open question in a round that applied nothing, is let through when `plan.md` lists it (`decisionsListed`) and then gives one entry of
  * `warnings`; an open question of a round that applied edits is not examined.
@@ -1913,7 +1915,6 @@ function finalizeRound(folder, ledger, round) {
     }
     kind = "early";
   } else if (round < ledger.rounds) refuse(`round ${round} applied edits or left a finding deferred while round ${round + 1} is still owed: run it, then finalize`);
-  else if (round === ledger.rounds && [...record.applied, ...laterEditsOf(record)].some(({ label }) => label === "blocker")) refuse(`a [blocker] edit was applied after round ${round}: start the confirmation round ${round + 1}, then finalize that one`);
   else kind = "limit";
 
   const marker = markers.find(([name]) => name === kind)[1];

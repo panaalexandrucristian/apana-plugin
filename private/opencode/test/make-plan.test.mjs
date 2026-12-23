@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { setupMakePlan, settingsLine } from "../make-plan.mjs";
+import { makePlanRPC } from "../make-plan-rpc.mjs";
 import { setupMakePlanTui } from "../make-plan-tui.mjs";
 import { fakeCtx, tempDir } from "./support/fake-ctx.mjs";
 
@@ -43,10 +44,10 @@ it("an empty request sends only the settings line, so that the skill asks what t
   assert.equal(fake.calls.prompt[0].text, "/apana:make-plan [make-plan settings] writer=remote/w#high reviewer=remote/r helpers=remote/r#low rounds=2");
 });
 
-it("refuses a round count outside 1 to 5, a model or effort that is gone, and a session without the skill, and sends nothing", async () => {
+it("refuses a round count outside 0 to 5, a model or effort that is gone, and a session without the skill, and sends nothing", async () => {
   const { fake, rpc } = await server();
   const base = { sessionID: "source", request: "x", writer, reviewer, helpers };
-  for (const rounds of [0, 6, 1.5]) assert.equal((await rpc.start({ ...base, rounds })).ok, false, String(rounds));
+  for (const rounds of [-1, 6, 1.5]) assert.equal((await rpc.start({ ...base, rounds })).ok, false, String(rounds));
   assert.match((await rpc.start({ ...base, rounds: 2, reviewer: { providerID: "remote", modelID: "r", variant: "max" } })).message, /no longer available/);
   assert.match((await rpc.start({ ...base, rounds: 2, writer: { providerID: "remote", modelID: "gone" } })).message, /no longer available/);
   assert.match((await rpc.start({ ...base, rounds: 2, helpers: { providerID: "remote", modelID: "r", variant: "max" } })).message, /no longer available/);
@@ -55,6 +56,16 @@ it("refuses a round count outside 1 to 5, a model or effort that is gone, and a 
   const without = await server({ skills: [] });
   assert.match((await without.rpc.start({ ...base, rounds: 2 })).message, /not loaded/);
   assert.deepEqual(without.fake.calls.prompt, []);
+});
+
+it("allows 0 review rounds in the RPC schema and server handler", async () => {
+  assert.deepEqual(makePlanRPC.methods.start.input.properties.rounds, { type: "integer", minimum: 0, maximum: 5 });
+  const { fake, rpc } = await server();
+  const base = { sessionID: "source", request: "x", writer, reviewer, helpers };
+  const zero = await rpc.start({ ...base, rounds: 0 });
+  assert.deepEqual(zero, { ok: true, message: "Planning started in this session." });
+  assert.equal(fake.calls.prompt.length, 1);
+  assert.match(fake.calls.prompt[0].text, /rounds=0\nx$/);
 });
 
 it("reports a prompt that OpenCode refuses without raw error text", async () => {
@@ -101,7 +112,8 @@ it("asks the writer, reviewer and helpers model and effort, then the number of r
   await command.run("Add retry");
   assert.deepEqual(dialogs.map(({ title }) => title), ["Plan writer model", "Plan writer effort", "Plan reviewer model", "Plan reviewer effort", "Plan helpers model", "Plan helpers effort", "Review rounds"]);
   assert.equal(dialogs[1].current, 2);
-  assert.deepEqual(dialogs[6].options.map(({ value }) => value), [1, 2, 3, 4, 5]);
+  assert.deepEqual(dialogs[6].options.map(({ value }) => value), [0, 1, 2, 3, 4, 5]);
+  assert.equal(dialogs[6].options[0].title, "No review (0 rounds)");
   assert.equal(dialogs[6].current, 2);
   assert.deepEqual(calls, [{
     sessionID: "source", request: "Add retry", rounds: 3,

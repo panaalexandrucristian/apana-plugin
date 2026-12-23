@@ -631,7 +631,7 @@ describe("review-wave start: the launch", () => {
       assert.match(create.body.id, /^ses_[A-Za-z0-9]{20,}$/);
       assert.match(prompt.body.id, /^msg_[A-Za-z0-9]{20,}$/);
       assert.equal(prompt.path, `/api/session/${create.body.id}/prompt`);
-      assert.ok(prompt.body.text.startsWith(`You are a subagent spawned by another session.\nIndependent review pass: review the current plan.\nPlan run: ${w.planFolder}\n`));
+      assert.ok(prompt.body.text.startsWith(`You are a subagent spawned by another session.\nIndependent review pass: review the current plan.\nPlan run: ${w.planFolder}\nReview round: 1 of ${ledger.rounds} (max).\n`));
       briefs.push(prompt.body.text);
       const attempt = ledger.waves["1"].lenses[id].attempts[0];
       assert.deepEqual([attempt.sessionID, attempt.promptID, attempt.briefSha256, attempt.create, attempt.prompt], [create.body.id, prompt.body.id, sha256(prompt.body.text), "ok", "ok"]);
@@ -896,15 +896,17 @@ describe("review-wave start: authorization and order", () => {
     refusedWith(w, w.start([], { env: { APANA_WAVE_MAX_BRIEF_BYTES: "2000" } }), /longer than/);
   });
 
-  it("starts round 1 first: round 2 needs a committed round 1, and no round passes the configured count plus its confirmation", () => {
-    const w = waveWorkspace();
+  it("starts round 1 first: round 2 needs a committed round 1, and no round passes the configured maximum count", () => {
+    const w = waveWorkspace({ budget: { version: 1, approvals: [{ model: "stub/m#high", rounds: 2, maxAttempts: 32, maxCreatePosts: 32, maxPromptPosts: 32 }] } });
     refusedWith(w, w.start([], { round: 2 }), /round 1/);
-    assert.equal(w.start(["--rounds", "1"]).status, 0);
+    assert.equal(w.start(["--rounds", "0"]).status, 2);
+    assert.equal(w.start(["--rounds", "2"]).status, 0);
     const before = w.calls().length;
-    const second = w.start([], { round: 2 });
+    assert.match(w.calls()[1].body.text, /Review round: 1 of 2 \(max\)\.\n/);
+    const second = w.start(["--rounds", "2"], { round: 2 });
     assert.equal(second.status, 3);
     assert.match(second.stderr, /not committed/);
-    const third = w.start([], { round: 3 });
+    const third = w.start(["--rounds", "2"], { round: 3 });
     assert.equal(third.status, 3);
     assert.equal(w.calls().length, before, "no POST for a refused round");
   });
@@ -1583,7 +1585,7 @@ const withEdits = (...list) => ({ after: (entry) => finished(reportFor(entry.obl
 /** A wave that was started and collected: every lens has an accepted report, as `scripts` says. */
 function collectedWave(scripts = {}, options = {}) {
   const w = waveWorkspace({ plan: markedPlan(), ...options });
-  assert.equal(w.start().status, 0);
+  assert.equal(w.start(options.rounds ? ["--rounds", String(options.rounds)] : []).status, 0);
   const collected = collectOf(w, database(w, histories(w, scripts)));
   assert.equal(collected.status, options.collectStatus ?? 0, collected.stdout + collected.stderr);
   return w;
@@ -1787,7 +1789,7 @@ describe("review-wave apply: publication", () => {
   });
 
   it("marks the round committed in the ledger with its applied edits, so that the next round starts from them", () => {
-    const w = collectedWave(ONE_AND_TWO);
+    const w = collectedWave(ONE_AND_TWO, { rounds: 2, budget: { version: 1, approvals: [{ model: "stub/m#high", rounds: 2, maxAttempts: 32, maxCreatePosts: 32, maxPromptPosts: 32 }] } });
     assert.equal(w.ledger().waves["1"].committed, undefined, "nothing is committed before publication");
     assert.equal(decide(w, { preview: previewOf(w).digest, skip: [], select: [] }).status, 0);
     const wave = w.ledger().waves["1"];
@@ -1797,9 +1799,26 @@ describe("review-wave apply: publication", () => {
     const next = join(w.dir, "snapshot-2");
     mkdirSync(next);
     writeFileSync(join(next, "plan.md"), readFileSync(join(w.planFolder, "plan.md")));
-    const second = w.start(["--confirm-since", w.snapshot], { round: 2, snapshot: next });
+    const second = w.start(["--rounds", "2", "--confirm-since", w.snapshot], { round: 2, snapshot: next });
     assert.doesNotMatch(second.stderr, /not committed/);
     assert.equal(second.status, 0, second.stdout + second.stderr);
+    const beforeFlip = w.calls().length;
+    const flipToFull = w.start(["--rounds", "2"], { round: 2, snapshot: next });
+    assert.equal(flipToFull.status, 3);
+    assert.match(flipToFull.stderr, /confirmation round: pass --confirm-since/);
+    assert.equal(w.calls().length, beforeFlip, "no POST when retrying a confirmation round without --confirm-since");
+
+    const fullWave = collectedWave(ONE_AND_TWO, { rounds: 2, budget: { version: 1, approvals: [{ model: "stub/m#high", rounds: 2, maxAttempts: 32, maxCreatePosts: 32, maxPromptPosts: 32 }] } });
+    assert.equal(decide(fullWave, { preview: previewOf(fullWave).digest, skip: [], select: [] }).status, 0);
+    const nextFull = join(fullWave.dir, "snapshot-2");
+    mkdirSync(nextFull);
+    writeFileSync(join(nextFull, "plan.md"), readFileSync(join(fullWave.planFolder, "plan.md")));
+    assert.equal(fullWave.start(["--rounds", "2"], { round: 2, snapshot: nextFull }).status, 0);
+    const beforeConfirmFlip = fullWave.calls().length;
+    const flipToConfirm = fullWave.start(["--rounds", "2", "--confirm-since", fullWave.snapshot], { round: 2, snapshot: nextFull });
+    assert.equal(flipToConfirm.status, 3);
+    assert.match(flipToConfirm.stderr, /full round: omit --confirm-since/);
+    assert.equal(fullWave.calls().length, beforeConfirmFlip, "no POST when retrying a full round with --confirm-since");
   });
 
   it("does not publish twice, and refuses while another command holds the guard", () => {
@@ -1913,8 +1932,8 @@ const OPEN_QUESTION = { P1: { after: (entry) => finished(reportFor(entry.obligat
 const BLOCKED = { P1: { after: (entry) => finished(reportFor(entry.obligations, { verdicts: { "A:P1": "blocked" }, questions: "Which API does Phase 1 call?" })) } };
 /** A published round of a run with `rounds` configured rounds, of `plan` when one is given. */
 function publishedWave(scripts, rounds = 1, plan) {
-  const w = collectedWave(scripts, plan === undefined ? {} : { plan });
-  if (rounds !== 1) writeFileSync(ledgerPath(w), `${JSON.stringify({ ...w.ledger(), rounds }, null, 2)}\n`);
+  const budget = rounds === 1 ? undefined : { version: 1, approvals: [{ model: "stub/m#high", rounds, maxAttempts: 32, maxCreatePosts: 32, maxPromptPosts: 32 }] };
+  const w = collectedWave(scripts, { ...(plan === undefined ? {} : { plan }), ...(budget ? { rounds, budget } : {}) });
   assert.equal(decide(w, { preview: previewOf(w).digest, skip: [], select: [] }).status, 0);
   return w;
 }
@@ -1927,6 +1946,7 @@ describe("review-wave apply --finalize", () => {
       ["no edits, one round", {}, 1, EARLY_MARKER, "Stop early: no further rounds"],
       ["no edits, a second round still owed", {}, 2, EARLY_MARKER, "Stop early: no further rounds"],
       ["a refinement at the last configured round", REFINEMENT_ONLY, 1, LIMIT_MARKER, "Stop at the round limit: no further rounds"],
+      ["a blocker at the last configured round", ONE_AND_TWO, 1, LIMIT_MARKER, "Stop at the round limit: no further rounds"],
     ]) {
       const w = publishedWave(scripts, rounds);
       const generated = roundBytes(w);
@@ -1944,7 +1964,6 @@ describe("review-wave apply --finalize", () => {
 
   it("refuses a stop that the rules of a serial round do not allow, and writes nothing", () => {
     const cases = [
-      ["a blocker applied at the last configured round", () => publishedWave(ONE_AND_TWO, 1), /confirmation round 2/],
       ["edits applied while another round is owed", () => publishedWave(ONE_AND_TWO, 2), /round 2/],
       ["an open question of the owner, for the early stop", () => publishedWave(OPEN_QUESTION, 2), /question/],
       ["a blocked obligation", () => publishedWave(BLOCKED, 1), /blocked/],
@@ -2383,23 +2402,23 @@ describe("check-plan on a round with later edits", () => {
   });
 
   it("scopes the confirmation round to the whole plan after a later edit, and calls for one after a later [blocker] only", () => {
-    const blocker = publishedWave({}, 1);
+    const blocker = publishedWave({}, 2);
     assert.equal(laterOf(blocker, { ...LATER, edits: [{ ...LATER.edits[0], label: "blocker" }] }).status, 0);
-    assert.match(finalizeOf(blocker).stderr, /confirmation round 2/, "a [blocker] approved afterwards needs its confirmation round before the stop");
+    assert.match(finalizeOf(blocker).stderr, /round 2/, "a round with edits still owed cannot stop early");
     const next = join(blocker.dir, "snapshot-2");
     mkdirSync(next);
     writeFileSync(join(next, "plan.md"), readFileSync(join(blocker.planFolder, "plan.md")));
-    const second = blocker.start(["--confirm-since", blocker.snapshot], { round: 2, snapshot: next });
+    const second = blocker.start(["--rounds", "2", "--confirm-since", blocker.snapshot], { round: 2, snapshot: next });
     assert.equal(second.status, 0, second.stdout + second.stderr);
     const ids = Object.keys(blocker.ledger().waves["2"].lenses);
     assert.ok(ids.includes("P1") && ids.every((id) => !id.startsWith("K")), `the whole plan is confirmed: ${ids}`);
 
-    const refinement = publishedWave({}, 1);
+    const refinement = publishedWave({}, 2);
     assert.equal(laterOf(refinement, LATER).status, 0);
     const other = join(refinement.dir, "snapshot-2");
     mkdirSync(other);
     writeFileSync(join(other, "plan.md"), readFileSync(join(refinement.planFolder, "plan.md")));
-    const refused = refinement.start(["--confirm-since", refinement.snapshot], { round: 2, snapshot: other });
+    const refused = refinement.start(["--rounds", "2", "--confirm-since", refinement.snapshot], { round: 2, snapshot: other });
     assert.equal(refused.status, 3);
     assert.match(refused.stderr, /no confirmation round/);
   });
@@ -2831,9 +2850,9 @@ describe("review-wave start: after a rejected repair, a fresh child", () => {
   });
 
   it("(c) runs the same sequence in a confirmation round: its own accepted prompt binding, retained report and published edit, and no lens that was accepted is started again", () => {
-    const w = waveWorkspace({ plan: markedPlan() });
+    const w = waveWorkspace({ plan: markedPlan(), budget: { version: 1, approvals: [{ model: "stub/m#high", rounds: 2, maxAttempts: 32, maxCreatePosts: 32, maxPromptPosts: 32 }] } });
     const host = hostOf(w);
-    assert.equal(host.start().status, 0);
+    assert.equal(host.start(["--rounds", "2"]).status, 0);
     // a blocker outside the phases: the confirmation round covers the whole plan, with the lenses of the plan again
     const outside = edit("e1", "Request, verbatim: do it.", "Request, verbatim: do it twice.");
     host.store(histories(w, { O: withEdits(outside) }));
@@ -2845,7 +2864,7 @@ describe("review-wave start: after a rejected repair, a fresh child", () => {
     const next = join(w.dir, "snapshot-2");
     mkdirSync(next);
     writeFileSync(join(next, "plan.md"), readFileSync(join(w.planFolder, "plan.md")));
-    const second = host.start(["--confirm-since", w.snapshot], { round: 2, snapshot: next });
+    const second = host.start(["--rounds", "2", "--confirm-since", w.snapshot], { round: 2, snapshot: next });
     assert.equal(second.status, 0, said(second));
     assert.deepEqual(Object.keys(w.ledger().waves["2"].lenses), LENS_IDS, "the confirmation round has the lenses of the whole plan");
     host.store(histories(w, REJECTED_V, 2));
@@ -2856,7 +2875,7 @@ describe("review-wave start: after a rejected repair, a fresh child", () => {
 
     const lenses = w.ledger().waves["2"].lenses;
     const sent = w.calls().length;
-    const repair = host.start(["--only", "V", "--confirm-since", w.snapshot], { round: 2, snapshot: next });
+    const repair = host.start(["--rounds", "2", "--only", "V", "--confirm-since", w.snapshot], { round: 2, snapshot: next });
     assert.equal(repair.status, 0, said(repair));
     const added = w.calls().slice(sent);
     assert.deepEqual(added.map((call) => `${call.method} ${call.path}`), [`POST /api/session/${lenses.V.attempts[0].sessionID}/prompt`], "one prompt to the child of round 2, nothing else: the accepted lenses are not started again");
