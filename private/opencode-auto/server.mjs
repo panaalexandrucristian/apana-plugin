@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HANDOFF_TIMEOUT_MS, parseHandoff, runHandoffScript } from "../opencode/handoff.mjs";
 import { ceilingOf, windowOf } from "../opencode/window.mjs";
@@ -400,7 +400,11 @@ export function createAuto(ctx, options = {}) {
       const folder = mkdtempSync(join(root, `${digest}-`));
       const skillOptions = await skillsArgs(settings.skills, sessionID);
       if (stoppedWork()) return;
-      const result = await run(["--opencode", db, folder, "--session", sessionID, ...skillOptions], HANDOFF_TIMEOUT_MS);
+      const previousNote = info.metadata?.apana?.handoffNote;
+      const parent = typeof previousNote === "string" && isAbsolute(previousNote) && !previousNote.includes("\0") ? resolve(previousNote) : null;
+      const parentOptions = parent && basename(parent) === "HANDOFF.md" && dirname(dirname(parent)) === resolve(root)
+        ? ["--auto-parent", parent] : [];
+      const result = await run(["--opencode", db, folder, "--session", sessionID, "--auto-status", ...parentOptions, ...skillOptions], HANDOFF_TIMEOUT_MS);
       if (stoppedWork()) return;
       const note = result.code === 0 ? parseHandoff(result.stdout) : null;
       if (!note) throw new Error(`make_context.py exit ${result.code}: ${(result.stderr || result.stdout).slice(-300).trim()}`);
@@ -410,6 +414,7 @@ export function createAuto(ctx, options = {}) {
       const apana = { ...(fresh.metadata?.apana ?? {}) };
       delete apana.next;
       delete apana.goalHandoff;
+      apana.handoffNote = note.ready;
       const auto = { ...(apana.auto && typeof apana.auto === "object" ? apana.auto : {}), chain: settings.chain + 1 };
       const title = fresh.title ? `${fresh.title.replace(/ \([0-9]+\)$/, "")} (${auto.chain + 1})` : undefined;
       if (pausedGoal) {
@@ -441,7 +446,15 @@ export function createAuto(ctx, options = {}) {
         if (settings.cooldown > 0) share.cooldowns.set(made.id, { until: now() + settings.cooldown * 1000, seconds: settings.cooldown });
       };
       const titleLine = title ? `\n\nTitlul sesiunii noi: ${JSON.stringify(title)}` : "";
-      const text = note.prompt + continuation(total, busy) + titleLine;
+      const status = /^auto status: (.+)$/m.exec(result.stdout)?.[1];
+      let inline = "";
+      try {
+        const parsed = status === undefined ? null : JSON.parse(status);
+        if (typeof parsed === "string" && parsed) inline = "\n\n" + parsed;
+      } catch {
+        // A missing or unreadable status does not prevent the handoff.
+      }
+      const text = note.prompt + continuation(total, busy) + inline + titleLine;
       if (entry) {
         if (made.id !== entry.destinationID) throw new Error("OpenCode returned a different goal destination");
         await ctx.session.instructions.entry.put({

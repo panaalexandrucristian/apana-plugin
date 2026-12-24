@@ -952,10 +952,15 @@ FAKE_CLAUDE = """
             last["requestedModel"] = os.environ["FAKE_MODEL"]
         if os.environ.get("FAKE_EFFORT"):
             last["effort"] = os.environ["FAKE_EFFORT"]
-        open(t, "w").write(json.dumps(last) + "\\n")
+        status = os.environ.get("FAKE_REPORT")
+        with open(t, "w") as transcript:
+            if status:
+                transcript.write(json.dumps({"type": "user", "uuid": "11111111-1111-4111-8111-111111111111",
+                    "message": {"role": "user", "content": sys.argv[-1]}}) + "\\n")
+            transcript.write(json.dumps(last) + "\\n")
         payload = {"hook_event_name": os.environ.get("FAKE_EVENT", "Stop"), "session_id": sid, "transcript_path": t,
                    "cwd": os.environ.get("FAKE_CWD", os.getcwd()), "tool_response": {"stdout": "last-output"},
-                   "last_assistant_message": "last-reply"}
+                   "last_assistant_message": status.format(n=n) if status else "last-reply"}
         cmd = json.loads(rec["settings"])["hooks"]["Stop"][-1]["hooks"][0]["command"] if "settings" in rec else None
         if cmd:   # run the hook exactly as Claude Code would: the command string of the settings file, through a shell
             subprocess.run(cmd, shell=True, input=json.dumps(payload), text=True, env=os.environ)
@@ -1022,7 +1027,7 @@ FAKE_CLAUDE = """
         time.sleep(0.5)
         sys.exit(3)
     elif mode == "chain":
-        if n < 3 and os.environ.get("CLAUDE_AUTO_RUN"):
+        if n < (4 if os.environ.get("FAKE_REPORT") else 3) and os.environ.get("CLAUDE_AUTO_RUN"):
             fire("s%d" % n)
             time.sleep(60)
     """
@@ -1147,6 +1152,56 @@ class Wrapper(unittest.TestCase):
                 self.assertIn("[claude-auto]", r.stderr)
                 self.assertIn(handoff, r.stderr)
                 self.assertEqual([d for d in os.listdir(self.base) if d.startswith("run-")], [])
+
+    def test_chain_passes_the_last_three_unsaved_stop_reports_in_the_first_prompt(self):
+        helper = os.path.abspath(os.path.join(os.path.dirname(SCRIPT), "../../compact-handoff/scripts/make_context.py"))
+        if not os.path.isfile(helper):
+            self.skipTest("requires the compact-handoff helper from the checkout")
+        result = self.wrap("do the task", FAKE_MODE="chain", CLAUDE_AUTO_MAKE_CONTEXT=helper,
+                           FAKE_REPORT="Done: built {n}\nPending: review {n}\nNext step: verify {n}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertEqual(len(calls), 5, result.stderr)
+        first_prompt = calls[-1]["argv"][-1]
+        self.assertEqual(first_prompt.count("Sesiunea −"), 3)
+        for n in (3, 2, 1):
+            for status in ("built", "review", "verify"):
+                self.assertIn("%s %d" % (status, n), first_prompt)
+        self.assertNotIn("built 0", first_prompt)
+
+    def test_stop_keeps_the_parent_only_when_the_session_started_from_it(self):
+        m = load()
+        parent = os.path.join(self.tmp, "ședința veche", "HANDOFF.md")
+        start = m.new_session_prompt({"handoff": parent})
+        anchored = "Răspunde exact: ANCHOR_READY"
+        for first in (start, [{"type": "text", "text": start}], anchored, "fresh task"):
+            with self.subTest(first=type(first).__name__, fresh=first == "fresh task"):
+                run = tempfile.mkdtemp(dir=self.tmp)
+                path = transcript(os.path.join(run, "session.jsonl"), 200000)
+                with open(path) as f:
+                    records = f.readlines()
+                with open(path, "w") as f:
+                    f.write(json.dumps({"type": "user", "message": {"content": first}}) + "\n")
+                    if first == anchored:
+                        f.write(json.dumps({"type": "assistant", "message": {"content": "ANCHOR_READY"}}) + "\n")
+                        f.write(json.dumps({"type": "user", "message": {"content": start}}) + "\n")
+                    elif first == "fresh task":
+                        question = f"Citește {parent} și urmează instrucțiunile din el. Ce înseamnă această instrucțiune?"
+                        f.write(json.dumps({"type": "user", "message": {"content": question}}) + "\n")
+                    f.writelines(records[1:])
+                payload = {"hook_event_name": "Stop", "session_id": "s", "transcript_path": path,
+                           "last_assistant_message": "Done: work \ud83d"}
+                with mock.patch.dict(os.environ, self.env, clear=True), \
+                        mock.patch.dict(os.environ, CLAUDE_AUTO_RUN=run, CLAUDE_AUTO_PARENT_NOTE=parent, CLAUDE_AUTO_SKILLS="all"), \
+                        mock.patch.object(m.subprocess, "run", wraps=subprocess.run) as writer:
+                    m.handle(payload)
+                args = writer.call_args.args[0]
+                self.assertEqual("--auto-parent" in args, first != "fresh task")
+                if "--auto-parent" in args:
+                    self.assertEqual(args[args.index("--auto-parent") + 1], parent)
+                self.assertEqual(writer.call_args.kwargs["input"], "Done: work ?")
+                with open(os.path.join(run, "signal.json")) as f:
+                    self.assertTrue(os.path.isfile(json.load(f)["handoff"]))
 
     def test_what_the_subagents_left_in_the_run_folder_does_not_reach_the_next_session(self):
         r = self.wrap("do the task", FAKE_MODE="handoff_after_subagents")
@@ -1526,6 +1581,14 @@ class PendingFiles(unittest.TestCase):
         self.assertIn("toate cele 13 fișiere din /n/pending", many)
         self.assertIn("~151k tokeni", many)
 
+    def test_the_first_prompt_contains_the_writer_status(self):
+        status = "Sesiunea −1\n- Făcut: testele\n- Rămas: revizia\n- Reluare: aplică observațiile"
+        packet = "auto status: " + json.dumps(status) + "\n"
+        parsed = self.m.read_auto_status(packet)
+        prompt = self.m.new_session_prompt({"handoff": "/n/HANDOFF.md", "status": parsed})
+        self.assertIn(status, prompt)
+        self.assertEqual(self.m.read_auto_status("auto status: invalid"), "")
+
     def test_automatic_resume_preserves_the_users_response_format(self):
         for count in (0, 1, 12, 13):
             with self.subTest(pending=count):
@@ -1824,10 +1887,10 @@ class ReloadedSkills(unittest.TestCase):
         return calls, (open(log).read() if os.path.isfile(log) else ""), os.path.isfile(json.load(open(os.path.join(run, "signal.json")))["handoff"])
 
     def options(self, calls):
-        """The options after SESSION and OUT in the call that writes the handoff."""
+        """Only the skill options in the call that writes the handoff."""
         made = [c for c in calls if "--list-skills" not in c]
         self.assertEqual(len(made), 1)
-        return made[0][2:]
+        return made[0][2:made[0].index("--auto-status")]
 
     def test_no_skills_by_default_and_for_every_spelling_of_none(self):
         for want in (None, "", "   ", "none", "None", "NONE", " none "):

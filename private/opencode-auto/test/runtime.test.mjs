@@ -176,6 +176,7 @@ describe("opencode-auto on a real OpenCode 2.4.x", { skip: reason, timeout: 6000
       const request = rt.mainRequests().find((r) => textOfRole(r, "system").includes(`Titlul sesiunii noi: ${JSON.stringify(saved.title)}`));
       assert.ok(request);
       assert.match(textOfRole(request, "system"), /Citește .*\/HANDOFF\.md mai întâi/);
+      assert.match(textOfRole(request, "system"), /Starea raportată înainte de handoff/);
       assert.match(textOfRole(request, "user"), /Check &lt;proof&gt; &amp; keep the quotes\.\nRead the note/);
       assert.doesNotMatch(JSON.stringify(request.body), /apana-goal-handoff\.txt/);
     }
@@ -275,6 +276,7 @@ describe("opencode-auto on a real OpenCode 2.4.x", { skip: reason, timeout: 6000
       const [continuation, titleData] = sections;
       assert.match(continuation, /^Citește .*\/HANDOFF\.md mai întâi/);
       assert.match(continuation, /reia imediat lucrul/);
+      assert.equal((continuation.match(/^Sesiunea −/gm) ?? []).length, destination === second ? 1 : 2);
       assert.equal(saved.title, title);
       assert.equal(JSON.parse(titleData), saved.title);
     }

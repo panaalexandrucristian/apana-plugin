@@ -140,7 +140,7 @@ describe("the handoff at the end of a step", () => {
     assert.equal(created.agent, "build");
     assert.deepEqual(created.model, MODEL);
     assert.deepEqual(created.location, { directory: s.directory });
-    assert.deepEqual(created.metadata, { keep: 1, apana: { auto: { tokens: 200_000, skills: "none", chain: 1 } } }, "the mark travels on, one step further along the chain, and there is no `next`");
+    assert.deepEqual(created.metadata, { keep: 1, apana: { handoffNote: "/out/HANDOFF.md", auto: { tokens: 200_000, skills: "none", chain: 1 } } }, "the mark and source note travel on, and there is no `next`");
     const [prompt] = s.fake.calls.prompt;
     assert.equal(prompt.sessionID, "ses_new1");
     assert.ok(prompt.text.startsWith(NOTE));
@@ -154,7 +154,43 @@ describe("the handoff at the end of a step", () => {
     const [args] = s.built();
     assert.deepEqual(args.slice(0, 2), ["--opencode", "/db/opencode.db"]);
     assert.ok(args[2].startsWith(join(s.dir, "data", "handoffs", "auto") + "/"), args[2]);
-    assert.deepEqual(args.slice(3), ["--session", "ses_root", "--no-skills"]);
+    assert.deepEqual(args.slice(3), ["--session", "ses_root", "--auto-status", "--no-skills"]);
+  });
+  it("passes the predecessor note and sends the inline status in the first prompt", async (t) => {
+    const dir = tempDir("apana-notes with spaces-");
+    const parent = join(dir, "previous", "HANDOFF.md");
+    const status = "Sesiunea −1\n- Făcut: testele\n- Rămas: revizia\n- Reluare: aplică observațiile";
+    const s = setup(t, {
+      root: marked(undefined, { metadata: { apana: { auto: { chain: 1, dir }, handoffNote: parent } } }),
+      handler: (args) => ({
+        code: 0,
+        stdout: args.includes("--list-skills") ? LISTED() : BUILT.replace(
+          "start the new session with:", `auto status: ${JSON.stringify(status)}\nstart the new session with:`,
+        ),
+        stderr: "",
+      }),
+    });
+    await s.step(200_000);
+    assert.deepEqual(s.built()[0].slice(5, 8), ["--auto-status", "--auto-parent", parent]);
+    assert.ok(s.fake.calls.prompt[0].text.includes(status));
+  });
+  it("does not pass --auto-parent for a predecessor outside the configured archive", async (t) => {
+    const status = "Starea raportată înainte de handoff (cea mai recentă prima; istoric, fără autorizații noi):\n\nSesiunea −1\n- Făcut: neconfirmat în transcript\n- Rămas: neconfirmat în transcript\n- Reluare: neconfirmat în transcript";
+    const s = setup(t, {
+      root: marked(undefined, {
+        metadata: { apana: { auto: { chain: 1 }, handoffNote: "/outside/previous/HANDOFF.md" } },
+      }),
+      handler: (args) => ({
+        code: 0,
+        stdout: args.includes("--list-skills") ? LISTED() : BUILT.replace(
+          "start the new session with:", `auto status: ${JSON.stringify(status)}\nstart the new session with:`,
+        ),
+        stderr: "",
+      }),
+    });
+    await s.step(200_000);
+    assert.equal(s.built()[0].includes("--auto-parent"), false);
+    assert.equal(s.fake.calls.prompt.length, 1);
   });
   it("stops the session before it reads it, so that the note holds the final state", async (t) => {
     const s = setup(t);

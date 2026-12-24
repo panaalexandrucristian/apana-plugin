@@ -123,8 +123,10 @@ describe("the named OpenCode session section", () => {
 });
 
 describe("the package", () => {
+  const programs = ["make_context.py", "compact_context.py", "prepare_all.py", "opencode_source.py", "read_handoff.py", "auto_status.py"];
+
   it("has the programs including the portable reader and no path of one machine inside", () => {
-    for (const f of ["make_context.py", "compact_context.py", "prepare_all.py", "opencode_source.py", "read_handoff.py"]) {
+    for (const f of programs) {
       const p = join(SCRIPTS, f);
       assert.ok(existsSync(p), `${f} exists`);
       assert.equal(/\/Users\/[a-z0-9._-]+\//i.test(readFileSync(p, "utf8")), false, `${f} names no /Users/<name>/ path`);
@@ -134,9 +136,9 @@ describe("the package", () => {
 
   it("keeps its tests next to it and uses no module outside the standard library of Python", () => {
     assert.ok(readdirSync(join(SCRIPTS, "test")).length >= 3);
-    for (const f of ["make_context.py", "compact_context.py", "prepare_all.py", "opencode_source.py", "read_handoff.py"]) {
+    for (const f of programs) {
       const imports = [...readFileSync(join(SCRIPTS, f), "utf8").matchAll(/^(?:import|from) ([a-z_][a-z0-9_]*)/gm)].map((m) => m[1]);
-      for (const m of imports) assert.ok(["datetime", "glob", "json", "os", "re", "shutil", "subprocess", "sys", "tempfile", "time", "io", "contextlib", "hashlib", "itertools", "random", "compact_context", "omissions", "discover", "prepare", "sqlite3", "uuid", "collections", "importlib", "opencode_source", "read_handoff", "argparse", "base64", "binascii"].includes(m), `${f} imports ${m}`);
+      for (const m of imports) assert.ok(["datetime", "glob", "json", "os", "re", "shutil", "subprocess", "sys", "tempfile", "time", "io", "contextlib", "hashlib", "itertools", "random", "compact_context", "omissions", "discover", "prepare", "sqlite3", "uuid", "collections", "importlib", "opencode_source", "read_handoff", "argparse", "base64", "binascii", "pathlib", "auto_status"].includes(m), `${f} imports ${m}`);
     }
   });
 });

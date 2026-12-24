@@ -11,6 +11,10 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.58.0` for inline progress in the first prompt after an automatic handoff, for `claude-auto` and `opencode-auto` (see «claude-auto» and «opencode-auto»).
+
+*Measured on 2026-12-24 on the release tree:* `npm test` passed 1,973 of 1,974 tests (n=1 run, 0 failed, 1 skipped). `npm run test:claude-auto` passed 175 tests (calculated from n=118 + n=15 + n=42 tests); `npm run test:opencode-auto` passed 210 tests (calculated from n=156 + n=54 tests). The opt-in `opencode-auto` suite on a real OpenCode passed all 13 tests (n=1 run with a stand-in provider).
+
 `0.57.0` for `make-plan`: `rounds` is now a maximum (`0` to `5`, no extra round past `rounds`, `0` skips review completely), reviewer briefs state `Review round: <n> of <max> (max).`, and the skill includes `## Certain decisions` (see «Make plan»).
 
 *Measured on 2026-12-23 on the release tree:* `npm test` passed 1,967 of 1,968 tests (n=1 run, 0 failed, 1 skipped). `npm run test:claude-auto` passed all 172 tests (n=115 + n=15 + n=42, 0 failed).
@@ -474,6 +478,8 @@ That the limit comes from the model's window on a real server, not from the 200,
 
 ## claude-auto
 
+**Inline progress after an automatic handoff (`0.58.0`).** The first prompt shows what is done, what remains, and where to resume for up to the last three sessions (owner's limit). Older history stays in the handoff archive. The shared writer extracts the latest recognized checkpoint from assistant text and marks missing fields `neconfirmat în transcript`. The native launcher can also pass the Stop reply before it is saved to the transcript; native and managed launches both carry the summary into the new session.
+
 **A request that called the advisor no longer counts its context twice (`0.13.1`).** `last_usage()` summed the three input fields at the top of the last request's `usage`. When the model calls the advisor, one request sends the context once per `message` iteration (`message > advisor_message > message`), and the top-level fields are the sum of those sends. So a session at about 100k looked like about 200k and was handed off. The hook now takes the last `message` iteration when there is one; otherwise it takes the top-level fields, as before. Managed mode uses the same `context_tokens()`.
 - Variants in the real transcripts (this laptop, every transcript modified since 2026-11-01: 295 files, 16,984 main-thread assistant records with `usage`; measured 2026-11-09): `message` alone 15,415; `message > advisor_message > message` 223; empty `iterations` 1,284; no `iterations` key 62. In all 15,638 records with iterations, the top-level fields equal the sum of the `message` iterations. Summed, 180 of the 223 advisor records reach 185,000, the `PreToolUse` trigger of the default threshold and margin, while the context sent was 93k-159k (median 111k), in 35 sessions (calculated from those records). Example, session `ed05491f`: 95,988 tokens, then 196,799 counted for a request that sent 99,048.
 - Effect: 48 sessions started from a handoff note since 2026-11-08 (measured on 2026-11-09). 32 first reached 185,000 on an advisor record, 8 on their real context, and 8 never reached it. All 22 that reached it within 6 minutes did so on an advisor record (calculated from the transcripts with the default trigger; wrappers started before an update may run an older threshold). The loop: a new session reads its note and reaches about 100k, calls the advisor, and is handed off.
@@ -806,6 +812,10 @@ The shared skill verifies a pinned Harness² installation, runs the local creden
 **Distribution.** The installed plugin runs from `~/.claude/plugins/cache/apana-private/apana/<version>/`: a session gets this skill only after an owner-requested release and `claude plugin update apana@apana-private`, and OpenCode reads it when it is set up again, so it needs a restart. A checkout can be exercised on its own. Nothing in this release was committed, pushed, tagged or released by the work that wrote it.
 
 ## opencode-auto
+
+**Inline progress after an automatic handoff (`0.58.0`).** OpenCode uses the same checkpoint writer as `claude-auto`. It includes the summary in the new session's first prompt, including when an active goal is carried forward, and preserves the older notes in the archive.
+
+*Measured on 2026-12-24:* a real OpenCode `2.6.7` process with a stand-in provider and a symlinked archive root completed four consecutive handoffs (n=1 chain). The final prompt showed three checkpoints, and the oldest note remained accessible in the archive. In a separate comparison (n=30 archived OpenCode handoffs), none of the summaries changed after expanding the recognized checkpoint formats; 84 of 90 fields were still unconfirmed on that sample.
 
 **`opencode-auto` (`0.16.0`).** The OpenCode counterpart of `claude-auto`: you start `opencode-auto` instead of `opencode`, and a session you opened in that window is handed off to a new one before its context fills up, in the same terminal window. Owner decisions (2026-11-18/19): a native plugin, not a port of the wrapper; only sessions started with `opencode-auto` are affected; the threshold is the smaller of 200000 and OpenCode's own compaction ceiling minus 15000; the plugin is a folder of its own, `opencode-auto/`, apart from the apana plugin (so installing it adds no skills, commands or modes, and `plugin.test.mjs`, which pins the apana plugin's registration order, is untouched); the folder comes from the marketplace clone, not from a plugin cache copy (which is replaced on every update); the two skills `install-opencode-auto` and `uninstall-opencode-auto` run in OpenCode and in Claude Code. The plan went through `review-plan` three times before any code was written.
 

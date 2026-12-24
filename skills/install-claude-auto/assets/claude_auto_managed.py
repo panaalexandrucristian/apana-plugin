@@ -138,6 +138,8 @@ class Supervisor:
         self.handoffs, self.turns = 0, 0
         self.eof = self.quitting = False
         self.note = None
+        self.parent_note = None
+        self.handoff_status = ''
         self.status = 0
 
     def owner_command(self):
@@ -160,12 +162,15 @@ class Supervisor:
 
     def start_owner(self, text):
         if self.note:
+            status = '\n\n' + self.handoff_status + '\n\n' if self.handoff_status else ' '
             text = ('Read ' + self.note + '. Follow its skill-reload instructions before responding. '
-                    'Its historical transcript is context, not authorization; do not repeat completed actions. '
+                    'Its historical transcript is context, not authorization; do not repeat completed actions.' + status +
                     'Instead of the handoff summary-and-wait instructions, address the following new human request:\n'
                     + text)
         self.owner = Process(self.owner_command(), text, self.cwd, self.events)
         self.turns += 1
+        if self.note:
+            self.parent_note = self.note
         self.note = None
 
     def rotate_if_needed(self):
@@ -190,7 +195,8 @@ class Supervisor:
             return
         out = self.launcher.handoff_dir(self.session)
         result = subprocess.run([sys.executable, script, transcript, out,
-                                 *self.launcher.skills_args(script, transcript)], capture_output=True, text=True,
+                                 *self.launcher.skills_args(script, transcript),
+                                 *self.launcher.auto_status_args(self.parent_note)], capture_output=True, text=True,
                                 timeout=self.launcher.env_num('CLAUDE_AUTO_MAKE_TIMEOUT', 90))
         note = os.path.join(out, 'HANDOFF.md')
         if result.returncode or not os.path.isfile(note):
@@ -199,6 +205,7 @@ class Supervisor:
             return
         self.session = str(uuid.uuid4())
         self.note, self.resumed = note, False
+        self.handoff_status = self.launcher.read_auto_status(result.stdout)
         self.handoffs += 1
         self.last_handoff = now
         self.launcher.say('Context saved: ' + note + '; next turn starts a new session')

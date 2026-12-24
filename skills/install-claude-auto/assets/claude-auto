@@ -486,6 +486,50 @@ def write_signal(run, data):
     os.replace(tmp, os.path.join(run, "signal.json"))      # atomic: the wrapper never reads half a file
 
 
+def auto_parent_of(transcript):
+    parent = os.environ.get("CLAUDE_AUTO_PARENT_NOTE")
+    if not parent:
+        return None
+    # A fork contains its anchor history before the generated handoff prompt.
+    try:
+        with open(transcript, encoding="utf-8", errors="replace") as records:
+            for line in records:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if record.get("type") != "user" or record.get("isMeta") or record.get("isSidechain") or record.get("isCompactSummary"):
+                    continue
+                content = (record.get("message") or {}).get("content")
+                if isinstance(content, str):
+                    texts = [content]
+                elif isinstance(content, list):
+                    texts = [block.get("text", "") for block in content if block.get("type") == "text"]
+                else:
+                    continue
+                if any(text.startswith(f"Citește {parent} și urmează instrucțiunile din el. "
+                                       "Sesiunea precedentă a fost oprită automat la ~") for text in texts):
+                    return parent
+    except OSError:
+        pass
+    return None
+
+
+def auto_status_args(parent):
+    return ["--auto-status"] + (["--auto-parent", parent] if parent else [])
+
+
+def read_auto_status(stdout):
+    for line in stdout.split("\n"):
+        if line.startswith("auto status: "):
+            try:
+                status = json.loads(line[len("auto status: "):])
+                return status if isinstance(status, str) else ""
+            except ValueError:
+                break
+    return ""
+
+
 def handle(d):
     run = os.environ.get("CLAUDE_AUTO_RUN")
     event, sid, transcript = d.get("hook_event_name"), d.get("session_id") or "", d.get("transcript_path") or ""
@@ -546,9 +590,14 @@ def handle(d):
         save_pending(run, d)             # another hook is writing the handoff right now; this event is not in its copy
         return None
     out = handoff_dir(sid)
+    reply = d.get("last_assistant_message") if event == "Stop" else None
+    reply = reply.encode("utf-8", errors="replace").decode("utf-8") if isinstance(reply, str) and reply else None
     try:
-        r = subprocess.run([sys.executable, script, transcript, out, *skills_args(script, transcript)],
-                           capture_output=True, text=True, timeout=env_num("CLAUDE_AUTO_MAKE_TIMEOUT", 90))
+        r = subprocess.run([sys.executable, script, transcript, out, *skills_args(script, transcript),
+                            *auto_status_args(auto_parent_of(transcript)),
+                            *(["--auto-reply-stdin"] if reply else [])],
+                           input=reply, capture_output=True, text=True,
+                           timeout=env_num("CLAUDE_AUTO_MAKE_TIMEOUT", 90))
     except (subprocess.TimeoutExpired, OSError) as e:
         log("make_context.py failed: %s" % e)
         shutil.rmtree(out, ignore_errors=True)
@@ -564,6 +613,7 @@ def handle(d):
     if event == "PostToolUse" and not saved:
         log("PostToolUse payload has no tool_response (keys: %s); the last tool result will be missing" % sorted(d))
     write_signal(run, {"event": event, "session_id": sid, "tokens": tokens, "handoff": handoff, "cwd": d.get("cwd"),
+                       "status": read_auto_status(r.stdout),
                        **session_flags(transcript)})
     open(done_file(run, sid), "w").close()
     open(os.path.join(run, "last-handoff"), "w").close()
@@ -626,7 +676,8 @@ def new_session_prompt(sig):
                "cu ListAgents) și relansează-i numai dacă lucrul lor nu e terminat și nu i-am oprit eu. Nu aștepta o notificare "
                "de la ei."
                % ", ".join(sig["agents"]) if sig.get("agents") else "")
-            + " Aceasta este continuarea aceleiași sarcini, nu o cerere de rezumat al transferului. "
+            + ("\n\n" + sig["status"] + "\n\n" if sig.get("status") else " ")
+            + "Aceasta este continuarea aceleiași sarcini, nu o cerere de rezumat al transferului. "
               "Păstrează cerințele utilizatorului pentru răspunsul final, inclusiv formatul exact. "
               "Dacă utilizatorul a cerut doar un anumit text, răspunsul final conține numai acel text, "
               "fără rezumat, explicații sau raport suplimentar despre transfer.")
@@ -964,7 +1015,7 @@ def wrapper(args):
         # The warm-up session would start a new one and drop the flags that pick the user's; then the first run is as typed.
         bootstrap = not bool(anchor) and os.environ.get("CLAUDE_AUTO_BOOTSTRAP", "1") != "0" and not selects_session(first_args)
         work_prompt = initial_prompt(first_args)
-        handoffs, cwd = 0, None
+        handoffs, cwd, parent_note = 0, None, None
         argv = next_args + ["--", "Răspunde exact: ANCHOR_READY"] if bootstrap else first_args
         while True:
             if Child.stop:
@@ -973,8 +1024,11 @@ def wrapper(args):
             env = dict(os.environ)
             env.pop("CLAUDE_AUTO_RUN", None)
             env.pop("CLAUDE_AUTO_BOOTSTRAP", None)
+            env.pop("CLAUDE_AUTO_PARENT_NOTE", None)
             if hooked:
                 env["CLAUDE_AUTO_RUN"] = run
+                if parent_note:
+                    env["CLAUDE_AUTO_PARENT_NOTE"] = parent_note
             if bootstrap:
                 env["CLAUDE_AUTO_BOOTSTRAP"] = "1"
             use = (settings if handoffs == 0 else settings_next) if hooked else plain
@@ -996,6 +1050,7 @@ def wrapper(args):
             if os.path.exists(os.path.join(run, "deferred")):
                 os.remove(os.path.join(run, "deferred"))
             sig["pending"] = collect_pending(run, sig)
+            parent_note = sig["handoff"]
             handoffs += 1
             if bootstrap:
                 bootstrap = False                  # the warm-up ended in a handoff, not an anchor: the next session must not become one

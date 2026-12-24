@@ -46,6 +46,7 @@ sys.path.insert(0, HERE)
 import compact_context as cc
 import opencode_source as oc
 import read_handoff as rh
+import auto_status
 DURABLE = os.path.expanduser("~/.claude/handoffs")
 INTRO = """# Handoff: continuarea unei sesiuni
 
@@ -130,6 +131,7 @@ def build_intro(cut, sid, ts, src, kept, parents, lines=0, chunks=((1, 1),), ski
 
 
 HANDOFF_PATH = re.compile(r"/handoff-[0-9a-f]{8}-\d{8}-[^/\s\"]+(?:\.md|/HANDOFF\.md)$")
+OPENCODE_HANDOFF_PATH = re.compile(HANDOFF_PATH.pattern + r"|/[0-9a-f]{64}-[^/\s\"]+/HANDOFF\.md$")
 
 
 def find_parents(sess, first_calls=4):
@@ -270,14 +272,36 @@ def relativize_intro(md_path, orig_dir, orig_file=None):
     return rewrite(md_path, orig_dir, orig_file)
 
 
-def copy_parents(parents, dest):
+def copy_parents(parents, dest, recent=None):
     """Preserve the complete parent graph in flat, collision-safe storage.
 
     Returns [(original, copied, exists)]. Existing output is reused only after
     a complete byte comparison; partial or unrelated output is never replaced.
     """
     from parent_copy import copy_parents as preserve
-    return preserve(parents, dest)
+    return preserve(parents, dest, recent)
+
+
+def preserve_parents(found, dest, auto_parent, recent):
+    if auto_parent:
+        found = [auto_parent, *(path for path in found if path != auto_parent)]
+    if recent is None or not found:
+        return copy_parents(found, dest, recent)
+    # Resolve the archive root only; parent_copy still checks every entry inside it.
+    root = os.path.dirname(os.path.dirname(dest))
+    physical_root = os.path.realpath(root)
+    if root == physical_root:
+        return copy_parents(found, dest, recent)
+    sources = []
+    for path in found:
+        prefix, folder = os.path.split(os.path.dirname(path))
+        if prefix == root:
+            path = os.path.join(physical_root, folder, os.path.basename(path))
+        sources.append(path)
+    physical_dest = os.path.join(physical_root, os.path.relpath(dest, root))
+    copies = copy_parents(list(dict.fromkeys(sources)), physical_dest, recent)
+    return [(fp, os.path.join(dest, os.path.relpath(cp, physical_dest)) if ok else cp, ok)
+            for fp, cp, ok in copies]
 
 
 def copy_flat(fp, dest):
@@ -418,7 +442,7 @@ def opencode_prompt(final, first_limit):
     return "Citește %s mai întâi cu unealta read/Read, offset=1, limit=%d; apoi urmează instrucțiunile din el." % (final, first_limit)
 
 
-def build_opencode(db, session, rest, skills_opt=None, list_sk=False):
+def build_opencode(db, session, rest, skills_opt=None, list_sk=False, auto=False, auto_parent=None):
     """The folder for ONE OpenCode session: `rest` = the arguments after the database (an optional OUT folder, --keep, --no-readonly, --keep-work). Same steps as for a Claude transcript, with the rows rendered by
     opencode_source.py as the prepared text; the printed original is the sum of length(data) of the session's rows."""
     for bad in ("--cut", "--with-subagents"):
@@ -450,7 +474,9 @@ def build_opencode(db, session, rest, skills_opt=None, list_sk=False):
     if keep or (kept and o_abs is None): os.makedirs(DURABLE, exist_ok=True)
     folder = o_abs if o_abs else tempfile.mkdtemp(prefix=prefix, dir=base_dir)
     os.makedirs(folder, exist_ok=True); final = os.path.join(folder, "HANDOFF.md")
-    copies = copy_parents(oc.find_parents(R.first_calls, HANDOFF_PATH), os.path.join(folder, "parents"))
+    recent = [] if auto else None
+    pattern = OPENCODE_HANDOFF_PATH if auto else HANDOFF_PATH
+    copies = preserve_parents(oc.find_parents(R.first_calls, pattern), os.path.join(folder, "parents"), auto_parent, recent)
     for fp, cp, ok in copies: print("parent handoff:", fp, "->", cp if ok else "MISSING (not copied)")
     if reloads: print("skills to reload: %s | %d characters of skill text (--no-skills leaves them out)" % (", ".join(n for n, _ in reloads), sum(c for _, c in reloads)))
     work = tempfile.mkdtemp(prefix="make_context_")
@@ -502,6 +528,7 @@ def build_opencode(db, session, rest, skills_opt=None, list_sk=False):
         print("reading plan: %d chunks of at most %d UTF-8 bytes of visible text (%d lines); recover clamped lines with read_handoff.py" % (len(chunks), rh.READ_BUDGET, lines))
         print("location: %s" % ("durable (~/.claude/handoffs or the folder you gave)" if kept else "temporary (/tmp)"))
         print("ready:", final)
+        if auto: auto_status.print_status([r.text for r in R.recs], recent, final)
         print("start the new session with:\n  opencode --prompt " + shlex.quote(opencode_prompt(final, chunks[0][1])))
     finally:
         if keep_work: print("work files kept in", work)
@@ -530,7 +557,11 @@ def main():
     if a == ["--marker"]: print("handoff-marker-%d-%s" % (int(time.time()), os.urandom(6).hex())); return
     oc_db = take_option(a, "--opencode-db"); session = take_option(a, "--session"); limit = take_option(a, "--limit"); match = take_option(a, "--match"); no_oc = "--no-opencode" in a
     skills_opt = take_option(a, "--skills"); list_sk = "--list-skills" in a
-    a = [x for x in a if x not in ("--no-opencode", "--list-skills")]
+    auto_parent = take_option(a, "--auto-parent"); auto = "--auto-status" in a
+    auto_reply = "--auto-reply-stdin" in a
+    if auto_parent and (not auto or not os.path.isabs(auto_parent) or os.path.basename(auto_parent) != "HANDOFF.md"):
+        sys.exit("--auto-parent requires --auto-status and an absolute HANDOFF.md path")
+    a = [x for x in a if x not in ("--no-opencode", "--list-skills", "--auto-status", "--auto-reply-stdin")]
     if oc_db is not None: oc_db = os.path.expanduser(oc_db)
     if skills_opt is not None and (list_sk or "--no-skills" in a): sys.exit("--skills cannot be combined with --list-skills or --no-skills")
     if "--list-opencode" in a:
@@ -540,7 +571,7 @@ def main():
     if session is not None and a[:1] != ["--opencode"]: sys.exit("--session works only with --opencode DB")
     if a[:1] == ["--opencode"]:
         if len(a) < 2 or a[1].startswith("--"): print(__doc__); sys.exit(2)
-        return build_opencode(os.path.expanduser(a[1]), session, a[2:], skills_opt, list_sk)
+        return build_opencode(os.path.expanduser(a[1]), session, a[2:], skills_opt, list_sk, auto, auto_parent)
     if len(a) >= 2 and a[0] == "--current":
         db = oc_db or oc.default_db()
         try: hits, sessions = find_current_all(a[1], db=db, use_opencode=not no_oc)
@@ -550,7 +581,7 @@ def main():
             sys.exit("--current: %d sessions contain the marker %r (%d Claude Code transcripts, %d OpenCode sessions; need exactly 1); give the session id instead" % (len(hits) + len(sessions), a[1], len(hits), len(sessions)))
         if sessions:
             print("current session:", sessions[0])
-            return build_opencode(db, sessions[0], a[2:], skills_opt, list_sk)
+            return build_opencode(db, sessions[0], a[2:], skills_opt, list_sk, auto, auto_parent)
         print("current session:", os.path.basename(hits[0])[:-6]); a = [hits[0]] + a[2:]
     if not a or a[0].startswith("--"): print(__doc__); sys.exit(2)
     sess = a[0]; keep_work = "--keep-work" in a; cut = "--cut" in a
@@ -581,7 +612,8 @@ def main():
         os.makedirs(folder, exist_ok=True); final = os.path.join(folder, "HANDOFF.md"); base = folder
     parents = find_parents(sess)
     pdest = (os.path.join(base, os.path.splitext(os.path.basename(final))[0] + "-parents") if cut else os.path.join(folder, "parents"))
-    copies = copy_parents(parents, pdest)
+    recent = [] if auto else None
+    copies = preserve_parents(parents, pdest, auto_parent, recent)
     for fp, cp, ok in copies: print("parent handoff:", fp, "->", cp if ok else "MISSING (not copied)")
     goal = None if "--no-goal" in a else goal_of(sess)
     if goal: print("active goal: %s | unmet checks: %d%s | set %s" % (goal_oneline(goal["condition"], 100), goal["checks"], " | paused" if goal["paused"] else "", goal["since"][:16].replace("T", " ") + " UTC" if goal["since"] else "?"))
@@ -624,6 +656,12 @@ def main():
         print("reading plan: %d chunks of at most %d characters (%d lines)" % (len(chunks), READ_BUDGET, lines))
         print("location: %s" % ("durable (~/.claude/handoffs or the folder you gave)" if kept else "temporary (/tmp)"))
         print("ready:", final)
+        if auto:
+            records = cc.split_records(chunk_text)[1]
+            if auto_reply:
+                # The Stop hook can see the final reply before Claude persists it.
+                records.append("[last assistant] " + oc.sanitize(sys.stdin.read()))
+            auto_status.print_status(records, recent, None if cut else final)
         plain = 'claude "Citește %s și urmează instrucțiunile din el."' % final; gcmd = goal_start_command(goal, final) if goal else None
         if gcmd: print("start the new session without the goal:\n  %s\nstart the new session WITH the goal (the last line printed):\n  %s" % (plain, gcmd))
         else:

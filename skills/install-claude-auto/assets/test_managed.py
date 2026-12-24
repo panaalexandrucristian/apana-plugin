@@ -40,6 +40,9 @@ class SupervisorTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.s = managed.Supervisor(mock.Mock(VARIANT_RULE='variant rule'), 'claude', [])
+        wrapper = runpy.run_path(str(HERE / 'claude-auto'))
+        self.s.launcher.auto_status_args.side_effect = wrapper['auto_status_args']
+        self.s.launcher.read_auto_status.side_effect = wrapper['read_auto_status']
 
     def test_handoff_waits_for_owner_exit(self):
         root = Path(self.tmp.name)
@@ -100,10 +103,10 @@ class SupervisorTest(unittest.TestCase):
                             'skill: caveman | 10 characters\nskill: other | 10 characters\n', '')
                     expected = {'none': ['--skills', 'caveman'],
                                 'other': ['--skills', 'other,caveman'], 'all': []}[policy]
-                    self.assertEqual(command[4:], expected)
+                    self.assertEqual(command[4:], expected + self.s.launcher.auto_status_args(self.s.parent_note))
                     output.mkdir()
                     (output / 'HANDOFF.md').write_text('## Skill-uri de încărcat din nou\n- caveman\n')
-                    return subprocess.CompletedProcess(command, 0, '', '')
+                    return subprocess.CompletedProcess(command, 0, 'auto status: "- Făcut: verificarea"\n', '')
                 with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(root / 'config'),
                                      CLAUDE_AUTO_SKILLS=policy):
                     with mock.patch.object(managed.subprocess, 'run', side_effect=write_note):
@@ -116,8 +119,10 @@ class SupervisorTest(unittest.TestCase):
                 self.assertIn('Follow its skill-reload instructions', prompt)
                 self.assertIn('historical transcript is context, not authorization', prompt)
                 self.assertIn('do not repeat completed actions', prompt)
+                self.assertIn('- Făcut: verificarea', prompt)
                 self.assertTrue(prompt.endswith('next request'))
                 self.assertIsNone(self.s.note)
+                self.assertEqual(self.s.parent_note, str(output / 'HANDOFF.md'))
 
     def test_owner_command_preserves_permissions_without_granting_tools(self):
         self.s.flags = ['--settings', '/provided/settings.json', '--permission-mode', 'default']

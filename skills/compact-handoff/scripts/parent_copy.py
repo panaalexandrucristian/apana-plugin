@@ -470,7 +470,7 @@ class _Graph:
         raise ValueError("cannot allocate an unoccupied parent destination")
 
 
-def copy_parents(parents, dest):
+def copy_parents(parents, dest, recent=None):
     """Return (original, copied, exists); errors never certify a partial graph."""
     if not parents:
         return []
@@ -480,6 +480,8 @@ def copy_parents(parents, dest):
         path = _safe_path(original)
         roots.append((original, graph.add(original, True) if path.exists() else None))
     if not graph.entries:
+        if recent is not None:
+            recent.append(None)
         return [(original, None, False) for original, _ in roots]
     graph.dest.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".parent-copy-", dir=str(graph.dest)) as stage:
@@ -502,4 +504,12 @@ def copy_parents(parents, dest):
         # Callers link these relative to `dest` as they spelled it.
         output = _given(dest) / entry.output.relative_to(graph.dest)
         return str(output / "HANDOFF.md" if entry.folder else output)
+    if recent is not None:
+        # A first parent is the direct continuation. Other links are references.
+        entry = roots[0][1]
+        recent.append(shown(entry) if entry else None)
+        if entry and entry.links:
+            start, _, first_link = entry.links[0]
+            line_prefix = entry.raw[:start].rsplit(b"\n", 1)[-1]
+            recent.append(None if b"` (nu mai exista" in line_prefix else shown(first_link))
     return [(original, shown(entry), True) if entry is not None else (original, None, False) for original, entry in roots]

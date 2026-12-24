@@ -36,7 +36,7 @@ function transcript(sessionId, firstCalls = [], extra = []) {
 }
 const write = (path, records) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, records.map((r) => JSON.stringify(r)).join("\n") + "\n"); return path; };
 const xdg = join(home, ".local", "share");   // the OpenCode database of the tests lives here; XDG_DATA_HOME is set, so the real one is never opened
-const py = (args, env = {}) => spawnSync("python3", ["-B", join(SCRIPTS, "make_context.py"), ...args], { encoding: "utf8", timeout: 180_000, env: { ...process.env, XDG_DATA_HOME: xdg, ...env, PYTHONDONTWRITEBYTECODE: "1" } });
+const py = (args, env = {}, input) => spawnSync("python3", ["-B", join(SCRIPTS, "make_context.py"), ...args], { input, encoding: "utf8", timeout: 180_000, env: { ...process.env, XDG_DATA_HOME: xdg, ...env, PYTHONDONTWRITEBYTECODE: "1" } });
 const ocSid = "ses_0123456789abcdefAAAAAA";
 // a database of OpenCode's shape with one synthetic session (every message type and content kind), made by the program's own test helper
 const ocDb = (path, sessions) => { mkdirSync(dirname(path), { recursive: true }); const r = spawnSync("python3", ["-B", "-c", "import json,sys; sys.path.insert(0, sys.argv[1]); import opencode_source as oc; oc.make_db(sys.argv[2], {k: (oc.synthetic_rows() if v is None else [tuple(x) for x in v]) for k, v in json.loads(sys.argv[3]).items()}, legacy=None)", SCRIPTS, path, JSON.stringify(sessions)], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return path; };
@@ -44,6 +44,139 @@ const intro = (text) => text.slice(0, text.indexOf("\n---\n"));
 
 before(() => mkdirSync(home, { recursive: true }));
 after(() => rmSync(root, { recursive: true, force: true }));
+
+it("automatic status keeps completed and pending text in their own sections", () => {
+  const cases = [
+    ["1. **Terminat:** a\n2. **Așteaptă decizia ta:** b\n3. **Lucram la:** c\n4. **Fără acordul tău:** d", "a", "b; c; d"],
+    ["1. **Terminat:**\n   - a\n2. **Fără aprobare:**\n   - b\n3. **Ultima dată lucram la:** c", "a", "c"],
+    ["## Făcut\n- a\n\n**Nu am făcut**\n- b", "a", "b"],
+    ["## Făcut\n- a\n- **Fără acordul tău:** release\n- **Nefăcut** — migrarea", "a", "release; migrarea"],
+    ["Am terminat:\n- a\n\nMai rămâne de făcut:\n- b", "a", "b"],
+    ["Ce am făcut:\n- a\n\nMai rămâne revizia.\nUrmătorul pas este push.", "a", "Mai rămâne revizia.", "Următorul pas este push."],
+    ["**Ce s-a făcut**\n- a\n**Ce nu s-a făcut**\n- b", "a", "b"],
+    ["**Am terminat:**\n- a\n**Mai rămâne:**\n- b", "a", "b"],
+    ["Am terminat:\n- a\nRiscuri:\n- b", "a", null],
+    ["- Făcut:\n- a\n- b", "a; b", null],
+    ["## Făcut\n- a\n\n**De făcut acum:** b", "a", "b"],
+    ["## Făcut\n- a\n\n**Fără aprobare:** b", "a", null],
+    ["1. **Terminat**\n- a\n2. **Fără aprobare**\n- b", "a", null],
+    ["1. Făcut:\n2. a\n3. b", "a; b", null],
+    ["## Făcut\n**Parser:** reparat\n**UI:** gata", "**Parser:** reparat; **UI:** gata", null],
+    ["Ce am făcut:\n- a\n\nNu am rulat testele.", "a", null],
+    ["Am terminat implementarea. Mai rămâne:\n- b", "Am terminat implementarea.", "b"],
+    ["Am terminat implementarea. Riscuri:\n- b", "Am terminat implementarea.", null],
+    ["**Ce am făcut în sesiunea asta:**\n- a\n**Rămas deschis:**\n- b\n**Ce urmează**\n- c", "a", "b", "c"],
+    ["Ce am făcut:\n- a\n\nUrmătorii pași:\n1. c", "a", null, "c"],
+    ["Ce am făcut:\n- a\n\nAm verificat testele.", "a; Am verificat testele.", null],
+    ["Ce am făcut:\n- a\n- **tui.mjs:**\n  y\n- z", "a; **tui.mjs:** y; z", null],
+    ["Ce am făcut:\n- a\n  mai rămâne valabil pentru x\n- b", "a mai rămâne valabil pentru x; b", null],
+    ["**Așteaptă decizia ta:**\n1. **Release.**\n2. **Instalare:** încă de făcut", null, "**Release.**; **Instalare:** încă de făcut"],
+    ["## Făcut\n- **Parser:** reparat\n- ❌ *Nefăcut:* b", "**Parser:** reparat", "b"],
+  ];
+  for (const [index, [text, done, remaining, resume]] of cases.entries()) {
+    const out = join(root, `status-labels-${index}`);
+    const result = py([write(`${out}.jsonl`, [{
+      ...base, type: "assistant", uuid: uid(1),
+      message: { role: "assistant", content: [{ type: "text", text }] },
+    }]), out, "--auto-status"]);
+    assert.equal(result.status, 0, result.stderr);
+    const status = JSON.parse(result.stdout.split("\n").find((line) => line.startsWith("auto status: ")).slice(13));
+    const fields = status.split("\n").filter((line) => /^- (Făcut|Rămas|Reluare):/.test(line));
+    const display = (value) => value ? JSON.stringify(value) : "neconfirmat în transcript";
+    assert.deepEqual(fields, [`- Făcut: ${display(done)}`, `- Rămas: ${display(remaining)}`, `- Reluare: ${display(resume)}`], text);
+  }
+});
+
+for (const harness of ["Claude Code", "OpenCode"]) {
+  it(`${harness}: automatic status covers only the latest three sessions while the archive keeps the fourth`, () => {
+    const chain = join(root, `auto-${harness}`);
+    const storage = join(chain, "storage");
+    mkdirSync(storage, { recursive: true });
+    const link = spawnSync("ln", ["-s", storage, join(chain, "notes")], { encoding: "utf8" });
+    assert.equal(link.status, 0, link.stderr);
+    const outputs = [];
+    let parent;
+    for (let i = 1; i <= 4; i++) {
+      const sid = `ses_abcdefgh-00000000000${i}`;
+      const report = i === 2
+        ? "Ce am făcut:\n- built 2\nCe n-am făcut:\n- review 2\n## Next steps\n1) verify 2"
+        : i === 4 ? "Am terminat:\n- built 4\n\nMai rămâne:\n- review 4\n## Next steps\n- verify 4"
+        : [
+          "```md\nDone: quoted example\n```\n",
+          `## Completed\n\n- built ${i}\n- **Ce rămâne:** review ${i}\n**Next step:** verify ${i}`,
+        ].join("\n");
+      const texts = i === 2 ? ["Done: obsolete", report]
+        : i === 4 ? [report + "\n## Pending\n1. follow up\n   tomorrow\n+ send notes\n## Other\nignore this", "Checking the last result."] : [report];
+      const assistant = (text) => [{ type: "text", text }];
+      const args = harness === "Claude Code"
+        ? [write(join(chain, `${sid}.jsonl`), texts.map((text, index) => ({
+          ...base, sessionId: sid, type: "assistant", uuid: uid(index + 1),
+          parentUuid: index ? uid(index) : null, message: { role: "assistant", content: assistant(text) },
+        })))]
+        : ["--opencode", ocDb(join(chain, `${sid}.db`), {
+          [sid]: [["user", { text: "do the work" }, 5], ...texts.map((text) => ["assistant", { content: assistant(text) }, 2])],
+        })];
+      const out = join(chain, "notes", `${"a".repeat(64)}-round-${i}`);
+      const pendingReply = harness === "Claude Code" && i === 3 ? "Am verificat arhiva.\nMai rămâne revizia.\nUrmătorul pas este să citești observațiile." : undefined;
+      const r = py([
+        ...args, out, "--auto-status", ...(parent ? ["--auto-parent", parent] : []),
+        ...(pendingReply ? ["--auto-reply-stdin"] : []),
+      ], {}, pendingReply);
+      assert.equal(r.status, 0, r.stderr + r.stdout);
+      const status = JSON.parse(r.stdout.split("\n").find((line) => line.startsWith("auto status: ")).slice(13));
+      assert.equal((status.match(/^Sesiunea −/gm) ?? []).length, Math.min(i, 3));
+      outputs.push(status);
+      parent = join(out, "HANDOFF.md");
+      if (i === 1) writeFileSync(join(out, ".auto-status.json"), "{broken");
+      if (i === 2) {
+        assert.match(status, /Făcut: "built 2"/);
+        assert.match(status, /Făcut: "built 1"/);
+        assert.doesNotMatch(status, /obsolete/);
+        rmSync(join(out, ".auto-status.json")); // An archive from before inline status.
+      }
+    }
+    const last = outputs.at(-1);
+    for (const i of harness === "Claude Code" ? [4, 2] : [4, 3, 2]) {
+      const remaining = i === 4 ? "review 4; follow up tomorrow; send notes" : `review ${i}`;
+      for (const fact of [`Făcut: "built ${i}"`, `Rămas: "${remaining}"`, `Reluare: "verify ${i}"`]) assert.ok(last.includes(fact), last);
+    }
+    const predecessor = harness === "Claude Code" ? "Am verificat arhiva." : "built 3";
+    assert.ok(last.indexOf("built 4") < last.indexOf(predecessor) && last.indexOf(predecessor) < last.indexOf("built 2"));
+    if (harness === "Claude Code") {
+      assert.match(last, /Rămas: "Mai rămâne revizia."/);
+      assert.match(last, /Reluare: "Următorul pas este să citești observațiile."/);
+    }
+    assert.match(last, /Ultimul mesaj al asistentului: "Checking the last result."/);
+    assert.doesNotMatch(last, /built 1|quoted example/);
+    const archived = join(dirname(parent), "parents", `${"a".repeat(64)}-round-1`, "HANDOFF.md");
+    assert.match(readFileSync(archived, "utf8"), /built 1/);
+    const [ , relativeParent] = intro(readFileSync(parent, "utf8")).match(/`(parents\/[^`]+\/HANDOFF\.md)`/);
+    assert.ok(existsSync(join(dirname(parent), relativeParent)));
+  });
+}
+
+it("automatic status leaves a missing grandparent unconfirmed instead of showing an unrelated note", () => {
+  const folder = join(root, "auto-missing-grandparent");
+  const referenceDir = join(folder, "handoff-deadbeef-20261224-reference");
+  const reference = join(referenceDir, "HANDOFF.md");
+  const original = join(folder, "missing", "HANDOFF.md");
+  const middle = join(folder, "middle");
+  const final = join(folder, "final");
+  const sid = base.sessionId;
+  const build = (name, out, calls, parent, reply) => {
+    const input = write(join(folder, `${name}.jsonl`), transcript(sid, calls));
+    const result = py([input, out, "--auto-status", ...(parent ? ["--auto-parent", parent] : []),
+      ...(reply ? ["--auto-reply-stdin"] : [])], {}, reply);
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    return JSON.parse(result.stdout.split("\n").find((line) => line.startsWith("auto status: ")).slice(13));
+  };
+  build("reference", referenceDir, [], null, "Done: unrelated work");
+  build("middle", middle, [["Read", { file_path: reference }, "archive"]], original);
+  const status = build("final", final, [], join(middle, "HANDOFF.md"));
+  const third = status.split("\n\nSesiunea −3\n")[1];
+  assert.equal(third, "- Făcut: neconfirmat în transcript\n- Rămas: neconfirmat în transcript\n- Reluare: neconfirmat în transcript");
+  assert.doesNotMatch(status, /unrelated work/);
+});
 
 describe("make_context.py on an invented transcript", () => {
   const folder = join(root, "handoff-0123abcd-20260101-test");
