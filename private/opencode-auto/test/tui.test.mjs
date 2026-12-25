@@ -83,6 +83,7 @@ it("reconciles a missed event on reconnect and retries a failed route change", a
   const plugin = await start(fake);
   await flush();
   fake.store.get("ses_a").metadata.apana.next = "ses_b";
+  fake.store.get("ses_a").time = { archived: 123 };
   fake.state.failNavigate = true;
   fake.emit("server.connected", {});
   await flush();

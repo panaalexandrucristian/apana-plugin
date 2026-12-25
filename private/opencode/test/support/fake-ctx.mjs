@@ -111,6 +111,7 @@ export function fakeCtx({ directory = tempDir("apana-ws-"), project, directories
         calls.update.push(structuredClone(input));
         const session = sessions.get(input.sessionID);
         if (session && input.metadata !== undefined) session.metadata = structuredClone(input.metadata);
+        if (session && input.archived === true) session.time = { ...session.time, archived: Date.now() };
       },
       interrupt: async (input) => {
         guard("session.interrupt");

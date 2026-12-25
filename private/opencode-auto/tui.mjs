@@ -145,7 +145,8 @@ export async function setupAutoTui(context, env = process.env, options = {}) {
       const info = sessionOf(await context.client.session.get({ sessionID }));
       if (!info) throw new Error("no session");
       if (disposed || opening !== active || route()?.sessionID !== sessionID) return;
-      active.archived = Boolean(info.time?.archived);
+      // Follow a handoff that archived this open session, but let users read an archive they opened.
+      active.archived ??= Boolean(info.time?.archived);
       active.nextRead = now() + retryMs;
       const next = info.metadata?.apana?.next ?? pending.get(sessionID);
       pending.delete(sessionID);
@@ -210,7 +211,7 @@ export async function setupAutoTui(context, env = process.env, options = {}) {
     context.ui.toast.show({ message: "apana auto: moved to the new session", variant: "info" });
   }
 
-  /** Archives a session that was handed off. A refusal leaves it in the list: the handoff itself has happened. */
+  /** Attempts archiving after navigation for OpenCode versions that ignore the server-side update. */
   async function archive(sessionID) {
     try {
       await context.client.session.update({ sessionID, archived: true });

@@ -145,7 +145,17 @@ describe("the handoff at the end of a step", () => {
     assert.equal(prompt.sessionID, "ses_new1");
     assert.ok(prompt.text.startsWith(NOTE));
     assert.match(prompt.text, /~210k tokeni/);
-    assert.deepEqual(s.fake.calls.update, [{ sessionID: "ses_root", metadata: { keep: 1, apana: { auto: { tokens: 200_000, skills: "none" }, next: "ses_new1" } } }]);
+    assert.deepEqual(s.fake.calls.update, [
+      { sessionID: "ses_root", metadata: { keep: 1, apana: { auto: { tokens: 200_000, skills: "none" }, next: "ses_new1" } } },
+      { sessionID: "ses_root", archived: true },
+    ]);
+    assert.ok(s.fake.sessions.get("ses_root").time.archived);
+
+    const archived = setup(t, { root: marked(undefined, { time: { archived: 123 } }) });
+    await archived.step(200_000);
+    assert.equal(archived.fake.sessions.get("ses_root").metadata.apana.next, "ses_new1");
+    assert.equal(archived.fake.calls.update.some(({ archived }) => archived), false);
+    assert.equal(s.fake.sessions.get("ses_new1").time?.archived, undefined);
     assert.match(s.logs.at(-1), /ses_root: 210000 tokens; handoff \(step\) to ses_new1, note \/out\/HANDOFF.md/);
   });
   it("writes the note into a durable folder of the plugin's own data and asks for the session by id", async (t) => {
@@ -594,6 +604,46 @@ describe("how often, how many, and what a failure does", () => {
     await s.step(210_000);
     assert.equal(s.fake.calls.create.length, 1);
   });
+  it("retries a rejected archive update without starting another successor", async (t) => {
+    let archiveAttempts = 0;
+    const s = setup(t, { configure: ({ ctx }) => {
+      const update = ctx.session.update;
+      ctx.session.update = (input) => {
+        if (input.archived && ++archiveAttempts === 1) throw new Error("temporary archive failure");
+        return update(input);
+      };
+    } });
+    await s.step(200_000);
+    const source = s.fake.sessions.get("ses_root");
+    assert.equal(source.metadata.apana.next, "ses_new1");
+    assert.ok(source.time?.archived);
+    assert.equal(archiveAttempts, 2);
+    assert.equal(s.fake.calls.create.length, 1);
+  });
+  it("keeps the handoff linked when the server cannot archive the source", async (t) => {
+    const s = setup(t, { configure: ({ ctx }) => {
+      const update = ctx.session.update;
+      ctx.session.update = (input) => {
+        if (input.archived) throw new Error("archive refused");
+        return update(input);
+      };
+    } });
+    await s.step(200_000);
+    const source = s.fake.sessions.get("ses_root");
+    assert.equal(source.metadata.apana.next, "ses_new1");
+    assert.equal(source.time?.archived, undefined);
+    assert.equal(s.fake.calls.remove.length, 0);
+    assert.match(s.logs.join("\n"), /could not archive the handoff source \(archive refused\)/);
+  });
+  it("reports when OpenCode accepts the archive update without persisting it", async (t) => {
+    const s = setup(t, { configure: ({ ctx }) => {
+      const update = ctx.session.update;
+      ctx.session.update = (input) => input.archived ? Promise.resolve() : update(input);
+    } });
+    await s.step(200_000);
+    assert.equal(s.fake.sessions.get("ses_root").time?.archived, undefined);
+    assert.match(s.logs.join("\n"), /server did not archive the source/);
+  });
   it("retries only the link, skips writing after a failed read, and merges fresh metadata", async (t) => {
     let failRead = false;
     const writesAtPause = [];
@@ -615,7 +665,7 @@ describe("how often, how many, and what a failure does", () => {
     await s.step(200_000);
     const info = s.fake.sessions.get("ses_root");
     assert.deepEqual(writesAtPause, [0, 1], "only the foreign writer wrote before the final retry");
-    assert.equal(s.fake.calls.update.length, 2);
+    assert.equal(s.fake.calls.update.filter(({ metadata }) => metadata).length, 2);
     assert.equal(info.metadata.apana.next, "ses_new1");
     assert.equal(info.metadata.keep, true);
     assert.equal(s.fake.calls.create.length, 1);
@@ -634,11 +684,12 @@ describe("how often, how many, and what a failure does", () => {
       } });
       const get = s.fake.ctx.session.get;
       s.fake.ctx.session.get = async (input) => {
-        if (writes) rereads += 1;
+        if (writes && !s.fake.sessions.get("ses_root").time?.archived) rereads += 1;
         return get(input);
       };
       const update = s.fake.ctx.session.update;
       s.fake.ctx.session.update = async (input) => {
+        if (input.archived) return update(input);
         writes += 1;
         if (same || writes > 1) await update(input);
         if (writes === 1) throw new Error(same ? "reply lost" : "temporary write failure");
@@ -648,6 +699,7 @@ describe("how often, how many, and what a failure does", () => {
       assert.equal(writes, 1);
       const metadata = s.fake.sessions.get("ses_root").metadata;
       assert.equal(metadata.apana.next, next);
+      assert.equal(Boolean(s.fake.sessions.get("ses_root").time?.archived), same);
       if (same) assert.doesNotMatch(s.logs.join("\n"), /`next` was not written/);
       else {
         assert.equal(metadata.keep, true);
@@ -1056,7 +1108,8 @@ describe("native goal handoff", () => {
       assert.equal(s.fake.calls.create.length, 1);
       assert.equal(s.seen.commands.length, 1);
       assert.equal(s.fake.calls.remove.length, 0);
-      assert.equal(s.fake.calls.update.length, existing ? 0 : 1);
+      assert.equal(s.fake.calls.update.length, existing ? 0 : 2);
+      assert.equal(Boolean(source.time?.archived), !existing);
     });
   }
 });

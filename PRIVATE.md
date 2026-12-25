@@ -11,6 +11,10 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.59.0` for archiving the source session after `opencode-auto` starts its successor, including without an open terminal (see «opencode-auto»).
+
+*Measured on 2026-12-25 on the release tree (n=1 run per command):* `npm test` passed 1,976 of 1,977 tests, with 1 skipped and 0 failures. `npm run test:claude-auto` passed 175 tests (calculated from 118 + 15 + 42), and `npm run test:opencode-auto` passed 213 tests (calculated from 159 + 54).
+
 `0.58.0` for inline progress in the first prompt after an automatic handoff, for `claude-auto` and `opencode-auto` (see «claude-auto» and «opencode-auto»).
 
 *Measured on 2026-12-24 on the release tree:* `npm test` passed 1,973 of 1,974 tests (n=1 run, 0 failed, 1 skipped). `npm run test:claude-auto` passed 175 tests (calculated from n=118 + n=15 + n=42 tests); `npm run test:opencode-auto` passed 210 tests (calculated from n=156 + n=54 tests). The opt-in `opencode-auto` suite on a real OpenCode passed all 13 tests (n=1 run with a stand-in provider).
@@ -812,6 +816,10 @@ The shared skill verifies a pinned Harness² installation, runs the local creden
 **Distribution.** The installed plugin runs from `~/.claude/plugins/cache/apana-private/apana/<version>/`: a session gets this skill only after an owner-requested release and `claude plugin update apana@apana-private`, and OpenCode reads it when it is set up again, so it needs a restart. A checkout can be exercised on its own. Nothing in this release was committed, pushed, tagged or released by the work that wrote it.
 
 ## opencode-auto
+
+**Automatic source archiving (`0.59.0`).** The server archives the old session after the successor's kickoff and the source link. It retries rejected archive updates without creating another successor; the original transcript remains readable. An interruption between linking and archiving can leave an ordinary source active after a server restart. An automatic window returning to a background-archived source can stay on its transcript. The installer still warns about OpenCode `2.6.x`, and on `2.4.2` archiving still needs the terminal to follow the handoff.
+
+*Measured on 2026-12-25:* a real OpenCode `2.6.7` session with DeepSeek completed the handoff with the terminal closed, returned a reply in the successor, and left both the successor and the unrelated control session active while the archived source transcript stayed readable (n=1 successful live-model run). After adding archive retries, the background scenario also passed on `2.6.7` with the stand-in provider (n=1 run). The terminal fallback passed on `2.4.2` (n=1 run).
 
 **Inline progress after an automatic handoff (`0.58.0`).** OpenCode uses the same checkpoint writer as `claude-auto`. It includes the summary in the new session's first prompt, including when an active goal is carried forward, and preserves the older notes in the archive.
 

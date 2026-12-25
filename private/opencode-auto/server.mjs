@@ -284,13 +284,15 @@ export function createAuto(ctx, options = {}) {
         const latest = await ctx.session.get({ sessionID });
         if (!latest) throw new Error("no source session");
         const previous = latest.metadata?.apana?.next;
-        if (previous === destinationID) return true;
-        if (previous !== undefined) {
+        if (previous !== undefined && previous !== destinationID) {
           log(`${sessionID}: the new session ${destinationID} is running but \`next\` was not written (conflicting destination)`);
           return false;
         }
-        await ctx.session.update({ sessionID, metadata: { ...latest.metadata, apana: { ...(latest.metadata?.apana ?? {}), next: destinationID } } });
-        if (confirm && (await ctx.session.get({ sessionID })).metadata?.apana?.next !== destinationID) throw new Error("the link could not be confirmed");
+        if (previous === undefined) {
+          await ctx.session.update({ sessionID, metadata: { ...latest.metadata, apana: { ...(latest.metadata?.apana ?? {}), next: destinationID } } });
+          if (confirm && (await ctx.session.get({ sessionID })).metadata?.apana?.next !== destinationID) throw new Error("the link could not be confirmed");
+        }
+        if (!latest.time?.archived) await archiveSource(sessionID);
         return true;
       } catch (error) {
         if (attempt === 2) {
@@ -299,6 +301,25 @@ export function createAuto(ctx, options = {}) {
         }
         await pause(100 * (attempt + 1));
       }
+    }
+  }
+
+  async function archiveSource(sessionID) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        if (attempt > 0 && (await ctx.session.get({ sessionID })).time?.archived) return;
+        await ctx.session.update({ sessionID, archived: true });
+        if (!(await ctx.session.get({ sessionID })).time?.archived) {
+          log(`${sessionID}: server did not archive the source; the TUI can archive it after following the handoff`);
+        }
+        return;
+      } catch (error) {
+        if (attempt === 2) {
+          log(`${sessionID}: could not archive the handoff source (${describe(error)})`);
+          return;
+        }
+      }
+      await pause(100 * (attempt + 1));
     }
   }
 

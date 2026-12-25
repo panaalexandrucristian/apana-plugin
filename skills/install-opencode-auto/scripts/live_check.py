@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """live_check.py: opencode-auto in a real TUI, on a pseudo-terminal, against a private server and a stand-in model.
 
-    live_check.py [--keep] [--only auto|plain|parallel] [--opencode NAME_OR_PATH]
+    live_check.py [--keep] [--only auto|background|plain|parallel] [--opencode NAME_OR_PATH]
 
-What it does, in a throw-away folder for each of its two windows (own HOME and XDG folders: nothing of yours is read or written, and no
+What it does, in a throw-away folder for each scenario (own HOME and XDG folders: nothing of yours is read or written, and no
 credentials or network beyond 127.0.0.1 are involved, so it costs nothing):
   1. starts `opencode serve` with the plugin folder linked into plugins/ and the `enabled` file in place, and a stand-in provider (OpenAI chat
      completions, streaming) whose reported token usage this script controls;
@@ -11,12 +11,13 @@ credentials or network beyond 127.0.0.1 are involved, so it costs nothing):
      opens; waits until the TUI has marked the session, makes the stand-in report a context over the threshold and sends a prompt; checks that
      the plugin made a handoff (`next` on the old session, a note, a new session), that the SAME TUI process then shows the new session on
      screen with the toast, that the old session was archived and the new one was not, and that no second handoff happened;
-  3. the plain window: starts a plain `opencode` (no variable) on a session that already carries the mark, as the new session of a chain or one
+   3. with no TUI left (OpenCode 2.6.x): checks that the server archives the old session, keeps its transcript and leaves unrelated sessions alone;
+   4. the plain window: starts a plain `opencode` (no variable) on a session that already carries the mark, as the new session of a chain or one
      marked by an earlier automatic window does; checks that the TUI took the mark off and that a context over the threshold then makes no
      handoff (a plain window cannot follow one, and the old session would refuse every tool call).
 
 It starts processes and uses a terminal of 45x160, so it is not part of `npm test`; run it after a change to the TUI part or to the launcher.
-Exit codes: 0 every check passed, 1 a check failed, 2 it could not run (no opencode, not 2.4.x, no free port, the server did not start).
+Exit codes: 0 every check passed, 1 a check failed, 2 it could not run (no compatible OpenCode, no free port, the server did not start).
 """
 import argparse, base64, fcntl, json, os, pty, re, select, shlex, shutil, signal, socket, struct, subprocess, sys, tempfile, termios, threading, time
 import urllib.request
@@ -268,7 +269,7 @@ def auto_window(rig):
     check("moved to the new session" in screen, "the toast says the window moved")
     check(terminal.alive(), "it is the same TUI process (pid %d still running)" % tui_pid)
     archived = until(lambda: rig.session(old).get("time", {}).get("archived"), bool, 30)
-    check(bool(archived), "the old session was archived, after the window moved", str(rig.session(old).get("time")))
+    check(bool(archived), "the old session was archived", str(rig.session(old).get("time")))
     check(not rig.session(next_id).get("time", {}).get("archived"), "the new session is not archived")
     time.sleep(4)
     log = rig.auto_log()
@@ -294,6 +295,33 @@ def plain_window(rig):
     check(rig.notes() == [] and "handoff (" not in rig.auto_log(), "no note was written and the log has no handoff", " | ".join(rig.auto_log().splitlines())[-600:])
     check(not rig.session(old).get("time", {}).get("archived"), "the session the window shows is not archived")
     check(terminal.alive(), "the plain TUI is still running")
+
+
+def background_handoff(rig):
+    old = rig.first_turn()
+    unrelated = rig.first_turn()
+    env = rig.tui_env(APANA_OPENCODE_AUTO_TOKENS=str(THRESHOLD), APANA_OPENCODE_AUTO_MAX="1")
+    rig.terminal = Terminal(["/bin/sh", LAUNCHER, "--server", rig.base, "--session", old, rig.sub("ws")], env, rig.sub("ws"))
+    if not check(bool(until(lambda: rig.session(old).get("metadata", {}).get("apana", {}).get("auto"), bool, 30)),
+                 "the launcher marked the source"):
+        rig.show_failure()
+        return
+    rig.terminal.kill()
+    rig.terminal = None
+
+    rig.stand_in.usage = {"prompt": OVER, "completion": 10}
+    rig.api("POST", "/api/session/%s/prompt" % old, {"text": "source transcript should survive"})
+    new = until(lambda: rig.session(old).get("metadata", {}).get("apana", {}).get("next"), bool, 45)
+    if not check(bool(new), "the successor started without a TUI"):
+        return
+    messages = lambda sid: (rig.api("GET", "/api/session/%s/message?type=user" % sid) or {}).get("data", [])
+    check(any("HANDOFF.md" in (m.get("text") or "") for m in messages(new)), "the successor received the continuation prompt")
+    check(bool(until(lambda: rig.session(old).get("time", {}).get("archived"), bool, 5)), "the source was archived without a TUI", str(rig.session(old).get("time")))
+    check(any(m.get("text") == "source transcript should survive" for m in messages(old)), "the source transcript is still readable")
+    active = (rig.api("GET", "/api/session?archived=false") or {}).get("data", [])
+    ids = {s["id"] for s in active}
+    check(old not in ids and {new, unrelated} <= ids, "the active list contains the successor and the unrelated session, but not the source")
+    say("info", "source %s, successor %s, unrelated %s" % (old, new, unrelated))
 
 
 BINARY = None
@@ -363,7 +391,7 @@ def main():
     ap = argparse.ArgumentParser(description="Run opencode-auto in a real TUI against a private server and a stand-in model.")
     ap.add_argument("--opencode", default=os.environ.get("APANA_OPENCODE", "opencode"), help="the opencode binary (default: opencode on PATH)")
     ap.add_argument("--keep", action="store_true", help="keep the throw-away folders and print their paths")
-    ap.add_argument("--only", choices=("auto", "plain", "parallel"), help="run one scenario only")
+    ap.add_argument("--only", choices=("auto", "background", "plain", "parallel"), help="run one scenario only")
     args = ap.parse_args()
 
     BINARY = shutil.which(args.opencode)
@@ -372,12 +400,17 @@ def main():
         return 2
     BINARY = os.path.abspath(BINARY)
     found = re.search(r"(\d+)\.(\d+)\.(\d+)", subprocess.run([BINARY, "--version"], capture_output=True, text=True, timeout=60).stdout)
-    if not found or (int(found.group(1)), int(found.group(2))) != (2, 4):
-        say("fail", "written for OpenCode 2.4.x, found %s" % (found.group(0) if found else "no version"))
+    if not found or found.group(1, 2) not in (("2", "4"), ("2", "6")):
+        say("fail", "written for OpenCode 2.4.x and 2.6.x, found %s" % (found.group(0) if found else "no version"))
         return 2
 
-    for name, scenario in (("auto", auto_window), ("plain", plain_window), ("parallel", parallel_windows)):
+    for name, scenario in (("auto", auto_window), ("background", background_handoff), ("plain", plain_window), ("parallel", parallel_windows)):
         if args.only and args.only != name:
+            continue
+        if name == "background" and found.group(2) == "4":
+            say("skip", "OpenCode 2.4.x needs a TUI to archive the source")
+            if args.only:
+                return 2
             continue
         say("info", "-- %s scenario with OpenCode %s" % (name, found.group(0)))
         rig = Rig(BINARY, name)
