@@ -425,7 +425,7 @@ class OpenCode:
         request("PATCH", f"{route}/inbox/{prompt_id}", {"delivery": "steer"}, reserve=reserve_wake)
         with self.lock:
             self.uncertain_wakes.remove(session)
-        request("POST", f"/api/experimental/session/{session}/wait", timeout=240)
+        request("POST", f"/api/experimental/session/{session}/wait", timeout=1800)
         with self.lock:
             self.active.remove(session)
         outcome = request("GET", route).get("outcome")

@@ -11,6 +11,10 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.60.2` for capping consistency corrections and extending the model-step wait (see «Make plan 2»).
+
+*Measured on 2026-12-26 on the release tree (n=1 run per command):* `npm test` passed 1,977 of 1,978 tests, with 1 skipped and 0 failures. `npm run test:claude-auto` passed 175 tests (calculated from 118 + 15 + 42), and `npm run test:make-plan2` passed all 116 tests.
+
 `0.60.1` for waiting for asynchronously discovered OpenCode models before starting a plan (see «Make plan 2»).
 
 *Measured on 2026-12-26 on the release tree (n=1 run per command):* `npm test` passed 1,977 of 1,978 tests, with 1 skipped and 0 failures. `npm run test:claude-auto` passed 175 tests (calculated from 118 + 15 + 42), and `npm run test:make-plan2` passed all 116 tests.
@@ -683,6 +687,10 @@ Tests: `private/make-plan/test/skill.test.mjs` (9), `private/opencode/test/make-
 **Round cap, 0-round skip, round indicator, and certain decisions (`0.57.0`).** Owner requests (2026-12-23): make `rounds` a maximum instead of a minimum with an option for `0` review rounds (skipping review completely), tell each reviewer which round out of the maximum scheduled rounds it is running, and add `@certain-decisions`-style 100%-certainty behavior to `make-plan`. Changes: `skills/make-plan/SKILL.md` adds `## Certain decisions` (subject to `Owner decisions` when an instruction conflicts with evidence), documents `rounds` as a maximum (`0` to `5`, `0` skips Part 5 completely), and requires `Review round: <n> of <max> (max).` after `Plan run:` in reviewer briefs; `skills/make-plan/scripts/check-plan.mjs` enforces `rounds` as a hard cap (no `rounds + 1`), accepts `0` with no review files (and suppresses the structural-only warning), keeps `--mode wave` strict when `rounds === 0`, and checks `entry.confirm` for narrowed confirmation rounds within `2..rounds`; `skills/make-plan/scripts/review-wave.mjs` adds `Review round: <n> of <max> (max).` in `briefFor`, allows `apply --finalize` at the round limit even with `[blocker]` edits, drops the unreachable `rounds === 0` branch in `startWave`, and refuses retrying an already-started round with a flipped `--confirm-since` mode; `private/opencode/make-plan-tui.mjs`, `private/opencode/make-plan.mjs`, and `private/opencode/make-plan-rpc.mjs` accept `rounds: 0` (`No review (0 rounds)`, `minimum: 0`). Reviewed across 3 independent `review-diff` passes (Pass 1 and Pass 2 full, Pass 3 targeted confirmation with 0 defects). Measured on 2026-12-23: `npm test` passed 1,967 of 1,968 tests (n=1 run, 0 failed, 1 skipped); `npm run test:claude-auto` passed 172 of 172 tests (n=115 + n=15 + n=42, 0 failed).
 
 ## Make plan 2
+
+**Consistency correction limit and model-step wait (`0.60.2`).** The correction budget is three rounds per run (configured), shared across the initial draft and any revision after independent review. The checker reports all findings even when the budget is spent. A clean check can still proceed to review; outstanding findings at the cap produce `BLOCKED` with saved findings and no published plan. Response validation retries and compaction replays stay within their original round. OpenCode's per-step HTTP wait rises from 240 s to 1,800 s; the cleanup wait stays at 20 s (configured timeouts).
+
+*Measured on 2026-12-26 (n=1 fixture-suite run):* the cross-revision fixture exercised a clean check and a check with outstanding findings at the cap (n=2 cases), and the HTTP fixture verified the model-step and cleanup timeout arguments (n=1 case). No live model calls or elapsed waits were measured.
 
 **Cold model catalog (`0.60.1`).** When a role uses Claude Agent, the planner allows up to 65 s per OpenCode location for asynchronous model discovery (calculated from two upstream 30 s timeouts and a 5 s margin), with cancellable waits and catalog requests bounded by the remaining time. It keeps polling if another Claude Agent model appears before the requested model. If the exact model and effort cannot be verified, the run stops before sending the request.
 
