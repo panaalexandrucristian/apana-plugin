@@ -31,4 +31,5 @@ Do not read `PRIVATE.md` whole (about 73,000 characters: a design and measuremen
 - Node suite (hooks, skills, the self tests and the end-to-end test of `compact-handoff`): `npm test`. Run it alone: it leaves temporary folders in `$TMPDIR` and a run in parallel with the Python suites failed once in the plugin it came from.
 - `claude-auto` and its installer and uninstaller (stdlib only, a fake `claude`): `npm run test:claude-auto`.
 - `opencode-auto` (the plugin parts with a fake context, and its installer, uninstaller and launcher with a fake `opencode` and a temporary HOME): `npm run test:opencode-auto`. Its runtime test, on a real OpenCode with a stand-in provider, runs with `npm run test:opencode-runtime`.
+- `make-plan2` (planner fixtures with no model calls; requires `uv`): `npm run test:make-plan2`.
 - Needs Node 22, Python 3 and ripgrep. CI runs the Node and Python suites on Linux.

@@ -32,3 +32,7 @@ jobs:
       # Throw-away homes only: job files for all three systems, no launchctl, systemctl or schtasks.
       - name: OpenCode plugin skills sync (offline Python suite)
         run: npm run test:opencode-plugin-skills-sync
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Make plan 2 (local fixtures, no model calls)
+        run: npm run test:make-plan2

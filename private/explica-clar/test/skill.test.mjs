@@ -49,8 +49,8 @@ describe("explica-clar skill", () => {
     assert.ok(lineCount(readFileSync(EVIDENCE, "utf8")) <= 80);
   });
 
-  it("ships in the plugin version 0.59.0", () => {
+  it("pins the version in plugin.json", () => {
     const plugin = JSON.parse(readFileSync(join(ROOT, ".claude-plugin", "plugin.json"), "utf8"));
-    assert.equal(plugin.version, "0.59.0");
+    assert.equal(plugin.version, "0.60.0");
   });
 });

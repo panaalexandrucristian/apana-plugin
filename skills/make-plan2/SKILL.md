@@ -1,0 +1,27 @@
+---
+name: make-plan2
+description: Run the LangGraph implementation planner in OpenCode.
+argument-hint: "[programming task]"
+disable-model-invocation: true
+---
+
+# make-plan2
+
+Use `/apana:make-plan2` in OpenCode to plan a programming task. The workflow produces an English `plan.json` with one entry per file and one prose change per verifiable behavior. It never implements the plan.
+
+1. Use the programming task from `$ARGUMENTS` or the current conversation. Preserve its acceptance criteria, scope, and confirmed decisions. If there is no task, ask what to plan. If a functional choice must be made before useful planning can proceed, ask only for that choice; record other unconfirmed matters as explicit blockers in the plan.
+2. Save the request outside the project. Include the ticket and any verified contract excerpts it depends on; a link or recollection alone is not evidence. Remove credentials before saving excerpts. If the runner refuses the request, report the reason without quoting sensitive material. Use the repository root and the requested baseline with `--ref`; by default the runner uses `HEAD`. It reads committed files. For a new project with no commit history it can plan from the request and supplied evidence alone.
+3. Run this command with absolute paths:
+
+   ```sh
+   uv run --no-project --script "${CLAUDE_SKILL_DIR}/scripts/run.py" --repo "/path/to/project" --request "/path/to/request.md" --executor "claude-agent/sonnet#medium" --checker "claude-agent/sonnet#medium" --reviewer "claude-agent/opus#xhigh"
+   ```
+
+    The command requires `uv`, Git, npm, and the local OpenCode service (2.4.2, 2.5.1, or 2.6.7). npm obtains the pinned Node, matching OpenCode server, and Claude Agent SDK packages if they are missing from its cache. The example shows the defaults. Set each role independently with `provider/model[#effort]`, including in slash command arguments (e.g. `/apana:make-plan2 --checker claude-agent/haiku#low Add cancellation`). Pass those choices through as flags; do not put them in the task text. Omit effort to use the model's default. The executor splits, investigates, drafts, clarifies and applies fixes; the checker checks consistency; the reviewer gives the verdict. Use repeatable `--source` flags only for eligible repository-relative files at the committed baseline. Keep new, unavailable or excluded paths in the request only; omit `--source` on a new project.
+4. Parse `result.json` from the printed run directory. If it is missing or unreadable, report a runner failure. Link to the result and link to `plan.json` only if the parsed result identifies it as the published plan. Report the actual verdict and any unresolved decisions or failures. If `evidence.md` reports withheld files, name them and link to the evidence. Link any verified worker handoffs listed in `result.json`. Approval is of the plan; its implementation and tests are still planned.
+
+Workers run outside the target project in a private OpenCode instance that excludes configured plugins and retains built-in providers and policies. It reuses the service's credential store (`XDG_DATA_HOME` and `OPENCODE_DB`) and archives workers in `workers.db` beside the result without importing legacy credentials into the archive. Before sending the task, the runner compares active account identities so a token refresh does not block the run. It also checks that each role resolves to the same selection in the target project and the private instance. Runtime routing that changes a selected model or effort is rejected. Report the failure; never substitute a selection or retry through the ordinary service.
+
+The runner splits investigation by affected behavior and investigates in parallel. Each investigation can make one additional source lookup before drafting; only eligible new lines trigger a follow-up. Unresolved evidence stays a blocker. Every version passes structural validation and a consistency loop for contradictions and unsupported assumptions before a fresh review. Review clarifications use the same author and reviewer without editing the plan. The first `REVISE` triggers one remediation pass: verify and account for each finding, save one revision, and repeat validation, consistency and review. A second `REVISE` is final.
+
+At the end of a worker step, the runner uses the default `opencode-auto` limit: 200,000 tokens or 15,000 below the model's default OpenCode compaction ceiling, whichever is lower. At the limit, `compact-handoff` writes a verified transcript outside the project; the completed response is kept and the next step uses a new worker. If OpenCode tries to compact first, the runner saves the handoff and replays the affected step in a new worker with the same model and complete planning inputs. A failed handoff or native compaction on a fresh worker blocks the run.

@@ -176,10 +176,9 @@ export function createCompaction(ctx, { prepareSnapshot = prepare, now = Date.no
   }
 
   /** The verified transcript in place of a reviewer's model summary; any other session, and any failure, is left to OpenCode. */
-  async function replaceReview(event) {
+  async function replaceReview(event, info) {
     const { sessionID } = event;
     try {
-      const info = await ctx.session.get({ sessionID });
       if (info?.metadata?.apana?.review !== "diff") return;
       const whole = await wholeContext(sessionID, event.messages); // first: the session goes on while the transcript is prepared
       const { messages, moved } = await movePatch(event.messages, join(patches, `${sessionID}.patch`));
@@ -196,8 +195,14 @@ export function createCompaction(ctx, { prepareSnapshot = prepare, now = Date.no
   async function onCompaction(event) {
     const sessionID = event.sessionID;
     const state = await get(sessionID);
+    const info = await ctx.session.get({ sessionID }).catch(() => undefined);
+    // The planner will archive this settled worker with the handoff script and replay the pending step.
+    // A native model summary would be discarded and may already have lost evidence.
+    if (info?.metadata?.apana?.makePlan2 === true) {
+      throw fail("Apana make-plan2: this worker needs a verified handoff.");
+    }
     // Any other compaction (the user's /compact, an automatic one) is left to OpenCode, except in a review-diff reviewer.
-    if (state?.state !== "requested" || !fresh(state)) return replaceReview(event);
+    if (state?.state !== "requested" || !fresh(state)) return replaceReview(event, info);
     const { token } = state;
     await put(sessionID, { state: "preparing", token, at: now() });
     let result;

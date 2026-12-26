@@ -5,10 +5,12 @@ import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { promisify } from "node:util";
 import { judgeAttempt, parseRound } from "../../../skills/make-plan/scripts/review-wave.mjs";
+import { DEFAULTS, limitsOf, windowOf } from "../../opencode-auto/server.mjs";
 import { CLAUDE_ONLY_SKILLS, OPENCODE_SKILLS, ROOT } from "../catalog.mjs";
 import { tempDir } from "./support/fake-ctx.mjs";
 import { opencodeVersion, startRuntime, textOfRole } from "./support/runtime.mjs";
@@ -314,7 +316,9 @@ describe("on a real OpenCode 2.4.x or 2.5.x", { skip: reason, timeout: 600000 },
     await settle(rt, 1);
     const system = textOfRole(rt.mainRequests()[0], "system");
     assert.ok(system.includes("<id>class-graph</id>") && system.includes("<id>variant-check</id>"));
-    assert.ok(!system.includes("<id>compact-session</id>"), "compact-session is explicit-only: not offered to the model");
+    for (const id of ["compact-session", "make-plan2"]) {
+      assert.ok(!system.includes(`<id>${id}</id>`), `${id} is explicit-only: not offered to the model`);
+    }
   });
 
   it("runs a command with its arguments untouched: the text and the skill reach the model", { timeout: 90000 }, async () => {
@@ -1065,7 +1069,31 @@ describe("the make-plan wave on a real OpenCode 2.4.x or 2.5.x", { skip: reason,
   });
 });
 
-describe("the plugin as an installed package", { skip: reason, timeout: 300000 }, () => {
+const plannerVersions = ["2.4.2", "2.5.1", "2.6.7"];
+const plannerSkip = plannerVersions.includes(version?.replace(/^v/, ""))
+  ? false
+  : reason || `make-plan2 requires OpenCode ${plannerVersions.join(", ")}, found ${version}`;
+describe("the plugin as an installed package", { skip: plannerSkip, timeout: 300000 }, () => {
+  const npmCache = process.env.npm_config_cache ?? join(homedir(), ".npm");
+  const plannerEnv = (env) => ({ ...process.env, ...env, npm_config_cache: npmCache, PYTHONDONTWRITEBYTECODE: "1" });
+
+  async function archivedWorkers(path, ids) {
+    const { DatabaseSync } = await import("node:sqlite");
+    const database = new DatabaseSync(path, { readOnly: true });
+    try {
+      database.exec("PRAGMA busy_timeout = 5000");
+      assert.equal(database.prepare("SELECT count(*) AS count FROM credential").get().count, 0,
+        "the worker archive must never store credentials from the user profile");
+      for (const id of ids) {
+        const row = database.prepare("SELECT time_archived, permission FROM session_v2 WHERE id = ?").get(id);
+        assert.ok(row?.time_archived > 0, `the isolated worker ${id} was archived`);
+        assert.deepEqual(JSON.parse(row.permission), [{ action: "*", resource: "*", effect: "deny" }]);
+      }
+    } finally {
+      database.close();
+    }
+  }
+
   it("works from an extracted npm pack, not only from the checkout", { timeout: 180000 }, async () => {
     const out = tempDir("apana-pack-");
     const pack = spawnSync("npm", ["pack", "--silent", "--pack-destination", out], { cwd: ROOT, encoding: "utf8" });
@@ -1076,12 +1104,573 @@ describe("the plugin as an installed package", { skip: reason, timeout: 300000 }
     assert.equal(spawnSync("tar", ["-xzf", tarball, "-C", unpacked], { encoding: "utf8" }).status, 0);
     const plugin = join(unpacked, "package");
     const rt = await start({ plugin });
-    const ids = (await rt.skills()).map((s) => s.id);
+    const skills = await rt.skills();
+    const ids = skills.map((s) => s.id);
     for (const id of OPENCODE_SKILLS) assert.ok(ids.includes(id), id);
-    const variant = (await rt.skills()).find((s) => s.id === "variant-check");
+    const variant = skills.find((s) => s.id === "variant-check");
     const real = realpathSync(plugin);
     assert.ok(realpathSync(variant.path).startsWith(real), `the skill is the packaged one: ${variant.path}`);
     assert.ok(variant.content.includes(`${real}/skills/variant-check/scripts/variants.mjs`) || variant.content.includes(`${plugin}/skills/variant-check/scripts/variants.mjs`), "its commands point into the package");
+    const planner = skills.find((s) => s.id === "make-plan2");
+    const scripts = join(real, "skills", "make-plan2", "scripts");
+    assert.ok(planner.content.includes(join(scripts, "run.py")) || planner.content.includes(join(plugin, "skills", "make-plan2", "scripts", "run.py")));
+    assert.ok(readFileSync(join(real, "skills", "compact-handoff", "scripts", "handoff_verify", "sanitize.py"), "utf8").trim());
+    const session = await rt.session();
+    const args = "--checker stub/m#high Add cancellation";
+    assert.equal((await rt.command(session, "apana:make-plan2", args)).status, 204);
+    await settle(rt, 1);
+    const user = textOfRole(rt.mainRequests()[0], "user");
+    assert.ok(user.includes(`/apana:make-plan2 ${args}`));
+    assert.ok(user.includes("Pass those choices through as flags"));
+    for (const file of ["run.py", "contracts.py", "evidence.py", "opencode.py"]) {
+      assert.ok(readFileSync(join(scripts, file), "utf8").trim(), `${file} is packaged`);
+    }
+    const requestText = "Create a Python command that prints a greeting.";
+    const plan = {
+      summary: "Print a greeting.", approach: "Use standard output.", network: "None.",
+      file_changes: [{ path: "greet.py", changes: [{ requirement: "Print a greeting", target: "command",
+        change: "Print a greeting.", expected_result: "A greeting on stdout.", reason: "Requested behavior.",
+        evidence: { requirement: requestText } }] }],
+      call_stacks: [], phases: [{ title: "Greeting", test_first: "Expect output.", then: "Print the greeting." }],
+      verification: ["Run the greeting command."], open_decisions: [],
+    };
+    const intermediate = { ...plan, network: "The greeting command does not use the network." };
+    const corrected = { ...intermediate, verification: ["Run python3 greet.py; expect the greeting on stdout and exit zero."] };
+    const finding = { issue: "Vague verification", evidence: "Verification omits the expected output.", fix: "Name the output." };
+    const changedPrompt = "FIXTURE_PROMPT_CHANGED_BEFORE_ADMISSION";
+    const blockedRequest = "FIXTURE_REQUEST_TO_REWRITE";
+    const planning = await start({
+      plugin,
+      setup: (sub) => {
+        mkdirSync(sub("data/opencode"), { recursive: true });
+        writeFileSync(sub("data/opencode/auth.json"), JSON.stringify({
+          "fixture-legacy-key": { type: "api", key: "FIXTURE_LEGACY_KEY" },
+          "fixture-legacy-oauth": { type: "oauth", access: "FIXTURE_ACCESS", refresh: "FIXTURE_REFRESH", expires: 0 },
+        }), { mode: 0o600 });
+        const hook = sub("data/planner-prompt");
+        mkdirSync(hook);
+        writeFileSync(sub("data/opencode.json"), JSON.stringify({ plugins: [plugin, hook] }));
+        writeFileSync(join(hook, "server.js"), `
+          export default { id: "fixture.planner-prompt", async setup(ctx) {
+            await ctx.session.hook("prompt", (event) => {
+              if (event.prompt.text.includes(${JSON.stringify(blockedRequest)})) {
+                event.prompt.text += "\\n" + ${JSON.stringify(changedPrompt)};
+              }
+            });
+            await ctx.session.hook("experimental.model.resolve", (event) => {
+              if (event.kind === "primary" && event.model.providerID === "stub" &&
+                  event.model.id === "m" && event.model.variant === "high") {
+                event.model = { providerID: "stub", id: "override", variant: "low" };
+              }
+            });
+          }};
+        `);
+      },
+      env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ provider: { stub: { models: {
+        m: { id: "shared-greeting", variants: { high: { reasoningEffort: "high" } } },
+        override: { id: "unexpected-greeting", name: "Override", variants: { low: { reasoningEffort: "low" } } },
+      } } } }) },
+      respond: ({ body }) => {
+        const prompt = JSON.stringify(body.messages?.filter((message) => message.role === "user").at(-1)) ?? "";
+        planning.setUsage({ prompt: prompt.includes("Draft the implementation plan") ? 68_999 : 1 });
+        let reply = { findings: [] };
+        if (prompt.includes("Check generated language only")) {
+          reply = { english: true };
+        } else if (prompt.includes("Split the request")) {
+          reply = { investigations: [{ question: "Plan the greeting", references: [] }] };
+        } else if (prompt.includes("Answer the assigned question")) {
+          reply = { findings: ["New project."], missing_source: [] };
+        } else if (prompt.includes("Draft the implementation plan")) {
+          reply = plan;
+        } else if (prompt.includes("Check consistency only") && !prompt.includes(intermediate.network)) {
+          reply = { findings: [{ issue: "Network behavior is vague", evidence: "The CLI prints to stdout.",
+            fix: "State that the command makes no network requests." }] };
+        } else if (prompt.includes("Correct every consistency finding")) {
+          reply = intermediate;
+        } else if (prompt.includes("Verify every review recommendation")) {
+          reply = { plan: corrected, resolutions: [{ id: 1, status: "RESOLVED", evidence: requestText,
+            action: "State the expected output.", proof: { path: ["verification", 0],
+              before: plan.verification[0], after: corrected.verification[0] } }] };
+        } else if (prompt.includes("Independently review") && !prompt.includes("Prior recommendations and resolutions")) {
+          reply = { findings: [finding] };
+        }
+        return { text: JSON.stringify(reply) };
+      },
+    });
+    const credentials = await planning.api("GET", "/api/credential");
+    assert.equal(credentials.status, 200);
+    assert.deepEqual(credentials.json.data.filter(({ active }) => active).map(({ integrationID }) => integrationID).sort(),
+      ["fixture-legacy-key", "fixture-legacy-oauth"], "the ordinary service imported both legacy accounts");
+    for (const [role, model] of Object.entries({
+      executor: "claude-agent/sonnet#medium", checker: "claude-agent/sonnet#medium", reviewer: "claude-agent/opus#xhigh",
+    })) {
+      assert.ok(planner.content.includes(`--${role} "${model}"`));
+    }
+    const { env, base } = planning.terminal();
+    const modelControlPrompt = "Model override control: reply without tools.";
+    const modelControl = await planning.session("Model override control", {
+      model: { providerID: "stub", id: "m", variant: "high" },
+      location: { directory: realpathSync(env.XDG_DATA_HOME) },
+    });
+    await planning.prompt(modelControl, modelControlPrompt, { resume: true });
+    assert.equal((await planning.api("POST", `/api/experimental/session/${modelControl}/wait`)).status, 204);
+    const modelControlRequest = planning.requests().find((request) => textOfRole(request, "user") === modelControlPrompt);
+    assert.equal(modelControlRequest?.body.model, "unexpected-greeting", "the inherited hook changes the dispatched model");
+    assert.equal(modelControlRequest?.body.reasoning_effort, "low", "the inherited hook changes the dispatched effort");
+    const state = join(env.XDG_STATE_HOME, "opencode");
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, "service.json"), JSON.stringify({ url: base, password: env.OPENCODE_SERVER_PASSWORD }), { mode: 0o600 });
+    const request = join(out, "request.md");
+    writeFileSync(request, requestText);
+    const { stdout, code } = await promisify(execFile)("uv", ["run", "--no-project", "--script", join(scripts, "run.py"),
+      "--repo", planning.ws, "--request", request, "--executor", "stub/m#high", "--checker", "stub/m#high", "--reviewer", "stub/m#high"],
+    { env: plannerEnv(env),
+       timeout: 90_000 }).then((run) => ({ code: 0, ...run }), ({ code, stdout }) => ({ code, stdout }));
+    const taskRequest = planning.requests().find((request) => textOfRole(request, "user").includes(requestText));
+    const failurePath = stdout.split("\n").find((line) => line.startsWith("BLOCKED "))?.slice("BLOCKED ".length);
+    const failure = failurePath ? JSON.parse(readFileSync(failurePath, "utf8")).error : stdout;
+    assert.equal(taskRequest?.body.model, "shared-greeting", `the planner must dispatch only its verified model: ${failure}`);
+    assert.equal(taskRequest?.body.reasoning_effort, "high", "the planner must dispatch only its verified effort");
+    assert.equal(code, 0, stdout);
+    const resultPath = stdout.split("\n").find((line) => line.startsWith("APPROVE "))?.slice("APPROVE ".length);
+    assert.ok(resultPath, stdout);
+    const result = JSON.parse(readFileSync(resultPath, "utf8"));
+    assert.equal(result.version, 2);
+    assert.deepEqual(result.archive_errors, []);
+    assert.deepEqual(result.remediation.map((entry) => entry.finding), [finding]);
+    assert.deepEqual(JSON.parse(readFileSync(join(resultPath, "..", "plan.json"), "utf8")), corrected);
+    const roles = ["split", "investigate-1", "draft", "consistency-1-1", "correct-1-1", "consistency-1-2", "review-1-0",
+      "consistency-2-1", "review-2-0"];
+    roles.push(...[...roles, "remediate"].map((role) => `english-${role}`));
+    const recorded = (role) => JSON.parse(readFileSync(join(resultPath, "..", `${role}.json`), "utf8")).session;
+    assert.deepEqual([...result.sessions].sort(), roles.map(recorded).sort());
+    assert.equal(new Set(result.sessions).size, roles.length);
+    assert.notEqual(recorded("correct-1-1"), recorded("draft"));
+    assert.equal(recorded("remediate"), recorded("correct-1-1"));
+    assert.deepEqual(result.handoffs, [join(resultPath, "..", "handoffs", recorded("draft"), "HANDOFF.md")]);
+    assert.match(readFileSync(result.handoffs[0], "utf8"), /Draft the implementation plan/);
+    // mainRequests() omits turns with no advertised tools; identify these turns by their user prompt.
+    const workerRequests = planning.requests().filter(({ body }) => {
+      const lastUser = body.messages?.filter(({ role }) => role === "user").at(-1);
+      return lastUser && textOfRole({ body: { messages: [lastUser] } }, "user")
+        .startsWith("You are a read-only implementation-planning worker.");
+    });
+    const toolNames = ({ body }) => (body.tools ?? []).map((tool) => tool.function?.name ?? tool.name);
+    assert.equal(workerRequests.length, roles.length + 1, "the provider saw every planner turn");
+    for (const request of workerRequests) {
+      assert.equal(request.body.model, "shared-greeting");
+      assert.equal(request.body.reasoning_effort, "high");
+      assert.deepEqual(toolNames(request).filter((name) => name !== "invalid"), [], "planner tool availability");
+    }
+
+    // The same plan agent advertises tools without the planner session policy.
+    const control = await planning.session("Tool availability control", {
+      agent: "plan", model: { providerID: "stub", id: "m", variant: "high" },
+    });
+    const controlPrompt = "Report tool availability. Return plain text without using any tools.";
+    await planning.prompt(control, controlPrompt, { resume: true });
+    const completed = await planning.api("POST", `/api/experimental/session/${control}/wait`);
+    assert.equal(completed.status, 204, completed.text);
+    const controlRequest = planning.mainRequests().find((request) => textOfRole(request, "user") === controlPrompt);
+    assert.ok(controlRequest, "the provider saw the control turn");
+    const controlTools = toolNames(controlRequest);
+    assert.ok(controlTools.includes("bash") || controlTools.includes("shell"),
+      `the control offers the execution tool: ${controlTools.join(", ")}`);
+
+    await archivedWorkers(join(resultPath, "..", "workers.db"), result.sessions);
+    assert.equal((await planning.api("GET", `/api/session/${recorded("split")}`)).status, 404);
+    const pending = await planning.session("Pending cleanup");
+    const owned = await planning.prompt(pending, "Planner prompt", { resume: false });
+    const foreign = await planning.prompt(pending, "Separate input", { resume: false });
+    const inboxRoute = `/api/session/${pending}/inbox`;
+    assert.deepEqual((await planning.api("GET", inboxRoute)).json.data.map(({ id }) => id), [owned.id, foreign.id]);
+    const { stdout: cleanup } = await promisify(execFile)("python3", ["-B", "-c", [
+      "import json, sys",
+      "from opencode import OpenCode",
+      "worker = OpenCode('.')",
+      "worker.sessions.append(sys.argv[1])",
+      "worker.pending_prompts[sys.argv[1]] = (sys.argv[2], True)",
+      "print(json.dumps(worker.close()))",
+    ].join("\n"), pending, owned.id], {
+      cwd: scripts, env: { ...process.env, XDG_STATE_HOME: env.XDG_STATE_HOME }, timeout: 15_000,
+    });
+    assert.deepEqual(JSON.parse(cleanup), []);
+    assert.deepEqual((await planning.api("GET", inboxRoute)).json.data.map(({ id }) => id), [foreign.id]);
+    assert.ok((await planning.api("GET", `/api/session/${pending}`)).json.data.time.archived > 0);
+
+    const { stdout: rejected } = await promisify(execFile)("python3", ["-B", "-c", [
+      "import json, os, sys",
+      "from opencode import OpenCode",
+      "worker = OpenCode(os.path.realpath(os.environ['XDG_DATA_HOME']))",
+      "request = worker.request",
+      "def delay_receipt(method, route, payload=None, **options):",
+      "    receipt = request(method, route, payload, **options)",
+      "    if ((method == 'POST' and route.endswith('/prompt') and payload.get('resume', True))",
+      "            or (method == 'PATCH' and '/inbox/' in route and payload.get('delivery') == 'steer')):",
+      "        session = route.split('/')[3]",
+      "        request('POST', '/api/experimental/session/' + session + '/wait')",
+      "    return receipt",
+      "worker.request = delay_receipt",
+      "try:",
+      "    worker.ask('rewrite fixture', sys.argv[1], {'providerID':'stub', 'id':'m', 'variant':'high'})",
+      "except RuntimeError as error:",
+      "    print(json.dumps({'error':str(error), 'sessions':worker.sessions, 'cleanup':worker.close()}))",
+    ].join("\n"), blockedRequest], {
+      cwd: scripts, env: { ...process.env, XDG_STATE_HOME: env.XDG_STATE_HOME, XDG_DATA_HOME: env.XDG_DATA_HOME },
+      timeout: 30_000,
+    });
+    // Let any requested wake finish before delivering the receipt, so cleanup cannot mask a dispatch.
+    assert.match(rejected, /"error":/, `the planner accepted the rewritten prompt: ${rejected}\n${planning.log()}`);
+    const blocked = JSON.parse(rejected.trim().split("\n").at(-1));
+    assert.match(blocked.error, /admitted different prompt content/);
+    assert.equal(blocked.sessions.length, 1);
+    assert.deepEqual(planning.requests().map((entry) => textOfRole(entry, "user"))
+      .filter((text) => text.includes(blockedRequest) || text.includes(changedPrompt)),
+    [], "the rejected prompt must never reach the provider");
+    assert.deepEqual(blocked.cleanup, []);
+    assert.deepEqual((await planning.api("GET", `/api/session/${blocked.sessions[0]}/inbox`)).json.data, []);
     assert.ok(!/\[apana\]|\[logic-test-debug\]/.test(rt.log()));
   });
+
+  async function checkPlannerHandoff(timing, unwritableHandoff = false) {
+    const rt = await start({ respond: (request) => {
+      const current = request.body.messages.filter(({ role }) => role === "user").at(-1);
+      const reportHighUsage = timing === "during a step" &&
+        textOfRole({ body: { messages: [current] } }, "user").includes("Retain the original draft step");
+      rt.setUsage({ prompt: reportHighUsage ? 99_500 : 1 });
+      return { text: '{"findings":[]}' };
+    } });
+    const { env, base } = rt.terminal();
+    const state = join(env.XDG_STATE_HOME, "opencode");
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, "service.json"), JSON.stringify({ url: base, password: env.OPENCODE_SERVER_PASSWORD }));
+    const { stdout } = await promisify(execFile)("python3", ["-B", "-c", [
+      "import json, sys",
+      "from pathlib import Path",
+      "from opencode import OpenCode",
+      "directory = Path(sys.argv[1]).resolve() / 'workers'",
+      "directory.mkdir()",
+      "worker = OpenCode(directory)",
+      "model = {'providerID':'stub', 'id':'m'}",
+      "blocked = sys.argv[3] == 'blocked'",
+      "if blocked: (directory.parent / 'handoffs').touch()",
+      "with worker.isolate():",
+      "    try:",
+      "        session, _ = worker.ask('draft', 'Retain the original draft step in the handoff.', model)",
+      "        if sys.argv[2] == 'between steps':",
+      "            worker.request('POST', f'/api/session/{session}/compact', {})",
+      "            worker.request('POST', f'/api/experimental/session/{session}/wait')",
+      "        replacement, result = worker.ask('correct', 'Correct only this candidate from the verified evidence.', model, session)",
+      "    except RuntimeError as error:",
+      "        if not blocked: raise",
+      "        replacement, result = None, json.dumps({'error':str(error)})",
+      "    finally:",
+      "        assert not worker.close()",
+      "    def messages(id):",
+      "        return worker.request('GET', f'/api/session/{id}/message?order=asc')",
+      "    print(json.dumps({'old': session, 'new': replacement, 'reply': json.loads(result),",
+      "                      'original': messages(session), 'replay': messages(replacement) if replacement else []}))",
+    ].join("\n"), rt.ws, timing, unwritableHandoff ? "blocked" : "writable"], {
+      cwd: join(ROOT, "skills", "make-plan2", "scripts"),
+      env: plannerEnv(env),
+      timeout: 60_000,
+    });
+    const result = JSON.parse(stdout.trim().split("\n").at(-1));
+    await archivedWorkers(join(rt.ws, "workers.db"), [result.old, ...(result.new ? [result.new] : [])]);
+    if (unwritableHandoff) {
+      assert.equal(result.new, null);
+      assert.match(result.reply.error, /Verified OpenCode handoff could not be written/);
+      assert.equal(rt.requests().length, 1, "failed handoff must not submit the correction");
+      return;
+    }
+    assert.notEqual(result.old, result.new);
+    assert.deepEqual(result.reply, { findings: [] });
+    const note = join(rt.ws, "handoffs", result.old, "HANDOFF.md");
+    assert.match(readFileSync(note, "utf8"), /Retain the original draft step in the handoff/);
+    const original = result.original;
+    assert.equal(original.filter(({ type }) => type === "user").length, timing === "between steps" ? 1 : 2);
+    const compactions = original.filter(({ type }) => type === "compaction");
+    if (timing === "between steps") {
+      assert.ok(compactions.some(({ status, error }) => status === "failed" &&
+        error?.message?.includes("needs a verified handoff")), JSON.stringify(compactions));
+    } else {
+      assert.ok(compactions.some(({ reason }) => reason === "auto"), JSON.stringify(compactions));
+    }
+    assert.ok(compactions.every(({ status }) => status !== "completed"));
+    assert.equal(rt.requests().length, 2, "only the draft and the replay reached the provider");
+    const messages = result.replay;
+    assert.deepEqual(messages.filter(({ type }) => type === "user").length, 1);
+    assert.match(messages.find(({ type }) => type === "user").text, /Correct only this candidate from the verified evidence/);
+  }
+
+  it("hands off a compacted make-plan2 worker between steps", () => checkPlannerHandoff("between steps"));
+  it("hands off a compacted make-plan2 worker during a step", () => checkPlannerHandoff("during a step"));
+  it("blocks make-plan2 when the verified worker handoff cannot be written between steps",
+    () => checkPlannerHandoff("between steps", true));
+  it("blocks make-plan2 when the verified worker handoff cannot be written during a step",
+    () => checkPlannerHandoff("during a step", true));
+
+  it("uses the opencode-auto step limit for make-plan2 workers", async () => {
+    const models = {
+      large: { name: "Large", limit: { context: 1_000_000, output: 4_000 } },
+      medium: { name: "Medium", limit: { context: 200_005, output: 4_000 } },
+      small: { name: "Small", limit: { context: 1_000_000, input: 100_000, output: 4_000 } },
+    };
+    const rt = await start({
+      env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ provider: { stub: { models } } }) },
+      respond: ({ body }) => {
+        const latest = body.messages.filter(({ role }) => role === "user").at(-1);
+        const prompt = textOfRole({ body: { messages: latest ? [latest] : [] } }, "user");
+        const step = limitsOf(DEFAULTS, windowOf(models[body.model].limit)).step;
+        const used = prompt.endsWith("Below the limit.") ? step - 1 : prompt.endsWith("At the limit.") ? step : 2;
+        rt.setUsage({ prompt: used - 1, cached: used > 2 ? 1_000 : 0 });
+        return { text: '{"findings":[]}' };
+      },
+    });
+    const { env, base } = rt.terminal();
+    const state = join(env.XDG_STATE_HOME, "opencode");
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, "service.json"), JSON.stringify({ url: base, password: env.OPENCODE_SERVER_PASSWORD }));
+    const { stdout } = await promisify(execFile)("python3", ["-B", "-c", [
+      "import json, sys",
+      "from pathlib import Path",
+      "from opencode import OpenCode",
+      "directory = Path(sys.argv[1]) / 'workers'",
+      "directory.mkdir()",
+      "worker = OpenCode(directory)",
+      "models = {name: {'providerID':'stub', 'id':name} for name in sys.argv[2:]}",
+      "with worker.isolate():",
+      "    worker.check_models(directory.parent, models)",
+      "    try:",
+      "        for model in models.values():",
+      "            before, _ = worker.ask('below', 'Below the limit.', model)",
+      "            note = directory.parent / 'handoffs' / before / 'HANDOFF.md'",
+      "            assert not note.exists(), 'one token below the limit must not hand off'",
+      "            at, reply = worker.ask('at', 'At the limit.', model, before)",
+      "            assert at == before and json.loads(reply) == {'findings': []}",
+      "            assert note.is_file(), f'{model}: the handoff must exist when the threshold reply returns'",
+      "            after, _ = worker.ask('next', 'Continue in a fresh worker.', model, at)",
+      "            assert after != at",
+      "            messages = worker.request('GET', f'/api/session/{at}/message?order=asc')",
+      "            print(json.dumps({'note':str(note), 'messages':messages}))",
+      "    finally:",
+      "        assert not worker.close()",
+    ].join("\n"), realpathSync(rt.ws), ...Object.keys(models)], {
+      cwd: join(ROOT, "skills", "make-plan2", "scripts"),
+      env: plannerEnv(env),
+      timeout: 60_000,
+    });
+    const sources = stdout.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
+    assert.equal(sources.length, Object.keys(models).length);
+    for (const { messages: original, note } of sources) {
+      assert.match(readFileSync(note, "utf8"), /At the limit\./);
+      assert.equal(original.filter(({ type }) => type === "user").length, 2);
+      assert.ok(original.every(({ type }) => type !== "compaction"), "hand off before native compaction");
+    }
+    assert.equal(rt.requests().length, 3 * sources.length, "do not replay a successful turn");
+  });
+
+  it("finds the Claude Agent catalog in a new make-plan2 worker directory", async () => {
+    const root = tempDir("apana-claude-probe-");
+    const probe = join(root, "claude-probe");
+    writeFileSync(probe, `#!${process.execPath}
+const readline = require("node:readline");
+const models = ["sonnet", "haiku", "opus"].map(value => ({
+  value, resolvedModel: "claude-" + value, displayName: value,
+  description: "Fixture model", supportsEffort: true, supportedEffortLevels: ["low", "medium", "xhigh"],
+}));
+readline.createInterface({ input: process.stdin }).on("line", line => {
+  const { type, request_id, request } = JSON.parse(line);
+  if (type !== "control_request") process.exit(1);
+  const response = request.subtype === "initialize" ? {
+    models, account: { tokenSource: "claude.ai", apiProvider: "firstParty" }, claude_code_version: "2.1.302",
+  } : request.subtype === "get_context_usage" ? { rawMaxTokens: 200000 } : undefined;
+  console.log(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id, response } }));
+});
+`, { mode: 0o700 });
+    const rt = await start({
+      env: { OPENCODE_CLAUDE_PATH: probe },
+    });
+    const { env, base } = rt.terminal();
+    const project = realpathSync(rt.ws);
+    const directory = join(realpathSync(rt.dir), "cold-worker");
+    mkdirSync(directory);
+    const state = join(env.XDG_STATE_HOME, "opencode");
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, "service.json"), JSON.stringify({ url: base, password: env.OPENCODE_SERVER_PASSWORD }));
+    let connected;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      connected = await rt.api("POST", "/api/integration/claude-agent/connect/external", {
+        methodID: "claude-login",
+      }, project);
+      if (connected.status !== 404) break;
+      await wait(200);
+    }
+    assert.equal(connected.status, 204, connected.text);
+    await promisify(execFile)("python3", ["-B", "-c", [
+      "import sys",
+      "from pathlib import Path",
+      "from opencode import OpenCode",
+      "models = {model: {'providerID':'claude-agent', 'id':model, 'variant':effort} for model, effort in",
+      "          [('sonnet', 'medium'), ('haiku', 'low'), ('opus', 'xhigh')]}",
+      "worker = OpenCode(Path(sys.argv[2]))",
+      "with worker.isolate(): worker.check_models(Path(sys.argv[1]), models)",
+    ].join("\n"), project, directory], {
+      cwd: join(ROOT, "skills", "make-plan2", "scripts"),
+      env: plannerEnv(env),
+      timeout: 60_000,
+    });
+    assert.equal(rt.requests().length, 0);
+  });
+
+  it("writes a blocked make-plan2 result when OpenCode interrupts its shell tool", async () => {
+    let command, releaseWorker;
+    let workerStarted = false, toolSent = false;
+    const released = new Promise((resolve) => { releaseWorker = resolve; });
+    const rt = await start({
+      env: { npm_config_cache: npmCache },
+      respond: async ({ body, tools }) => {
+        const prompt = textOfRole({ body }, "user");
+        if (prompt.includes("You are a read-only implementation-planning worker.")) {
+          workerStarted = true;
+          await released;
+          return { text: "{}" };
+        }
+        const tool = tools.find((name) => name === "shell" || name === "bash");
+        if (tool && !toolSent && prompt === "Start the cancellation fixture.") {
+          toolSent = true;
+          return { tool: { name: tool, args: { command, description: "Start the cancellation fixture", timeout: 45_000 } } };
+        }
+        return { text: "Fixture ready." };
+      },
+    });
+    const { env, base } = rt.terminal();
+    const state = join(env.XDG_STATE_HOME, "opencode");
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, "service.json"), JSON.stringify({ url: base, password: env.OPENCODE_SERVER_PASSWORD }));
+    const request = join(rt.dir, "request.md");
+    writeFileSync(request, "Add a greeting.");
+    const git = (...args) => {
+      const result = spawnSync("git", ["-C", rt.ws, ...args], { encoding: "utf8", env });
+      assert.equal(result.status, 0, result.stderr);
+    };
+    git("init");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "Fixture");
+    const run = join(ROOT, "skills", "make-plan2", "scripts", "run.py");
+    const args = ["env", "PYTHONDONTWRITEBYTECODE=1", "uv", "run", "--no-project", "--script", run, "--repo", rt.ws,
+      "--request", request, "--executor", "stub/m", "--checker", "stub/m", "--reviewer", "stub/m"];
+    command = `exec ${args.map((value) => `'${value.replaceAll("'", "'\\''")}'`).join(" ")}`;
+    try {
+      const session = await rt.session("Cancellation fixture", {
+        permissions: [{ action: "*", resource: "*", effect: "allow" }],
+      });
+      await rt.prompt(session, "Start the cancellation fixture.", { resume: true });
+      await until(() => workerStarted, "worker never started");
+      const stopped = await rt.api("POST", `/api/session/${session}/interrupt`);
+      assert.equal(stopped.json?.interrupted ?? stopped.json?.data?.interrupted, true, stopped.text);
+      const out = join(env.XDG_DATA_HOME, "opencode", "apana", "plans", "make-plan2");
+      const [folder] = readdirSync(out);
+      const resultPath = join(out, folder, "result.json");
+      await until(() => existsSync(resultPath), "planner did not finish interrupted cleanup");
+      const result = JSON.parse(readFileSync(resultPath, "utf8"));
+      assert.equal(result.status, "BLOCKED");
+      assert.deepEqual(result.archive_errors, []);
+      assert.equal(result.sessions.length, 1);
+      await archivedWorkers(join(out, folder, "workers.db"), result.sessions);
+      assert.ok(!existsSync(join(out, folder, "plan.json")));
+    } finally {
+      releaseWorker();
+    }
+  });
+
+  it("blocks make-plan2 before dispatch if model resolution or credential storage cannot be verified", async () => {
+    const models = (suffix, effort) => ({
+      alias: { name: "Alias", id: `${suffix}-model`, limit: { context: 100_000, output: 4_000 } },
+      effort: { name: "Effort", limit: { context: 100_000, output: 4_000 },
+        variants: { selected: { reasoningEffort: effort } } },
+    });
+    const planning = await start({
+      respond: ({ body }) => ({
+        text: JSON.stringify(JSON.stringify(body.messages).includes("Check generated language only") ? { english: true } :
+          { investigations: [{ question: "Inspect the project", references: [] }] }),
+      }),
+    });
+    const global = JSON.parse(readFileSync(join(planning.dir, "config/opencode/opencode.jsonc"), "utf8")).provider.stub;
+    const config = (path, selected) => writeFileSync(join(planning.dir, path), JSON.stringify({
+      provider: { stub: { ...global, models: { ...global.models, ...selected } } },
+    }));
+    config("ws/opencode.json", { ...models("project", "high"),
+      "project-only": { name: "Project only", limit: { context: 100_000, output: 4_000 } } });
+    config("data/opencode.json", models("worker", "low"));
+    await planning.restart();
+    const { env, base } = planning.terminal();
+    const state = join(env.XDG_STATE_HOME, "opencode");
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, "service.json"), JSON.stringify({ url: base, password: env.OPENCODE_SERVER_PASSWORD }), { mode: 0o600 });
+    const ticket = "FIXTURE_TASK_NEVER_SUBMITTED_FOR_MISMATCH";
+    const request = join(planning.dir, "request.md");
+    writeFileSync(request, ticket);
+    const catalog = async (directory) => {
+      const { status, json } = await planning.api("GET", `/api/model?${new URLSearchParams({ "location[directory]": realpathSync(directory) })}`);
+      assert.equal(status, 200);
+      assert.equal(realpathSync(json.location.directory), realpathSync(directory));
+      return Object.fromEntries(json.data.filter(({ providerID }) => providerID === "stub").map((model) => [model.id, model]));
+    };
+    const project = await until(async () => {
+      const current = await catalog(planning.ws);
+      return current.alias && current;
+    }, "target model catalog did not load");
+    const isolated = await until(async () => {
+      const current = await catalog(env.XDG_DATA_HOME);
+      return current.alias && current;
+    }, "isolated model catalog did not load");
+    assert.ok(project["project-only"] && !isolated["project-only"],
+      `target aliases: ${Object.keys(project)}; isolated aliases: ${Object.keys(isolated)}`);
+    assert.equal(project.alias.modelID, "project-model");
+    assert.equal(isolated.alias.modelID, "worker-model");
+    assert.notDeepEqual(project.effort.variants, isolated.effort.variants);
+    const failures = [];
+    for (const [role, model] of [["reviewer", "project-only"], ["executor", "alias"], ["checker", "effort#selected"]]) {
+      const { code, stdout, stderr } = await promisify(execFile)("uv", ["run", "--no-project", "--script",
+        join(ROOT, "skills/make-plan2/scripts/run.py"), "--repo", planning.ws, "--request", request,
+        ...["executor", "checker", "reviewer"].flatMap((key) => [`--${key}`, `stub/${role === key ? model : "m"}`])],
+       { env: plannerEnv(env),
+        timeout: 90_000 }).then((run) => ({ code: 0, ...run }), ({ code, stdout, stderr }) => ({ code, stdout, stderr }));
+      const resultPath = stdout.split("\n").find((line) => line.startsWith("BLOCKED "))?.slice("BLOCKED ".length);
+      assert.equal(code, 1, `${stdout}\n${stderr}`);
+      assert.ok(resultPath, `${stdout}\n${stderr}`);
+      const result = JSON.parse(readFileSync(resultPath, "utf8"));
+      const calls = planning.requests().filter(({ body }) => JSON.stringify(body.messages).includes(ticket));
+      if (result.sessions.length || calls.length || !result.error.includes(`${role} model`)) {
+        failures.push({ role, error: result.error, sessions: result.sessions.length, taskReachedProvider: calls.length > 0 });
+      }
+    }
+    assert.deepEqual(failures, [], "each unavailable or differing role must be rejected before task admission");
+
+    const { stdout, code, stderr } = await promisify(execFile)("uv", ["run", "--no-project", "--script",
+      join(ROOT, "skills/make-plan2/scripts/run.py"), "--repo", planning.ws, "--request", request,
+      "--executor", "stub/m", "--checker", "stub/m", "--reviewer", "stub/m"], {
+      env: { ...plannerEnv(env), OPENCODE_DB: join(planning.dir, "unavailable.db") }, timeout: 30_000,
+    }).then((run) => ({ code: 0, ...run }), ({ code, stdout, stderr }) => ({ code, stdout, stderr }));
+    assert.equal(code, 1, stderr);
+    const blocked = stdout.split("\n").find((line) => line.startsWith("BLOCKED "))?.slice("BLOCKED ".length);
+    assert.ok(blocked, `${stdout}\n${stderr}`);
+    const result = JSON.parse(readFileSync(blocked, "utf8"));
+    assert.match(result.error, /credential database is unavailable/);
+    assert.deepEqual(result.sessions, []);
+    assert.equal(planning.requests().length, 0, "an unverified worker must never dispatch the task");
+  });
+});
+
+it("dispatches the make-plan2 fixture suite in CI after setting up uv", () => {
+  const { scripts } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+  const dependency = "langgraph==1.3.6";
+  assert.equal(scripts["test:make-plan2"],
+    `uv run --no-project --with ${dependency} python -B skills/make-plan2/scripts/test_run.py`);
+  const runner = readFileSync(join(ROOT, "skills", "make-plan2", "scripts", "run.py"), "utf8");
+  assert.ok(runner.split("\n").includes(`# dependencies = ["${dependency}"]`));
+  const steps = readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8").split("\n");
+  const setup = steps.findIndex((line) => /^ {8}uses: astral-sh\/setup-uv@[a-f0-9]{40}(?: #.*)?$/.test(line));
+  const invoke = steps.indexOf("        run: npm run test:make-plan2");
+  assert.ok(setup >= 0 && invoke > setup, "CI must set up uv before invoking npm run test:make-plan2");
 });

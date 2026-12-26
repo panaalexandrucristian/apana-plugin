@@ -91,9 +91,9 @@ describe("the text of a skill in OpenCode", () => {
     assert.match(compact.content, /records such a run as a failed compaction/);
     assert.ok(!compact.content.includes("Stop hook"));
   });
-  it("hides from the model's list only the skills that say disable-model-invocation", async () => {
+  it("marks the skills that say disable-model-invocation as explicit-only in the catalog", async () => {
     const { skills } = await loadCatalog();
-    assert.deepEqual(skills.filter((s) => !s.autoinvoke).map((s) => s.id), ["compact-session"]);
+    assert.deepEqual(skills.filter((s) => !s.autoinvoke).map((s) => s.id), ["compact-session", "make-plan2"]);
   });
   it("reads a changed SKILL.md when the catalog is loaded again (an edit needs a new setup, not a watcher)", async () => {
     const root = tempDir();
