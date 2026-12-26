@@ -1364,6 +1364,7 @@ class PlanningGraphTest(unittest.TestCase):
                  "settings": {"apiKey": private}, "variants": [{"id": ref["variant"]}]}
         cases = {
             "duplicate": ([model, model], None, "Cannot verify"),
+            "malformed identity": ([{**model, "id": 123}], None, "Cannot verify"),
             "disabled": ([{**model, "enabled": False}], None, "unavailable"),
             "missing package": ([{**model, "package": None}], None, "Cannot verify"),
             "unknown effort": ([{**model, "variants": [{"id": "different"}]}], None, "unavailable"),
@@ -1418,6 +1419,115 @@ class PlanningGraphTest(unittest.TestCase):
         self.assertEqual(worker.calls[0][0], "split")
         locations = [call.kwargs["location"] for call in worker.request.call_args_list if call.args[1] == "/api/model"]
         self.assertEqual(locations, [str(source.repo)] * 2 + [worker.directory] * 2)
+
+    def test_model_preflight_dispatches_exact_selections_after_cold_catalog_publication(self):
+        refs = {role: model_ref(selection) for role, selection in {
+            "executor": "openai/gpt-6.2-sol#xhigh",
+            "checker": "claude-agent/sonnet#low",
+            "reviewer": "claude-agent/opus#xhigh",
+        }.items()}
+        models = [{**ref, "modelID": ref["id"], "enabled": True, "package": "fixture",
+                   "variants": [{"id": ref["variant"]}]} for ref in refs.values()]
+        other_model = {**models[1], "id": "haiku", "modelID": "haiku"}
+        root, source = self.queue_fixture()
+        worker = ScriptedWorker(self.queue_replies({}))
+        worker.directory = str(root / "workers")
+        worker.step_limits = {}
+        worker.check_models = OpenCode.check_models.__get__(worker)
+        now = 0
+        real_wait = worker.cancelled.wait
+
+        def wait(seconds=None):
+            nonlocal now
+            if seconds is None:
+                return real_wait()
+            now += seconds
+            return False
+
+        def request(method, route, *, location, **kwargs):
+            self.assertEqual(method, "GET")
+            if route == "/api/model":
+                # The presence of an unrelated model does not establish that the exact selection is ready.
+                if location == worker.directory and now < 9.5:
+                    return [models[0], other_model]
+                return models
+            self.assertTrue(route.startswith("/api/provider/"))
+            return {"id": route.rsplit("/", 1)[-1]}
+
+        worker.request = request
+        with patch("opencode.monotonic", lambda: now), patch.object(worker.cancelled, "wait", wait), \
+                patch("run.model_ref", side_effect=refs.values()):
+            status, _, result = self.run_queue_cli(root, source, worker)
+        self.assertEqual(status, 0, result.get("error"))
+        self.assertEqual(result["status"], "APPROVE")
+        self.assertEqual(result["models"], refs)
+        self.assertGreaterEqual(now, 9.5)
+        self.assertLess(now, 10)
+        dispatched = {role: model for role, _, _, model, _ in worker.calls}
+        self.assertEqual(dispatched["split"], refs["executor"])
+        self.assertEqual(dispatched["consistency-1-1"], refs["checker"])
+        self.assertEqual(dispatched["review-1-0"], refs["reviewer"])
+
+    def test_model_preflight_caps_a_slow_read_at_the_catalog_deadline(self):
+        root, source = self.queue_fixture()
+        worker = ScriptedWorker({})
+        worker.directory = str(root / "workers")
+        worker.check_models = OpenCode.check_models.__get__(worker)
+        now = 0
+        read_timeouts = []
+        real_wait = worker.cancelled.wait
+
+        def wait(seconds=None):
+            nonlocal now
+            if seconds is None:
+                return real_wait()
+            now += seconds
+            return False
+
+        def request(method, route, *, location, timeout=20, **kwargs):
+            nonlocal now
+            self.assertEqual((method, route, location), ("GET", "/api/model", str(source.repo)))
+            read_timeouts.append(timeout)
+            now += min(timeout, 10)
+            if timeout < 10:
+                raise TimeoutError("FIXTURE_TRANSPORT_DETAIL")
+            return []
+
+        worker.request = request
+        with patch("opencode.monotonic", lambda: now), patch.object(worker.cancelled, "wait", wait):
+            status, _, result = self.run_queue_cli(root, source, worker)
+        self.assertEqual(status, 1)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn("Cannot verify the executor model and effort in the target project", result["error"])
+        self.assertNotIn("FIXTURE_TRANSPORT_DETAIL", result["error"])
+        self.assertAlmostEqual(now, 65)
+        self.assertGreater(read_timeouts[-1], 0)
+        self.assertLess(read_timeouts[-1], 10)
+        self.assertFalse(worker.calls)
+        self.assertFalse(result["sessions"])
+
+    def test_model_preflight_cancellation_during_catalog_wait_blocks_dispatch(self):
+        root, source = self.queue_fixture()
+        worker = ScriptedWorker({})
+        worker.directory = str(root / "workers")
+        worker.check_models = OpenCode.check_models.__get__(worker)
+        worker.request = Mock(return_value=[])
+        real_wait = worker.cancelled.wait
+
+        def wait(seconds=None):
+            if seconds is None:
+                return real_wait()
+            worker.cancelled.set()
+            return True
+
+        with patch.object(worker.cancelled, "wait", wait):
+            status, _, result = self.run_queue_cli(root, source, worker)
+        self.assertEqual(status, 1)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["error"], "OpenCode planner cancelled")
+        worker.request.assert_called_once()
+        self.assertFalse(worker.calls)
+        self.assertFalse(result["sessions"])
 
     def test_defect3_only_proves_the_reviewed_element_and_preserves_it_through_correction(self):
         root, source = self.queue_fixture()

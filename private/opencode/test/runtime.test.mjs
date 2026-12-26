@@ -1470,7 +1470,7 @@ describe("the plugin as an installed package", { skip: plannerSkip, timeout: 300
     assert.equal(rt.requests().length, 3 * sources.length, "do not replay a successful turn");
   });
 
-  it("finds the Claude Agent catalog in a new make-plan2 worker directory", async () => {
+  it("waits for the delayed Claude Agent catalog in a new make-plan2 worker directory", async () => {
     const root = tempDir("apana-claude-probe-");
     const probe = join(root, "claude-probe");
     writeFileSync(probe, `#!${process.execPath}
@@ -1485,7 +1485,11 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
   const response = request.subtype === "initialize" ? {
     models, account: { tokenSource: "claude.ai", apiProvider: "firstParty" }, claude_code_version: "2.1.302",
   } : request.subtype === "get_context_usage" ? { rawMaxTokens: 200000 } : undefined;
-  console.log(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id, response } }));
+  const reply = () => console.log(JSON.stringify({
+    type: "control_response", response: { subtype: "success", request_id, response },
+  }));
+  if (request.subtype === "initialize") setTimeout(reply, 3500);
+  else reply();
 });
 `, { mode: 0o700 });
     const rt = await start({

@@ -6,6 +6,7 @@ import subprocess
 import sys
 from contextlib import contextmanager
 from functools import partial
+from itertools import count
 from math import floor
 from pathlib import Path
 from queue import Empty, Queue
@@ -208,21 +209,34 @@ class OpenCode:
         # V2 projects provider/model settings into /api/model; /api/provider also exposes provider-wide options.
         catalogs, providers = {}, {}
         requested = {(ref["providerID"], ref["id"]) for ref in roles.values()}
+        needs_claude = any(provider == "claude-agent" for provider, _ in requested)
 
         def catalog(directory):
             if directory not in catalogs:
-                for attempt in range(10):
-                    models = self.request("GET", "/api/model", cancellable=True, location=directory)
+                # Claude Agent can spend 30s each on initialization and context discovery before publishing.
+                deadline = monotonic() + 65 if needs_claude else float("inf")
+                entries = {}
+                for attempt in count(1):
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        break
+                    models = self.request("GET", "/api/model", timeout=min(20, remaining), cancellable=True,
+                                          location=directory)
+                    self.check_cancelled()
                     if not isinstance(models, list):
                         raise ValueError("Invalid model catalog")
                     entries = {(model["providerID"], model["id"]): model for model in models}
+                    if not all(isinstance(part, str) and part for key in entries for part in key):
+                        raise ValueError("Invalid model identity")
                     if len(entries) != len(models):
                         raise ValueError("Ambiguous model catalog")
-                    if requested <= entries.keys() or attempt == 9:
-                        catalogs[directory] = entries
+                    if monotonic() >= deadline:
+                        raise TimeoutError("Model catalog request exceeded the readiness deadline")
+                    if requested <= entries.keys() or (not needs_claude and attempt == 10):
                         break
-                    # A new location may respond before its provider plugins have registered.
-                    self.cancelled.wait(0.2)
+                    if self.cancelled.wait(max(0, min(0.2, deadline - monotonic()))):
+                        self.check_cancelled()
+                catalogs[directory] = entries
             return catalogs[directory]
 
         def resolve(directory, ref):
