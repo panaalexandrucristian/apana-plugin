@@ -471,7 +471,9 @@ def model_ref(value):
 def main():
     parser = argparse.ArgumentParser(description="Run the English LangGraph implementation planner in OpenCode")
     parser.add_argument("--repo", type=Path, required=True, help="repository or new project root")
-    parser.add_argument("--request", type=Path, required=True, help="task and confirmed decisions")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--request", type=Path, help="task and confirmed decisions")
+    mode.add_argument("--check-models-only", action="store_true", help="check the model selections without sending a task")
     parser.add_argument("--ref", help="baseline Git ref (default: HEAD)")
     parser.add_argument("--source", action="append", default=[], help="repository-relative source hint; repeatable")
     parser.add_argument("--executor", type=model_ref, default="claude-agent/sonnet#medium",
@@ -481,13 +483,17 @@ def main():
     parser.add_argument("--reviewer", type=model_ref, default="claude-agent/opus#xhigh",
                         help="provider/model[#effort] for both reviews")
     args = parser.parse_args()
-    request = args.request.read_text(encoding="utf-8")
-    if not request.strip():
-        parser.error("--request is empty")
-    if has_credential(request, request=True):
-        parser.error("--request contains a possible credential; remove it from the request and retry")
+    if args.check_models_only:
+        if args.ref is not None or args.source:
+            parser.error("--ref and --source require --request")
+    else:
+        request = args.request.read_text(encoding="utf-8")
+        if not request.strip():
+            parser.error("--request is empty")
+        if has_credential(request, request=True):
+            parser.error("--request contains a possible credential; remove it from the request and retry")
     repo = args.repo.resolve(strict=True)
-    source = Evidence(repo, args.ref, args.source)
+    source = None if args.check_models_only else Evidence(repo, args.ref, args.source)
     data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     output = (data / "opencode/apana/plans/make-plan2").resolve()
     if output.is_relative_to(repo):
@@ -501,21 +507,24 @@ def main():
     interrupted = None
     cancellation = ExitStack()
     models = {"executor": args.executor, "checker": args.checker, "reviewer": args.reviewer}
-    result = {"baseline": source.commit or None, "models": models, "status": "BLOCKED"}
+    result = {"baseline": source.commit if source and source.commit else None, "models": models, "status": "BLOCKED"}
     try:
         worker = OpenCode(worker_directory)
         cancellation.enter_context(cancel_on_interrupt(worker))
         cancellation.enter_context(worker.isolate())
         with tracing_context(enabled=False, parent=False):
             worker.check_models(repo, models)
-            state = build_graph(request, source, out, worker, models).invoke(
-                {"reviewer": None, "answers": [], "exchanges": 0},
-                {"recursion_limit": 60, "max_concurrency": 5},
-            )
-        write_json(out / "plan.json", state["plan"])
-        result.update(status=state["verdict"], plan="plan.json", findings=state["findings"],
-                      remediation=[*state.get("earlier_remediation", []), *state.get("remediation", [])],
-                      version=state["version"])
+            if args.check_models_only:
+                result["status"] = "READY"
+            else:
+                state = build_graph(request, source, out, worker, models).invoke(
+                    {"reviewer": None, "answers": [], "exchanges": 0},
+                    {"recursion_limit": 60, "max_concurrency": 5},
+                )
+                write_json(out / "plan.json", state["plan"])
+                result.update(status=state["verdict"], plan="plan.json", findings=state["findings"],
+                              remediation=[*state.get("earlier_remediation", []), *state.get("remediation", [])],
+                              version=state["version"])
     except Exception as error:
         result["error"] = str(error)
     except KeyboardInterrupt as error:

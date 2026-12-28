@@ -278,30 +278,44 @@ class OpenCode:
             # Type-sensitive comparison; never log or save catalog settings, which can include credentials.
             return {field: json.dumps(value, sort_keys=True, allow_nan=False) for field, value in inputs.items()}
 
+        errors = []
+        provider_differs = False
         for role, ref in roles.items():
+            label = f"{role} = {ref['providerID']}/{ref['id']}"
+            if "variant" in ref:
+                label += f"#{ref['variant']}"
             resolved = []
             for name, directory in (("target project", str(target)), ("isolated worker directory", self.directory)):
                 try:
                     selection = resolve(directory, ref)
                 except Exception:
                     self.check_cancelled()
-                    raise ValueError(f"Cannot verify the {role} model and effort in the {name}; check OpenCode "
-                                     "configuration and retry") from None
+                    errors.append(f"Cannot verify the {role} model and effort in the {name} ({label}); "
+                                  "check OpenCode configuration and retry.")
+                    raise ValueError("\n".join(errors)) from None
                 if selection is None:
-                    raise ValueError(f"The {role} model or effort is unavailable in the {name}; "
-                                     "choose a selection available in both locations")
+                    errors.append(f"The {role} model or effort is unavailable in the {name} ({label}).")
+                    break
                 resolved.append(selection)
+            if len(resolved) != 2:
+                continue
             target_inputs, worker_inputs = resolved
             differences = [field for field in target_inputs if target_inputs[field] != worker_inputs[field]]
             if differences:
-                details = f"Model selection differs in: {', '.join(differences)}."
+                errors.append(f"The {role} model or effort differs between the target project and isolated worker "
+                              f"directory ({label}). Model selection differs in: {', '.join(differences)}.")
                 if {"model.package", "provider.integrationID", "provider.activation"}.intersection(differences):
-                    details += (" A configured plugin may be replacing the provider in the target project. "
-                                "The isolated worker does not load configured plugins.")
-                raise ValueError(f"The {role} model or effort differs between the target project and isolated worker "
-                                 f"directory. {details}")
+                    provider_differs = True
+                continue
             key = ref["providerID"], ref["id"]
             self.step_limits[key] = step_limit(catalog(self.directory)[key].get("limit") or {})
+        if errors:
+            if provider_differs:
+                errors.append("A configured plugin may be replacing the provider in the target project. "
+                              "The isolated worker cannot use providers supplied or replaced by configured plugins.")
+            errors.append("Choose an explicit provider, model and effort for each affected role that resolves "
+                          "identically in both locations.")
+            raise ValueError("\n".join(errors))
 
     def owns_session(self, info, settings):
         return (all(info.get(field) == settings[field] for field in ("id", "title", "agent", "permissions"))

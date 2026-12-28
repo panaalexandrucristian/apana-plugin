@@ -1181,10 +1181,14 @@ class PlanningGraphTest(unittest.TestCase):
         }
 
     def run_queue_cli(self, root, source, worker, *, seeds=(), make_worker=None,
-                      request_text="Reject duplicate queue submissions"):
-        request = root / "request.md"
-        request.write_text(request_text)
-        argv = ["run.py", "--repo", str(source.repo), "--request", str(request), "--ref", source.commit]
+                      request_text="Reject duplicate queue submissions", check_only=False):
+        argv = ["run.py", "--repo", str(source.repo)]
+        if check_only:
+            argv.append("--check-models-only")
+        else:
+            request = root / "request.md"
+            request.write_text(request_text)
+            argv.extend(["--request", str(request), "--ref", source.commit])
         for path in seeds:
             argv.extend(["--source", path])
         stdout = StringIO()
@@ -1511,6 +1515,55 @@ class PlanningGraphTest(unittest.TestCase):
                 self.assertEqual(result["sessions"], [])
                 self.assertFalse(worker.calls)
                 self.assertFalse((output / "evidence.md").exists())
+
+    def test_model_preflight_reports_each_affected_selection_before_dispatch(self):
+        models = [MODELS["executor"], MODELS["reviewer"]]
+        builtin = [{**ref, "modelID": ref["id"], "enabled": True, "package": "fixture",
+                    "family": "builtin", "limit": {"context": 256_000, "output": 0},
+                    "variants": [{"id": ref["variant"]}]} for ref in models]
+        replacement = [{**model, "package": "replacement-fixture", "family": "replacement",
+                        "limit": {"context": 224_000, "output": 0}} for model in builtin]
+        worker_provider = {"id": models[0]["providerID"]}
+        private = "FIXTURE_PRIVATE_PROVIDER_BODY"
+        target_provider = {**worker_provider, "body": {"private-option": private}}
+        for check_only in (False, True):
+            with self.subTest(check_only=check_only):
+                root, source = self.queue_fixture()
+                worker = ScriptedWorker({})
+                worker.directory = str(root / "workers")
+                worker.step_limits = {}
+                worker.request = Mock(side_effect=[replacement, target_provider, builtin, worker_provider])
+                worker.check_models = OpenCode.check_models.__get__(worker)
+                with patch("run.model_ref", side_effect=[models[0], models[0], models[1]]):
+                    status, output, result = self.run_queue_cli(root, source, worker, check_only=check_only)
+                self.assertEqual((status, result["status"]), (1, "BLOCKED"))
+                for role, selection in (("executor", "sonnet#medium"), ("checker", "sonnet#medium"),
+                                        ("reviewer", "opus#xhigh")):
+                    self.assertIn(f"{role} = claude-agent/{selection}", result["error"])
+                self.assertEqual(result["error"].count("model.package, model.family, model.limit, provider.body"), 3)
+                self.assertIn("Choose", result["error"])
+                self.assertNotIn(private, json_text(result))
+                self.assertNotIn("replacement-fixture", json_text(result))
+                self.assertEqual(worker.request.call_count, 4)
+                self.assertEqual(result["sessions"], [])
+                self.assertFalse(worker.calls)
+                self.assertFalse((output / "plan.json").exists())
+                self.assertFalse((output / "evidence.md").exists())
+
+    def test_check_models_only_does_not_read_a_request_or_build_a_plan(self):
+        root, source = self.queue_fixture()
+        worker = ScriptedWorker({})
+        worker.check_models = Mock()
+        with patch("run.build_graph", side_effect=AssertionError("planner graph started")), \
+                patch("run.Evidence", side_effect=AssertionError("baseline read")):
+            status, output, result = self.run_queue_cli(root, source, worker, check_only=True)
+        self.assertEqual((status, result["status"]), (0, "READY"))
+        worker.check_models.assert_called_once_with(source.repo, result["models"])
+        self.assertEqual(result["sessions"], [])
+        self.assertFalse(worker.calls)
+        self.assertFalse((root / "request.md").exists())
+        self.assertFalse((output / "plan.json").exists())
+        self.assertFalse((output / "evidence.md").exists())
 
     def test_model_preflight_rechecks_empty_catalogs_in_both_locations(self):
         ref = MODELS["executor"]

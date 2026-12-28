@@ -1651,6 +1651,29 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
     }
     assert.deepEqual(failures, [], "each unavailable or differing role must be rejected before task admission");
 
+    const affected = { executor: "alias", checker: "effort#selected", reviewer: "project-only" };
+    for (const [status, choices] of [["BLOCKED", affected], ["READY", {}]]) {
+      const { code, stdout, stderr } = await promisify(execFile)("uv", ["run", "--no-project", "--script",
+        join(ROOT, "skills/make-plan2/scripts/run.py"), "--repo", planning.ws, "--check-models-only",
+        ...Object.keys(affected).flatMap((role) => [`--${role}`, `stub/${choices[role] ?? "m"}`])],
+      { env: plannerEnv(env), timeout: 90_000 }).then((run) => ({ code: 0, ...run }), ({ code, stdout, stderr }) => ({ code, stdout, stderr }));
+      assert.equal(code, status === "READY" ? 0 : 1, `${stdout}\n${stderr}`);
+      const resultPath = stdout.split("\n").find((line) => line.startsWith(`${status} `))?.slice(status.length + 1);
+      assert.ok(resultPath, `${stdout}\n${stderr}`);
+      const result = JSON.parse(readFileSync(resultPath, "utf8"));
+      assert.equal(result.status, status);
+      assert.deepEqual(result.sessions, []);
+      assert.deepEqual(result.archive_errors, []);
+      for (const [role, model] of Object.entries(choices)) assert.ok(result.error.includes(`${role} = stub/${model}`), result.error);
+      if (status === "BLOCKED") {
+        assert.match(result.error, /model\.modelID/);
+        assert.match(result.error, /model\.variant/);
+        assert.doesNotMatch(result.error, /project-model|worker-model/);
+      }
+      assert.ok(!existsSync(join(resultPath, "..", "plan.json")));
+      assert.ok(!existsSync(join(resultPath, "..", "evidence.md")));
+    }
+
     const { stdout, code, stderr } = await promisify(execFile)("uv", ["run", "--no-project", "--script",
       join(ROOT, "skills/make-plan2/scripts/run.py"), "--repo", planning.ws, "--request", request,
       "--executor", "stub/m", "--checker", "stub/m", "--reviewer", "stub/m"], {
