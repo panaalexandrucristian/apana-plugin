@@ -39,7 +39,9 @@ state preconditions, fixtures, actions and expected results, including relevant 
 
 FINDINGS_FORMAT = (
     'Use {"findings":[{"issue":"specific defect","evidence":"plan plus source or requirement",'
-    '"fix":"concrete correction"}]}. An empty list means no issues. Never invent evidence.'
+    '"fix":"concrete correction","confidence":100}]}. Include only corrections for which the evidence '
+    'establishes both the defect and the correction. Omit uncertain proposals. Use an empty list if no '
+    'correction qualifies. Never invent evidence.'
 )
 IMPLEMENTATION_SOURCE = re.compile(
     r"^[ \t]*(?:(?:async|suspend|public|private|internal|protected|override|open|inline|"
@@ -96,7 +98,12 @@ def rows(obj, key, *fields, allow_empty=False):
 def check_findings(report):
     if report.keys() != {"findings"}:
         raise ValueError("Return only findings")
-    rows(report, "findings", "issue", "evidence", "fix", allow_empty=True)
+    findings = rows(report, "findings", "issue", "evidence", "fix", allow_empty=True)
+    for finding in findings:
+        if (set(finding) != {"issue", "evidence", "fix", "confidence"}
+                or type(finding["confidence"]) is not int or finding["confidence"] != 100):
+            raise ValueError("Use only issue, evidence, fix and integer confidence 100 per finding. "
+                             "Omit unsupported corrections; do not simply raise their scores.")
 
 
 def strings(obj, key, *, allow_empty=False):

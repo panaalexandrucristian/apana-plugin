@@ -48,7 +48,7 @@ PLAN = {
     "open_decisions": [],
 }
 FINDING = {"issue": "Missing rejection evidence", "evidence": "Request requires rejection.",
-           "fix": "Check the rejection result as well as the queue size."}
+           "fix": "Check the rejection result as well as the queue size.", "confidence": 100}
 EVIDENCE = {"queue.py": {2: "def enqueue(item):", 3: "    append(item)"}}
 MODELS = {"executor": model_ref("claude-agent/sonnet#medium"),
            "checker": model_ref("claude-agent/haiku#low"),
@@ -1533,7 +1533,7 @@ class PlanningGraphTest(unittest.TestCase):
         self.assertFalse(worker.calls)
         self.assertFalse(result["sessions"])
 
-    def test_defect3_only_proves_the_reviewed_element_and_preserves_it_through_correction(self):
+    def test_defect3_only_proves_the_reviewed_element(self):
         root, source = self.queue_fixture()
         old, new = "Observe the existing result.", "Observe the rejection result."
         for case in ("line", "duplicate", "addition", "displaced", "removal-restored"):
@@ -1559,29 +1559,17 @@ class PlanningGraphTest(unittest.TestCase):
                 proof = {"path": path, "before": before, "after": after}
                 remediation = {"plan": revised, "resolutions": [{**RESOLVED, "proof": proof}]}
 
-                rollback = case in ("displaced", "removal-restored")
-                corrected = {**revised, "network": "No network activity."}
-                if rollback:
-                    restored = [old, new]
-                    invalid = {**corrected, "verification": restored}
-                    fixes = {"consistency-2-1": {"findings": [FINDING]}, "correct-2-1": invalid,
-                             "correct-2-1-retry": corrected}
-                else:
-                    fixes = {}
                 worker = ScriptedWorker(self.queue_replies({
                     "draft": original, "review-1-0": {"findings": [FINDING]},
                     "remediate": remediation, "remediate-retry": remediation,
-                    "consistency-2-1": {"findings": []}, "consistency-2-2": {"findings": []},
-                    "review-2-0": {"findings": []}, **fixes,
+                    "review-2-0": {"findings": []},
                 }))
                 state = self.invoke_graph(build_graph("Reject duplicates", source, Path(output), worker, MODELS))
                 self.assertEqual(state["verdict"], "APPROVE")
-                self.assertEqual(state["plan"], corrected if rollback else revised)
+                self.assertEqual(state["plan"], revised)
                 first = next(call for call in worker.calls if call[0] == "review-1-0")
                 second = next(call for call in worker.calls if call[0] == "review-2-0")
                 self.assertNotEqual(first[2], second[2])
-                if rollback:
-                    self.assertIn("correct-2-1-retry", [call[0] for call in worker.calls])
 
     def test_defect4_parallel_cancellation_precedes_executor_shutdown(self):
         for signum in (signal.SIGINT, signal.SIGTERM):
@@ -2462,9 +2450,6 @@ with patch("run.OpenCode", return_value=worker):
                              "proof": {"path": ["verification"], "before": PLAN["verification"], "after": verification}}
         resolutions = [RESOLVED, second_resolution]
         revised = {**PLAN, "verification": verification}
-        partial_rollback = {**PLAN, "verification": [PLAN["verification"][0], *revised["verification"][1:]],
-                            "network": "Enqueue makes no request."}
-        corrected = {**revised, "network": partial_rollback["network"]}
 
         def verify_draft(prompt):
             self.assertIn("Independent investigation complete", prompt)
@@ -2480,7 +2465,7 @@ with patch("run.OpenCode", return_value=worker):
             return {"findings": [FINDING, second_finding]}
 
         def verify_final_review(prompt):
-            self.assertIn(json_text(corrected), prompt)
+            self.assertIn(json_text(revised), prompt)
             self.assertIn("Prior recommendations and resolutions", prompt)
             self.assertIn(RESOLVED["action"], prompt)
             self.assertNotIn("Which entry point?", prompt)
@@ -2496,7 +2481,7 @@ with patch("run.OpenCode", return_value=worker):
                                                  for i in range(9)]},
             "investigate-1-retry": {"findings": ["The append edge is missing."],
                                      "missing_source": [{"reference": "storage.py", "reason": "Verify the edge"}]},
-            "follow-up-1": {"findings": ["Recovered append edge from src/storage.py:1"]},
+            "follow-up-1": {"findings": ["Recovered append edge from src/storage.py:1"], "missing_source": []},
             "investigate-2": {"findings": ["Independent investigation complete"], "missing_source": []},
             "draft": verify_draft,
             "consistency-1-1": '{"findings":[{"issue":"bad","evidence":"source","fix":"correct"}],"findings":[]}',
@@ -2510,10 +2495,6 @@ with patch("run.OpenCode", return_value=worker):
             "review-1-1": verify_unchanged,
             "remediate": {"plan": PLAN, "resolutions": resolutions},
             "remediate-retry": {"plan": revised, "resolutions": resolutions},
-            "consistency-2-1": {"findings": [FINDING]},
-            "correct-2-1": partial_rollback,
-            "correct-2-1-retry": corrected,
-            "consistency-2-2": {"findings": []},
             "review-2-0": verify_final_review,
         }
         worker = ScriptedWorker(replies)
@@ -2527,7 +2508,7 @@ with patch("run.OpenCode", return_value=worker):
             state = self.invoke_graph(graph)
 
         roles = [call[0] for call in worker.calls]
-        self.assertEqual(roles[-3:], ["correct-2-1-retry", "consistency-2-2", "review-2-0"])
+        self.assertEqual(roles[-3:], ["remediate", "remediate-retry", "review-2-0"])
         self.assertEqual(roles.count("remediate"), 1)
         self.assertEqual(roles.count("draft"), 1)
         self.assertLess(roles.index("investigate-2"), roles.index("draft"))
@@ -2536,14 +2517,14 @@ with patch("run.OpenCode", return_value=worker):
         for retry, original in [("investigate-1-retry", "investigate-1"),
                                 ("consistency-1-1-retry", "consistency-1-1"), ("review-1-1", "review-1-0")]:
             self.assertEqual(sessions[retry][0], sessions[original][1])
-        for role in ("clarify-1-0", "remediate", "remediate-retry", "correct-2-1", "correct-2-1-retry"):
+        for role in ("clarify-1-0", "remediate", "remediate-retry"):
             self.assertEqual(sessions[role][0], sessions["draft"][1])
         self.assertIsNone(sessions["review-2-0"][0])
         self.assertEqual(state["verdict"], "APPROVE")
         self.assertEqual(state["version"], 2)
         self.assertEqual(state["findings"], [])
-        self.assertEqual(state["plan"], corrected)
-        self.assertIn(second_resolution["action"], next(call[-1] for call in worker.calls if call[0] == "consistency-2-2"))
+        self.assertEqual(state["plan"], revised)
+        self.assertIn(second_resolution["action"], worker.calls[-1][-1])
         for role, _, _, model, _ in worker.calls:
             expected = role.split("-")[0]
             expected = {"review": "reviewer", "consistency": "checker"}.get(expected, "executor")
@@ -2580,9 +2561,9 @@ with patch("run.OpenCode", return_value=worker):
                     ]},
                     "review-1-1": {"findings": [FINDING]},
                     "remediate": {"plan": revised, "resolutions": [RESOLVED]},
-                    "consistency-2-1": {"findings": []}, "review-2-0": {"findings": [second]},
+                    "review-2-0": {"findings": [second]},
                     "remediate-2": {"plan": final, "resolutions": [second_resolution]},
-                    "consistency-3-1": {"findings": []}, "review-3-0": {"findings": findings},
+                    "review-3-0": {"findings": findings},
                 }))
                 status, out, result = self.run_queue_cli(root, source, worker)
                 self.assertEqual(status, 0, result.get("error"))
@@ -2692,7 +2673,7 @@ with patch("run.OpenCode", return_value=worker):
                 missing = [] if additional is None else [{"reference": "return", "reason": "Find the result"}]
                 worker = ScriptedWorker(self.queue_replies({
                     "investigate-1": {"findings": ["Queue uses append"], "missing_source": missing},
-                    "follow-up-1": {"findings": ["A returned result appears on line four."]},
+                    "follow-up-1": {"findings": ["A returned result appears on line four."], "missing_source": []},
                 }))
                 graph = build_graph("Reject duplicate queue submissions", source, Path(out), worker, MODELS)
                 state = self.invoke_graph(graph)
@@ -2707,86 +2688,95 @@ with patch("run.OpenCode", return_value=worker):
                 else:
                     self.assertEqual(followups, [])
                     self.assertEqual(state["evidence"], {**EVIDENCE, **(additional or {})})
+                    if missing:
+                        draft = next(call[-1] for call in worker.calls if call[0] == "draft")
+                        self.assertIn('"missing_source": [', draft)
+                        self.assertIn('"reason": "Find the result"', draft)
 
-    def test_initial_consistency_clears_two_contradictions_before_review(self):
-        root, source = self.queue_fixture()
-        first = {**PLAN, "summary": "Reject a second submission without changing the queue size."}
-        second = {**first, "verification": ["Assert the second submission is rejected and queue size is one."]}
+    def test_investigates_successive_file_batches_until_evidence_is_sufficient(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        baseline = init_repo(root, {
+            "queue.py": "# queue\ndef enqueue(item):\n    append(item)\n",
+            "storage.py": "def append(item):\n    adapter.send(item)\n",
+            "adapter.py": "# adapter\ndef send(item):\n    pass\n",
+        })
+        source = Evidence(root, baseline, [])
         worker = ScriptedWorker(self.queue_replies({
-            "consistency-1-1": {"findings": [FINDING]}, "correct-1-1": first,
-            "consistency-1-2": {"findings": [{**FINDING, "issue": "Verification is still vague."}]},
-            "correct-1-2": second, "consistency-1-3": {"findings": []},
+            "investigate-1": {"findings": ["Queue uses append."],
+                              "missing_source": [{"reference": "storage.py", "reason": "Trace append."}]},
+            "follow-up-1": {"findings": ["Append calls the adapter."],
+                            "missing_source": [{"reference": "adapter.py", "reason": "Trace send."}]},
+            "follow-up-1-2": {"findings": ["Verified the final send operation."], "missing_source": []},
         }))
         graph = build_graph("Reject duplicate queue submissions", source, root, worker, MODELS)
         state = self.invoke_graph(graph)
-        after_draft = worker.calls[3:]
-        self.assertEqual([call[0] for call in after_draft], [
-            "consistency-1-1", "correct-1-1", "consistency-1-2", "correct-1-2", "consistency-1-3", "review-1-0",
-        ])
-        for index, plan in ((0, PLAN), (2, first), (4, second), (5, second)):
-            self.assertIn(json_text(plan), after_draft[index][-1])
-        self.assertEqual((state["verdict"], state["plan"]), ("APPROVE", second))
+        calls = {call[0]: call[-1] for call in worker.calls}
+        self.assertNotIn("### adapter.py", calls["investigate-1"])
+        self.assertNotIn("### adapter.py", calls["follow-up-1"])
+        self.assertIn("### storage.py", calls["follow-up-1"])
+        self.assertIn("### adapter.py", calls["follow-up-1-2"].split("## Additional source\n")[1])
+        self.assertEqual(set(state["evidence"]), {"queue.py", "storage.py", "adapter.py"})
+        draft = next(call[-1] for call in worker.calls if call[0] == "draft")
+        self.assertIn("Verified the final send operation.", draft)
+        self.assertIn("2: def send(item):", draft)
 
-    def test_consistency_stalls_before_checking_a_repeated_candidate(self):
+    def test_consistency_corrects_once_and_leaves_the_verdict_to_review(self):
         root, source = self.queue_fixture()
-        alternate = {**PLAN, "summary": "Reject repeated enqueue operations."}
-        for cycle in (False, True):
-            with self.subTest(cycle=cycle), tempfile.TemporaryDirectory(dir=root) as out:
+        corrected = {**PLAN, "verification": [REVISED_VERIFICATION]}
+        finding = FINDING
+        worker = ScriptedWorker(self.queue_replies({
+            "consistency-1-1": {"findings": [finding]}, "correct-1-1": corrected,
+        }))
+        status, out, result = self.run_queue_cli(root, source, worker)
+        check, correct, review = worker.calls[3:]
+        self.assertEqual([call[0] for call in (check, correct, review)],
+                         ["consistency-1-1", "correct-1-1", "review-1-0"])
+        self.assertIn(json_text(PLAN), check[-1])
+        self.assertIn(json_text([finding]), correct[-1])
+        self.assertIn("before correction", review[-1])
+        self.assertIn(json_text(corrected), review[-1])
+        self.assertEqual((status, result["status"]), (0, "APPROVE"))
+        self.assertEqual(json.loads((out / result["plan"]).read_text()), corrected)
+
+    def test_consistency_and_review_reject_invalid_confidence_and_status(self):
+        root, source = self.queue_fixture()
+        corrected = {**PLAN, "verification": [REVISED_VERIFICATION]}
+        finding = FINDING
+        missing = {key: value for key, value in finding.items() if key != "confidence"}
+        invalid = [missing, *({**finding, "confidence": value} for value in (99, 100.0, "100", True)),
+                   {**finding, "status": "APPROVE"}]
+        for stage, item in itertools.product(("consistency-1-1", "review-1-0"), invalid):
+            with self.subTest(stage=stage, item=item), tempfile.TemporaryDirectory(dir=root) as out:
                 worker = ScriptedWorker(self.queue_replies({
-                    "consistency-1-1": {"findings": [FINDING]}, "correct-1-1": alternate if cycle else PLAN,
-                    "consistency-1-2": {"findings": [FINDING]}, "correct-1-2": PLAN,
+                    stage: {"findings": [item, finding]}, f"{stage}-retry": {"findings": [finding]},
+                    "correct-1-1": corrected,
+                    "remediate": {"plan": corrected, "resolutions": [RESOLVED]},
+                    "review-2-0": {"findings": []},
                 }))
                 graph = build_graph("Reject duplicate queue submissions", source, Path(out), worker, MODELS)
-                with self.assertRaisesRegex(RuntimeError, "Consistency stalled: a previously checked plan was returned"):
-                    self.invoke_graph(graph)
-                self.assertEqual([call[0] for call in worker.calls[3:]], [
-                    "consistency-1-1", "correct-1-1", *(["consistency-1-2", "correct-1-2"] if cycle else []),
-                ])
+                self.assertEqual(self.invoke_graph(graph)["plan"], corrected)
+                calls = {call[0]: call for call in worker.calls}
+                check, retry = calls[stage], calls[f"{stage}-retry"]
+                self.assertEqual(check[2], retry[1])
+                self.assertIn("integer confidence 100", retry[-1])
+                next_stage = "correct-1-1" if stage == "consistency-1-1" else "remediate"
+                self.assertIn(json_text([finding]), calls[next_stage][-1])
 
-    def test_cli_caps_consistency_corrections_before_or_after_review(self):
-        first = {**PLAN, "summary": "Reject duplicate queue submissions without storing another copy."}
-        second = {**first, "approach": "Compare the submitted item with the queued items at the entry point."}
-        third = {**second, "network": "Queue submission has no network calls."}
-        revised = {**second, "verification": [REVISED_VERIFICATION]}
-        last = {**revised, "network": "Queue submission has no network calls."}
-        findings = {"findings": [FINDING]}
-        clean = {"findings": []}
-        for after_review, final_check in itertools.product((False, True), (findings, clean)):
-            with self.subTest(after_review=after_review, final_check=final_check):
-                root, source = self.queue_fixture()
-                replies = {
-                    "consistency-1-1": findings, "correct-1-1": first,
-                    "consistency-1-2": findings, "correct-1-2": second,
-                }
-                if after_review:
-                    replies.update({
-                        "consistency-1-3": clean, "review-1-0": findings,
-                        "remediate": {"plan": revised, "resolutions": [RESOLVED]},
-                        "consistency-2-1": findings, "correct-2-1": last,
-                        "consistency-2-2": final_check, "review-2-0": clean,
-                    })
-                    correction, check, review, plan = "correct-2-1", "consistency-2-2", "review-2-0", last
-                else:
-                    replies.update({
-                        "consistency-1-3": findings, "correct-1-3": third,
-                        "consistency-1-4": final_check, "review-1-0": clean,
-                    })
-                    correction, check, review, plan = "correct-1-3", "consistency-1-4", "review-1-0", third
-                worker = ScriptedWorker(self.queue_replies(replies))
-                status, out, result = self.run_queue_cli(root, source, worker)
-                self.assertEqual([call[0] for call in worker.calls if call[0].startswith("correct-")],
-                                 ["correct-1-1", "correct-1-2", correction])
-                self.assertTrue((out / f"{check}.json").exists())
-                if final_check == findings:
-                    self.assertEqual((status, result["status"]), (1, "BLOCKED"))
-                    self.assertIn(f"after 3 correction rounds; see {check}.json", result["error"])
-                    self.assertNotIn("plan", result)
-                    self.assertFalse((out / "plan.json").exists())
-                    self.assertEqual(worker.calls[-1][0], check)
-                else:
-                    self.assertEqual((status, result["status"]), (0, "APPROVE"), result.get("error"))
-                    self.assertEqual([call[0] for call in worker.calls[-2:]], [check, review])
-                    self.assertEqual(json.loads((out / result["plan"]).read_text()), plan)
+    def test_unchanged_consistency_candidate_still_goes_to_independent_review(self):
+        root, source = self.queue_fixture()
+        finding = FINDING
+        worker = ScriptedWorker(self.queue_replies({
+            "consistency-1-1": {"findings": [finding]}, "correct-1-1": PLAN,
+            "review-1-0": {"findings": [FINDING]},
+            "remediate": {"plan": {**PLAN, "verification": [REVISED_VERIFICATION]}, "resolutions": [RESOLVED]},
+            "review-2-0": {"findings": []},
+        }))
+        status, _, result = self.run_queue_cli(root, source, worker)
+        self.assertEqual((status, result["status"]), (0, "APPROVE"))
+        self.assertEqual([call[0] for call in worker.calls[3:]],
+                         ["consistency-1-1", "correct-1-1", "review-1-0", "remediate", "review-2-0"])
+        self.assertIn(json_text([finding]), worker.calls[-3][-1])
+        self.assertNotIn("## Consistency findings", worker.calls[-1][-1])
 
     def test_review_retries_mixed_envelope_and_requires_findings_after_two_exchanges(self):
         root, source = self.queue_fixture()
@@ -2848,7 +2838,7 @@ with patch("run.OpenCode", return_value=worker):
                     onward = ({"review-1-0": {"questions": questions}, "review-1-1": {"findings": []}}
                               if role == "clarify-1-0" else {
                                   "review-1-0": {"findings": [FINDING, second]},
-                                  "consistency-2-1": {"findings": []}, "review-2-0": {"findings": []},
+                                  "review-2-0": {"findings": []},
                               })
                     worker = ScriptedWorker(self.queue_replies({
                         **onward, role: response(ids), f"{role}-retry": response([2, 1]),
@@ -2876,25 +2866,23 @@ with patch("run.OpenCode", return_value=worker):
             with self.subTest(invalid=invalid), tempfile.TemporaryDirectory(dir=root) as out:
                 worker = ScriptedWorker(self.queue_replies({
                     "review-1-0": {"findings": [FINDING]}, "remediate": invalid, "remediate-retry": good,
-                    "consistency-2-1": {"findings": []}, "review-2-0": {"findings": []},
+                    "review-2-0": {"findings": []},
                 }))
                 graph = build_graph("Reject duplicate queue submissions", source, Path(out), worker, MODELS)
                 self.assertEqual(self.invoke_graph(graph)["plan"], revised)
-                ask, retry, check, review = worker.calls[-4:]
-                self.assertEqual([call[0] for call in (ask, retry, check, review)],
-                                 ["remediate", "remediate-retry", "consistency-2-1", "review-2-0"])
+                ask, retry, review = worker.calls[-3:]
+                self.assertEqual([call[0] for call in (ask, retry, review)],
+                                 ["remediate", "remediate-retry", "review-2-0"])
                 self.assertEqual(ask[2], retry[1])
                 self.assertIn(reason, retry[-1])
                 self.assertIn(json_text(revised), review[-1])
 
-    def test_remediation_requires_well_formed_proof_and_rejects_restoration_of_removed_text(self):
+    def test_remediation_requires_well_formed_proof_for_removed_text(self):
         root, source = self.queue_fixture()
         removed = PLAN["verification"][0]
         revised = {**PLAN, "verification": ["Assert that the second submission is rejected."]}
         proof = {"path": ["verification"], "before": PLAN["verification"], "after": revised["verification"]}
         removal = {**RESOLVED, "action": "Remove the obsolete verification step.", "proof": proof}
-        restored = {**revised, "verification": [*revised["verification"], removed]}
-        corrected = {**revised, "verification": [*revised["verification"], "Check that the command exits successfully."]}
         without_proof = {key: value for key, value in removal.items() if key != "proof"}
         for invalid, reason in (
                 (without_proof, "RESOLVED must identify a plan path"),
@@ -2907,98 +2895,15 @@ with patch("run.OpenCode", return_value=worker):
                     "review-1-0": {"findings": [FINDING]},
                     "remediate": {"plan": revised, "resolutions": [invalid]},
                     "remediate-retry": {"plan": revised, "resolutions": [removal]},
-                    "consistency-2-1": {"findings": [FINDING]},
-                    "correct-2-1": restored, "correct-2-1-retry": corrected,
-                    "consistency-2-2": {"findings": []}, "review-2-0": {"findings": []},
+                    "review-2-0": {"findings": []},
                 }))
                 graph = build_graph("Reject duplicate queue submissions", source, Path(out), worker, MODELS)
                 state = self.invoke_graph(graph)
                 calls = {call[0]: call for call in worker.calls}
                 self.assertIn(reason, calls["remediate-retry"][-1])
-                self.assertIn("Keep the recorded plan change for resolution 1", calls["correct-2-1-retry"][-1])
                 self.assertEqual(state["remediation"], [{"finding": FINDING, "resolution": removal}])
-                self.assertEqual(state["plan"], corrected)
-                self.assertIn(json_text(corrected), calls["review-2-0"][-1])
-
-    def test_correction_accepts_moved_or_reworded_remediation(self):
-        root, source = self.queue_fixture()
-        earlier = "Check that a new queue is empty."
-        original = {**PLAN, "verification": [earlier, *PLAN["verification"]]}
-        revised = {**original, "verification": [earlier, REVISED_VERIFICATION]}
-        resolution = {**RESOLVED, "proof": {
-            "path": ["verification", 1], "before": PLAN["verification"][0], "after": REVISED_VERIFICATION,
-        }}
-        for verification in ([REVISED_VERIFICATION],
-                             [earlier, "Check the first submission.", REVISED_VERIFICATION],
-                             [earlier, "Check that a duplicate submission fails."]):
-            with self.subTest(verification=verification), tempfile.TemporaryDirectory(dir=root) as out:
-                corrected = {**revised, "verification": verification}
-                worker = ScriptedWorker(self.queue_replies({
-                    "draft": original, "review-1-0": {"findings": [FINDING]},
-                    "remediate": {"plan": revised, "resolutions": [resolution]},
-                    "consistency-2-1": {"findings": [FINDING]}, "correct-2-1": corrected,
-                    "consistency-2-2": {"findings": []}, "review-2-0": {"findings": []},
-                }))
-                graph = build_graph("Reject duplicate queue submissions", source, Path(out), worker, MODELS)
-                self.assertEqual(self.invoke_graph(graph)["plan"], corrected)
-                check = next(call[-1] for call in worker.calls if call[0] == "consistency-2-2")
-                self.assertIn(json_text(corrected), check)
-                self.assertIn(REVISED_VERIFICATION, check)
-
-    def test_correction_preserves_remediation_when_an_earlier_file_is_removed(self):
-        root, source = self.queue_fixture()
-        baseline = init_repo(source.repo, {"queue.py": "# queue\ndef enqueue(item):\n    append(item)\n",
-                                          "storage.py": "def store(item):\n    append(item)\n"})
-        source = Evidence(source.repo, baseline, ["queue.py", "storage.py"])
-        entry = PLAN["file_changes"][0]
-        earlier = {"path": "storage.py", "changes": [{**entry["changes"][0], "target": "store"}]}
-        original = {**PLAN, "file_changes": [earlier, entry]}
-        old = entry["changes"][0]["expected_result"]
-        new = "The duplicate is rejected and queue size stays the same."
-        fixed = {**entry, "changes": [{**entry["changes"][0], "expected_result": new}]}
-        revised = {**original, "file_changes": [earlier, fixed]}
-        corrected = {**revised, "file_changes": [fixed]}
-        resolution = {**RESOLVED, "proof": {
-            "path": ["file_changes", 1, "changes", 0, "expected_result"], "before": old, "after": new,
-        }}
-        worker = ScriptedWorker(self.queue_replies({
-            "draft": original, "review-1-0": {"findings": [FINDING]},
-            "remediate": {"plan": revised, "resolutions": [resolution]},
-            "consistency-2-1": {"findings": [FINDING]}, "correct-2-1": corrected,
-            "consistency-2-2": {"findings": []}, "review-2-0": {"findings": []},
-        }))
-        status, _, result = self.run_queue_cli(root, source, worker, seeds=source.seeds)
-        self.assertEqual(status, 0)
-        self.assertEqual(result["status"], "APPROVE")
-        check = next(call[-1] for call in worker.calls if call[0] == "consistency-2-2")
-        self.assertIn(json_text(corrected), check)
-        self.assertIn(new, check)
-
-    def test_correction_does_not_restore_a_reviewed_value_in_a_moved_nested_change(self):
-        root, source = self.queue_fixture()
-        original = copy.deepcopy(PLAN)
-        change = original["file_changes"][0]["changes"][0]
-        original["file_changes"][0]["changes"].insert(0, {**change, "target": "other", "expected_result": "No write."})
-        revised = copy.deepcopy(original)
-        old, new = change["expected_result"], "Return a duplicate rejection without writing."
-        revised["file_changes"][0]["changes"][1]["expected_result"] = new
-        corrected = copy.deepcopy(revised)
-        corrected["file_changes"][0]["changes"].pop(0)
-        rollback = copy.deepcopy(corrected)
-        rollback["file_changes"][0]["changes"][0]["expected_result"] = old
-        resolution = {**RESOLVED, "proof": {
-            "path": ["file_changes", 0, "changes", 1, "expected_result"], "before": old, "after": new,
-        }}
-        worker = ScriptedWorker(self.queue_replies({
-            "draft": original, "review-1-0": {"findings": [FINDING]},
-            "remediate": {"plan": revised, "resolutions": [resolution]},
-            "consistency-2-1": {"findings": [FINDING]}, "correct-2-1": rollback,
-            "correct-2-1-retry": corrected, "consistency-2-2": {"findings": []}, "review-2-0": {"findings": []},
-        }))
-        status, output, _ = self.run_queue_cli(root, source, worker)
-        self.assertEqual(status, 0)
-        self.assertIn("correct-2-1-retry", [call[0] for call in worker.calls])
-        self.assertEqual(json.loads((output / "plan.json").read_text()), corrected)
+                self.assertEqual(state["plan"], revised)
+                self.assertIn(json_text(revised), calls["review-2-0"][-1])
 
     def test_blocked_resolution_must_match_both_question_and_dependent_work(self):
         root, source = self.queue_fixture()
@@ -3012,22 +2917,15 @@ with patch("run.OpenCode", return_value=worker):
                     "review-1-0": {"findings": [FINDING]},
                     "remediate": {"plan": wrong, "resolutions": [BLOCKED]},
                     "remediate-retry": {"plan": plan, "resolutions": [BLOCKED]},
-                    "consistency-2-1": {"findings": [FINDING]},
-                    "correct-2-1": wrong, "correct-2-1-retry": {**plan, "network": "Enqueue sends no request."},
-                    "consistency-2-2": {"findings": []}, "review-2-0": {"findings": []},
+                    "review-2-0": {"findings": []},
                 }))
                 graph = build_graph("Reject duplicate queue submissions", source, Path(out), worker, MODELS)
                 state = self.invoke_graph(graph)
-                self.assertEqual(state["plan"]["open_decisions"],
-                                 wrong["open_decisions"] if field == "blocks" else [DECISION])
+                self.assertEqual(state["plan"]["open_decisions"], [DECISION])
                 self.assertEqual(state["remediation"], [{"finding": FINDING, "resolution": BLOCKED}])
                 retries = {call[0]: call[-1] for call in worker.calls if call[0].endswith("-retry")}
                 self.assertIn("BLOCKED must identify an open decision and its exact dependent work",
                               retries["remediate-retry"])
-                if field == "blocks":
-                    self.assertNotIn("correct-2-1-retry", retries)
-                else:
-                    self.assertIn("Keep the open decision", retries["correct-2-1-retry"])
 
     def test_checker_blocks_non_english_generated_work_before_forwarding(self):
         question = "Cum se verifică rezultatul?"
@@ -3095,13 +2993,7 @@ with patch("run.OpenCode", return_value=worker):
                     "review-2-0": {"findings": []},
                 }
                 if blocked:
-                    corrected = {**plan, "network": "Enqueue performs no requests."}
-                    replies.update({"remediate-retry": {"plan": plan, "resolutions": [resolution]},
-                                    "consistency-2-1": {"findings": [FINDING]}, "correct-2-1": PLAN,
-                                    "correct-2-1-retry": corrected, "consistency-2-2": {"findings": []}})
-                else:
-                    corrected = plan
-                    replies["consistency-2-1"] = {"findings": []}
+                    replies["remediate-retry"] = {"plan": plan, "resolutions": [resolution]}
                 worker = ScriptedWorker(replies)
                 argv = ["run.py", "--repo", str(repo), "--request", str(request)]
                 with patch("sys.argv", argv), patch.dict(os.environ, {"XDG_DATA_HOME": tmp}):
@@ -3111,11 +3003,11 @@ with patch("run.OpenCode", return_value=worker):
                 result = json.loads((output / "result.json").read_text())
                 self.assertEqual(result["status"], "APPROVE")
                 self.assertEqual(result["remediation"], [{"finding": FINDING, "resolution": resolution}])
-                self.assertEqual(json.loads((output / "plan.json").read_text()), corrected)
+                self.assertEqual(json.loads((output / "plan.json").read_text()), plan)
                 roles = [call[0] for call in worker.calls]
                 self.assertEqual(roles.count("remediate"), 1)
-                self.assertEqual("correct-2-1-retry" in roles, blocked)
-                self.assertIn(json_text(corrected), worker.calls[-1][-1])
+                self.assertEqual("remediate-retry" in roles, blocked)
+                self.assertIn(json_text(plan), worker.calls[-1][-1])
                 self.assertIn(json_text(result["remediation"]), worker.calls[-1][-1])
 
     def test_worker_json_retries_and_never_approves_ambiguous_findings(self):

@@ -8,7 +8,6 @@ import json
 import operator
 import os
 import signal
-from collections import Counter
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from secrets import token_hex
@@ -26,7 +25,6 @@ from opencode import OpenCode
 
 
 MAX_REVIEW_ROUNDS = 3
-MAX_CORRECTION_ROUNDS = 3
 
 
 class State(TypedDict, total=False):
@@ -37,10 +35,8 @@ class State(TypedDict, total=False):
     evidence: dict
     plan: dict
     author: str
-    seen: list[dict]
     version: int
     contradictions: list[dict]
-    correction_rounds: int
     reviewer: str | None
     questions: list[str]
     answers: list[dict]
@@ -48,7 +44,6 @@ class State(TypedDict, total=False):
     findings: list[dict]
     remediation: list[dict]
     earlier_remediation: list[dict]
-    remediated_plan: dict
     verdict: str
 
 
@@ -81,48 +76,6 @@ def value_at(value, path):
 
 def same_json(left, right):
     return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
-
-
-def proof_values(value, path):
-    if not path:
-        yield value
-        return
-    key, *rest = path
-    if isinstance(value, dict) and isinstance(key, str) and key in value:
-        yield from proof_values(value[key], rest)
-    if isinstance(value, list) and type(key) is int:
-        for item in value:
-            yield from proof_values(item, rest)
-
-
-def reverses_change(proof, revised, current, candidate):
-    path, before, after = proof["path"], proof["before"], proof["after"]
-    # File paths are unique. Other arrays have no stable indices after remediation.
-    if path[0] == "file_changes" and len(path) > 1:
-        file_path = revised["file_changes"][path[1]]["path"]
-        current, candidate = (next((entry for entry in plan["file_changes"] if entry["path"] == file_path), {})
-                              for plan in (current, candidate))
-        path = path[2:]
-    for index, key in enumerate(path):
-        if type(key) is int:
-            suffix = path[index:]
-            return (sum(same_json(before, item) for item in proof_values(candidate, suffix))
-                    > sum(same_json(before, item) for item in proof_values(current, suffix)))
-        if not isinstance(current, dict) or not isinstance(candidate, dict) or key not in candidate:
-            return False
-        current, candidate = current.get(key), candidate[key]
-    if same_json(before, candidate) and not same_json(before, current):
-        return True
-    if isinstance(before, list) and isinstance(after, list) and isinstance(current, list) and isinstance(candidate, list):
-        def counts(items):
-            return Counter(json.dumps(item, sort_keys=True) for item in items)
-
-        removed = counts(before) - counts(after)
-        old_count, new_count = counts(current), counts(candidate)
-        return any(new_count[item] > old_count[item] for item in removed)
-    if isinstance(before, dict) and isinstance(after, dict) and isinstance(current, dict) and isinstance(candidate, dict):
-        return any(key in candidate and key not in current for key in before.keys() - after.keys())
-    return False
 
 
 def check_remediation(plan, resolutions, reviewed_plan):
@@ -265,33 +218,42 @@ def build_graph(request, source, out, worker, models):
             "Answer the assigned question from the supplied source and request. Trace the real "
             "trigger, intermediate calls or events and observable result. Identify the enclosing "
             "symbol and line for each frame and verify the link to the next frame. Find relevant "
-            "existing conventions and tests. Report evidence for each finding. Ask for at most "
-            "eight precise literal references for gaps the same commit can resolve. Put the "
-            "files defining the behavior or data first, and prefer their exact names. Record "
+            "existing conventions and tests. Report evidence for each finding. After this batch, "
+            "evaluate whether the accumulated evidence is sufficient to plan the assigned work. "
+            "If more baseline source is needed, request up to eight precise literal references "
+            "that the previous lookup did not cover. Put the files defining the behavior or data "
+            "first, and prefer their exact paths or symbols inside them. Use an empty missing_source "
+            "list only when no further baseline lookup is needed. Record "
             'external unknowns explicitly. Return {"findings":["..."],'
             '"missing_source":[{"reference":"...","reason":"..."}]}.'
         )
         prompt = f"{brief}\n## Investigation\n{assignment['question']}"
-        initial = source.search(assignment["references"])
+        snippets = {path: dict(lines) for path, lines in source.search(assignment["references"]).items()}
         _, report = ask(f"investigate-{number}", instruction,
-                        f"{prompt}\n## Source\n{source_text(initial)}", validate)
-        refs = [item["reference"] for item in report["missing_source"]]
-        extra = source.search(refs) if refs else {}
-        additional = {path: {line: text for line, text in lines.items() if line not in initial.get(path, {})}
-                      for path, lines in extra.items()}
-        additional = {path: lines for path, lines in additional.items() if lines or not extra[path]}
-        if any(additional.values()):
-            _, followup = ask(f"follow-up-{number}", (
-                "Check the reported gaps using the additional source. Resolve only what the numbered "
-                "baseline evidence supports. Verify enclosing symbols and call edges. State what "
-                "remains unknown, including any external contract. "
-                'Return {"findings":["supported fact or explicit unknown"]}.'
-            ), f"{prompt}\n## Initial report\n{json_text(report)}\n"
-               f"## Additional source\n{source_text(additional)}", lambda r: strings(r, "findings"))
-            report = {"initial": report, "follow_up": followup}
-        snippets = {path: dict(lines) for path, lines in initial.items()}
-        for path, lines in additional.items():
-            snippets.setdefault(path, {}).update(lines)
+                        f"{prompt}\n## Source\n{source_text(snippets)}", validate)
+        followups = 0
+        while report["missing_source"]:
+            worker.check_cancelled()
+            refs = [item["reference"] for item in report["missing_source"]]
+            earlier = source_text(snippets)
+            additional = {}
+            for path, lines in source.search(refs).items():
+                known = snippets.setdefault(path, {})
+                new_lines = {line: text for line, text in lines.items() if line not in known}
+                if new_lines or not lines:
+                    additional[path] = new_lines
+                known.update(new_lines)
+            if not any(additional.values()):
+                # The remaining references stay in the report as unresolved gaps for drafting.
+                break
+            followups += 1
+            step = f"follow-up-{number}" if followups == 1 else f"follow-up-{number}-{followups}"
+            _, report = ask(step, (
+                "Update the full investigation report using the evidence gathered so far. Recheck the "
+                "previous findings and reassess what is still missing after the new lines.\n\n" + instruction
+            ), f"{prompt}\n## Previous report\n{json_text(report)}\n"
+               f"## Earlier source\n{earlier}\n"
+               f"## Additional source\n{source_text(additional)}", validate)
         return {"reports": [{"number": number, "report": report, "source": snippets}]}
 
     def draft(state):
@@ -307,64 +269,42 @@ def build_graph(request, source, out, worker, models):
         author, plan = ask("draft", (
             "Draft the implementation plan. Verify investigation claims against the actual source "
             "and request. Cover every acceptance criterion with the smallest supported change. "
-            "Record unknowns as blockers; do not make assumptions.\n\n" + PLAN_FORMAT
+            "Record unknowns as blockers; do not make assumptions. Any remaining missing_source "
+            "entry is an unresolved baseline lookup, not evidence that the file or behavior is absent.\n\n"
+            + PLAN_FORMAT
         ), f"{evidence_file.read_text(encoding='utf-8')}\n## Investigation reports\n{json_text(findings)}",
             lambda value: check_plan(value, evidence, request=request))
-        return {"plan": plan, "author": author, "evidence": evidence, "version": 1, "seen": [],
-                "correction_rounds": 0}
+        return {"plan": plan, "author": author, "evidence": evidence, "version": 1}
 
     def material(state):
         return (f"{brief}\n## Source\n{source_text(state['evidence'])}"
                 f"\n## Candidate plan\n{json_text(state['plan'])}")
 
     def consistency(state):
-        plan = state["plan"]
-        if plan in state["seen"]:
-            raise RuntimeError("Consistency stalled: a previously checked plan was returned")
-        seen = [*state["seen"], plan]
-        number = f"{state['version']}-{len(seen)}"
-        write_json(out / f"candidate-{number}.json", plan)
-        _, report = ask(f"consistency-{number}", (
-            "Check consistency only and report all remaining findings. "
+        write_json(out / "candidate-1-1.json", state["plan"])
+        _, report = ask("consistency-1-1", (
+            "Check consistency only. Propose a correction only when both the defect and the correction "
+            "are fully supported by the plan and the supplied source or an explicit requirement. "
             "Cross-check all requirements, file changes, current/proposed "
             "paths, phases, verification and declared blockers. Check for contradictory behavior, "
             "unsupported assumptions and call-frame or connection claims the source does not prove. "
             "Flag implementation source, even unfenced, and non-English functional prose. "
             "Allow identifiers and exact source quotations as evidence. Verify requirement-only evidence against the request. "
-            "Compare prior resolutions with the candidate and verify each recorded change actually resolves its finding. "
-            "Proof indices refer to the original remediation, so follow the change by meaning, not by position or wording. "
-            "Verify that blocked resolutions still name the same decision and keep the dependent work on hold. "
-            "Unknowns recorded as blockers are valid if dependent work really waits. " + FINDINGS_FORMAT
-        ), material(state) + f"\n## Prior review resolutions (if any)\n{json_text(state.get('remediation', []))}",
-            check_findings, model_role="checker")
-        if state["correction_rounds"] >= MAX_CORRECTION_ROUNDS and report["findings"]:
-            raise RuntimeError(f"Consistency still has findings after {MAX_CORRECTION_ROUNDS} correction rounds; "
-                               f"see consistency-{number}.json (or its retry).")
-        return {"seen": seen, "contradictions": report["findings"]}
+            "Unknowns recorded as blockers are valid if dependent work really waits. "
+            "Leave uncertain corrections to independent review. Return no status. " + FINDINGS_FORMAT
+        ), material(state), check_findings, model_role="checker")
+        return {"contradictions": report["findings"]}
 
     def correct(state):
-        def validate(plan):
-            check_plan(plan, state["evidence"], request=request)
-            for entry in state.get("remediation", []):
-                item = entry["resolution"]
-                if item["status"] == "RESOLVED" and reverses_change(
-                        item["proof"], state["remediated_plan"], state["plan"], plan):
-                    raise ValueError(f"Keep the recorded plan change for resolution {item['id']}")
-                if item["status"] == "BLOCKED" and not any(
-                        decision["question"] == item["decision"] for decision in plan["open_decisions"]):
-                    raise ValueError(f"Keep the open decision for resolution {item['id']}")
-
-        author, plan = ask(f"correct-{state['version']}-{len(state['seen'])}", (
-            "Correct every consistency finding in the current plan. Resolve it from evidence or "
-            "record the unknown as a blocker and remove any dependent assumption. Preserve changes "
-            "and open decisions required by prior review resolutions, including the absence of removed items. "
-            "Positions and wording may change if the fix and the dependent work that must wait are preserved. Return the "
-            "complete corrected plan.\n\n" + PLAN_FORMAT
+        author, plan = ask("correct-1-1", (
+            "Verify every proposed consistency correction against the request and supplied source. "
+            "Apply only corrections you can confirm from the evidence; the stated confidence is not proof. "
+            "Preserve correct material and declared blockers. Return the complete plan even if no change "
+            "is warranted.\n\n" + PLAN_FORMAT
         ), f"{material(state)}\n"
-           f"## Consistency findings\n{json_text(state['contradictions'])}\n"
-           f"## Prior review resolutions (if any)\n{json_text(state.get('remediation', []))}",
-            validate, state["author"])
-        return {"plan": plan, "author": author, "correction_rounds": state["correction_rounds"] + 1}
+           f"## Consistency findings\n{json_text(state['contradictions'])}",
+            lambda plan: check_plan(plan, state["evidence"], request=request), state["author"])
+        return {"plan": plan, "author": author}
 
     def review(state):
         def validate(report):
@@ -376,6 +316,8 @@ def build_graph(request, source, out, worker, models):
         after = ""
         if state.get("remediation"):
             after += f"\n## Prior recommendations and resolutions\n{json_text(state['remediation'])}"
+        if state["version"] == 1 and state["contradictions"]:
+            after += f"\n## Consistency findings before correction\n{json_text(state['contradictions'])}"
         if state["answers"]:
             after += f"\n## Author clarification\n{json_text(state['answers'])}"
         questions = ("You may return only {\"questions\":[\"...\"]} if you need to verify claims."
@@ -384,10 +326,13 @@ def build_graph(request, source, out, worker, models):
             "Independently review the candidate against every acceptance criterion, the baseline "
             "source and project conventions. Verify exact symbols and call edges, the conditions "
             "and observable result of every change, preserved existing behavior, and executable "
-            "verification from real entry points. Check any prior remediation against evidence. "
+            "verification from real entry points. Verify any supplied consistency findings independently "
+            "and include those that still hold in your findings. Check any prior remediation against evidence. "
             "Flag implementation source, even unfenced, and non-English functional prose. "
             "Allow identifiers and exact source quotations as evidence. Verify requirement-only evidence against the request. "
-            f"Every material gap or unconfirmed claim is a finding. {questions} {FINDINGS_FORMAT}"
+            "Use clarification for claims you cannot yet verify. Report a material evidence gap only "
+            "if you can establish what is missing and exactly how to address it, without assuming the missing facts. "
+            f"{questions} {FINDINGS_FORMAT}"
         ), material(state) + after, validate, state["reviewer"], model_role="reviewer")
         if "questions" in report:
             return {"reviewer": reviewer, "questions": report["questions"]}
@@ -448,9 +393,9 @@ def build_graph(request, source, out, worker, models):
             validate, state["author"])
         ledger = [{"finding": state["findings"][item["id"] - 1], "resolution": item}
                   for item in sorted(report["resolutions"], key=lambda item: item["id"])]
-        return {"author": author, "remediation": ledger, "plan": report["plan"], "remediated_plan": report["plan"],
-                "earlier_remediation": [*state.get("earlier_remediation", []), *state.get("remediation", [])],
-                "version": state["version"] + 1, "seen": [],
+        return {"author": author, "remediation": ledger, "plan": report["plan"],
+                 "earlier_remediation": [*state.get("earlier_remediation", []), *state.get("remediation", [])],
+                 "version": state["version"] + 1,
                 "reviewer": None, "questions": [], "answers": [], "exchanges": 0}
 
     def after_review(state):
@@ -471,10 +416,10 @@ def build_graph(request, source, out, worker, models):
     graph.add_edge("draft", "consistency")
     graph.add_conditional_edges("consistency", lambda s: "correct" if s["contradictions"] else "review",
                                 ["correct", "review"])
-    graph.add_edge("correct", "consistency")
+    graph.add_edge("correct", "review")
     graph.add_conditional_edges("review", after_review, ["clarify", "remediate", END])
     graph.add_edge("clarify", "review")
-    graph.add_edge("remediate", "consistency")
+    graph.add_edge("remediate", "review")
     return graph.compile()
 
 
@@ -527,7 +472,6 @@ def main():
         cancellation.enter_context(worker.isolate())
         with tracing_context(enabled=False, parent=False):
             worker.check_models(repo, models)
-            # A runaway consistency loop is a failed run, never an approved plan.
             state = build_graph(request, source, out, worker, models).invoke(
                 {"reviewer": None, "answers": [], "exchanges": 0},
                 {"recursion_limit": 60, "max_concurrency": 5},

@@ -1136,7 +1136,8 @@ describe("the plugin as an installed package", { skip: plannerSkip, timeout: 300
     };
     const intermediate = { ...plan, network: "The greeting command does not use the network." };
     const corrected = { ...intermediate, verification: ["Run python3 greet.py; expect the greeting on stdout and exit zero."] };
-    const finding = { issue: "Vague verification", evidence: "Verification omits the expected output.", fix: "Name the output." };
+    const finding = { issue: "Vague verification", evidence: "Verification omits the expected output.",
+      fix: "Name the output.", confidence: 100 };
     const changedPrompt = "FIXTURE_PROMPT_CHANGED_BEFORE_ADMISSION";
     const blockedRequest = "FIXTURE_REQUEST_TO_REWRITE";
     const planning = await start({
@@ -1182,10 +1183,10 @@ describe("the plugin as an installed package", { skip: plannerSkip, timeout: 300
           reply = { findings: ["New project."], missing_source: [] };
         } else if (prompt.includes("Draft the implementation plan")) {
           reply = plan;
-        } else if (prompt.includes("Check consistency only") && !prompt.includes(intermediate.network)) {
+        } else if (prompt.includes("Check consistency only")) {
           reply = { findings: [{ issue: "Network behavior is vague", evidence: "The CLI prints to stdout.",
-            fix: "State that the command makes no network requests." }] };
-        } else if (prompt.includes("Correct every consistency finding")) {
+            fix: "State that the command makes no network requests.", confidence: 100 }] };
+        } else if (prompt.includes("Verify every proposed consistency correction")) {
           reply = intermediate;
         } else if (prompt.includes("Verify every review recommendation")) {
           reply = { plan: corrected, resolutions: [{ id: 1, status: "RESOLVED", evidence: requestText,
@@ -1239,8 +1240,7 @@ describe("the plugin as an installed package", { skip: plannerSkip, timeout: 300
     assert.deepEqual(result.archive_errors, []);
     assert.deepEqual(result.remediation.map((entry) => entry.finding), [finding]);
     assert.deepEqual(JSON.parse(readFileSync(join(resultPath, "..", "plan.json"), "utf8")), corrected);
-    const roles = ["split", "investigate-1", "draft", "consistency-1-1", "correct-1-1", "consistency-1-2", "review-1-0",
-      "consistency-2-1", "review-2-0"];
+    const roles = ["split", "investigate-1", "draft", "consistency-1-1", "correct-1-1", "review-1-0", "review-2-0"];
     roles.push(...[...roles, "remediate"].map((role) => `english-${role}`));
     const recorded = (role) => JSON.parse(readFileSync(join(resultPath, "..", `${role}.json`), "utf8")).session;
     assert.deepEqual([...result.sessions].sort(), roles.map(recorded).sort());
