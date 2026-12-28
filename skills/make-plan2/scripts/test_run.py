@@ -1928,7 +1928,7 @@ with patch("run.OpenCode", return_value=worker):
 
     def test_defect7_exhausted_validation_has_safe_stage_specific_result(self):
         for stage, reason in (("parse", "JSON"), ("citation", "supplied baseline line"),
-                              ("English", "English"), ("remediation", "RESOLVED")):
+                              ("English", "English")):
             with self.subTest(stage=stage):
                 root, source = self.queue_fixture()
                 private = "FIXTURE_WORKER_CONTENT"
@@ -1937,16 +1937,15 @@ with patch("run.OpenCode", return_value=worker):
                 elif stage == "citation":
                     role, invalid = "draft", copy.deepcopy(PLAN)
                     invalid["file_changes"][0]["changes"][0]["evidence"]["source"][0]["path"] = private + ".py"
-                elif stage == "English":
-                    role, invalid = "english-draft", {"english": False}
                 else:
-                    role, invalid = "remediate", {"plan": PLAN, "resolutions": [
-                        {key: value for key, value in RESOLVED.items() if key != "proof"}]}
+                    role, invalid = "english-draft", {"english": False}
                 worker = ScriptedWorker(self.queue_replies({
-                    "draft-retry": PLAN, "review-1-0": {"findings": [FINDING]}, role: invalid, role + "-retry": invalid,
+                    "draft-retry": PLAN, role: invalid, role + "-retry": invalid,
                 }))
                 status, output, result = self.run_queue_cli(root, source, worker)
                 self.assertEqual(status, 1)
+                self.assertEqual(result["status"], "BLOCKED")
+                self.assertNotIn("plan", result)
                 self.assertFalse((output / "plan.json").exists())
                 self.assertIn(reason, result["error"])
                 self.assertNotIn(private, result["error"])
@@ -2701,6 +2700,101 @@ with patch("run.OpenCode", return_value=worker):
         self.assertEqual(result["plan"], "plan.json")
         self.assertEqual(json.loads((out / result["plan"]).read_text()), PLAN)
 
+    def test_cli_keeps_the_valid_draft_when_the_checker_fails(self):
+        root, source = self.queue_fixture()
+
+        def fail(_):
+            raise RuntimeError("fixture checker unavailable")
+
+        worker = ScriptedWorker(self.queue_replies({"consistency-1-1": fail}))
+        status, out, result = self.run_queue_cli(root, source, worker)
+        self.assertEqual(status, 0)
+        self.assertEqual((result["status"], result["version"], result["review_complete"]), ("REVISE", 1, False))
+        self.assertEqual(result["error"], "fixture checker unavailable")
+        self.assertEqual(result["findings"], [])
+        self.assertEqual(result["remediation"], [])
+        self.assertEqual(json.loads((out / result["plan"]).read_text()), PLAN)
+        self.assertEqual([call[0] for call in worker.calls], ["split", "investigate-1", "draft", "consistency-1-1"])
+
+    def test_cli_keeps_the_reviewed_plan_when_remediation_proof_path_is_invalid(self):
+        root, source = self.queue_fixture()
+        revised = {**PLAN, "verification": [REVISED_VERIFICATION]}
+        invalid = {**RESOLVED, "proof": {**RESOLVED["proof"], "path": ["verification", 1]}}
+        rejected = {"plan": revised, "resolutions": [invalid]}
+        worker = ScriptedWorker(self.queue_replies({
+            "review-1-0": {"findings": [FINDING]}, "remediate": rejected, "remediate-retry": rejected,
+        }))
+        status, out, result = self.run_queue_cli(root, source, worker)
+        self.assertEqual(status, 0)
+        self.assertEqual((result["status"], result["version"]), ("REVISE", 1))
+        self.assertNotIn("review_complete", result)
+        self.assertEqual(result["error"],
+                         "remediate failed response validation: RESOLVED proof path must identify an existing plan element")
+        self.assertEqual(result["findings"], [FINDING])
+        self.assertEqual(result["remediation"], [])
+        self.assertEqual(json.loads((out / result["plan"]).read_text()), PLAN)
+        self.assertEqual([call[0] for call in worker.calls][-3:], ["review-1-0", "remediate", "remediate-retry"])
+
+    def test_cli_reports_both_errors_when_the_review_fails_and_the_plan_cannot_be_published(self):
+        root, source = self.queue_fixture()
+        invalid = {"status": "APPROVE"}
+        worker = ScriptedWorker(self.queue_replies({"review-1-0": invalid, "review-1-0-retry": invalid}))
+        replace = Path.replace
+
+        def fail_plan_publish(path, target):
+            if target.name == "plan.json":
+                raise OSError("fixture: cannot replace plan.json")
+            return replace(path, target)
+
+        with patch.object(Path, "replace", fail_plan_publish):
+            status, out, result = self.run_queue_cli(root, source, worker)
+        self.assertEqual((status, result["status"]), (1, "BLOCKED"))
+        self.assertEqual(result["error"], "review-1-0 failed response validation: Return only findings")
+        self.assertEqual(result["publication_error"], "fixture: cannot replace plan.json")
+        self.assertNotIn("plan", result)
+        self.assertFalse((out / "plan.json").exists())
+
+    def test_cli_keeps_the_latest_validated_correction_or_remediation_when_review_cannot_finish(self):
+        corrected = {**PLAN, "network": "Enqueue does not use a network connection."}
+        revised = {**corrected, "verification": [REVISED_VERIFICATION]}
+        valid_correction = {"consistency-1-1": {"findings": [FINDING]}, "correct-1-1": corrected}
+        invalid_answers = {"answers": []}
+        for expected, overrides, version, ledger, failed_stage in (
+            (corrected, {"review-1-0": {"status": "APPROVE"}, "review-1-0-retry": {"status": "APPROVE"}},
+             1, [], "review-1-0"),
+            (revised, {"review-1-0": {"findings": [FINDING]}, "remediate": {"plan": revised, "resolutions": [RESOLVED]},
+                       "review-2-0": {"questions": ["Where is the public rejection result specified?"]},
+                       "clarify-2-0": invalid_answers, "clarify-2-0-retry": invalid_answers},
+             2, [{"finding": FINDING, "resolution": RESOLVED}], "clarify-2-0"),
+        ):
+            with self.subTest(failed_stage=failed_stage):
+                root, source = self.queue_fixture()
+                worker = ScriptedWorker(self.queue_replies({**valid_correction, **overrides}))
+                status, out, result = self.run_queue_cli(root, source, worker)
+                self.assertEqual(status, 0)
+                self.assertEqual((result["status"], result["version"], result["review_complete"]),
+                                 ("REVISE", version, False))
+                self.assertIn(f"{failed_stage} failed response validation", result["error"])
+                self.assertEqual(result["findings"], [])
+                self.assertEqual(result["remediation"], ledger)
+                self.assertEqual(json.loads((out / result["plan"]).read_text()), expected)
+                self.assertEqual([call[0] for call in worker.calls][-2:], [failed_stage, f"{failed_stage}-retry"])
+
+    def test_cli_does_not_deliver_a_valid_draft_when_cancelled_after_drafting(self):
+        root, source = self.queue_fixture()
+
+        def cancel(_):
+            raise KeyboardInterrupt
+
+        worker = ScriptedWorker(self.queue_replies({"review-1-0": cancel}))
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_queue_cli(root, source, worker)
+        out, = (root / "opencode/apana/plans/make-plan2").glob("run-*")
+        result = json.loads((out / "result.json").read_text())
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertNotIn("plan", result)
+        self.assertFalse((out / "plan.json").exists())
+
     def test_cli_finishes_on_third_independent_review(self):
         revised = {**PLAN, "verification": [REVISED_VERIFICATION]}
         second = {**FINDING, "issue": "Missing successful enqueue case", "fix": "Check a new item succeeds."}
@@ -3277,10 +3371,11 @@ with patch("run.OpenCode", return_value=worker):
             argv = ["run.py", "--repo", str(repo), "--request", str(request)]
             with patch("sys.argv", argv), patch.dict(os.environ, {"XDG_DATA_HOME": tmp}):
                 with patch("run.OpenCode", return_value=worker), redirect_stdout(StringIO()):
-                    self.assertEqual(main(), 1)
+                    self.assertEqual(main(), 0)
             output, = (root / "opencode/apana/plans/make-plan2").glob("run-*")
-            self.assertFalse((output / "plan.json").exists())
-            self.assertEqual(json.loads((output / "result.json").read_text())["status"], "BLOCKED")
+            result = json.loads((output / "result.json").read_text())
+            self.assertEqual((result["status"], result["review_complete"]), ("REVISE", False))
+            self.assertEqual(json.loads((output / result["plan"]).read_text()), PLAN)
             first, retry = worker.calls[-2:]
             self.assertEqual(first[:2], ("review-1-0", None))
             self.assertEqual(retry[:3], ("review-1-0-retry", first[2], first[2]))
@@ -3305,7 +3400,7 @@ with patch("run.OpenCode", return_value=worker):
                 argv = ["run.py", "--repo", str(repo), "--request", str(request)]
                 with patch("sys.argv", argv), patch.dict(os.environ, {"XDG_DATA_HOME": tmp}):
                     with patch("run.OpenCode", return_value=worker), redirect_stdout(StringIO()):
-                        self.assertEqual(main(), 0 if approved else 1)
+                        self.assertEqual(main(), 0)
                 roles = {call[0]: call for call in worker.calls}
                 self.assertIn("Return only findings", roles["consistency-1-1-retry"][-1])
                 self.assertEqual(roles["consistency-1-1"][2], roles["consistency-1-1-retry"][1])
@@ -3315,9 +3410,9 @@ with patch("run.OpenCode", return_value=worker):
                         self.assertIn("Flag implementation source, even unfenced, and non-English functional prose.",
                                       roles[role][-1])
                 output, = (root / "opencode/apana/plans/make-plan2").glob("run-*")
-                self.assertEqual((output / "plan.json").exists(), approved)
-                self.assertEqual(json.loads((output / "result.json").read_text())["status"],
-                                 "APPROVE" if approved else "BLOCKED")
+                result = json.loads((output / "result.json").read_text())
+                self.assertEqual(result["status"], "APPROVE" if approved else "REVISE")
+                self.assertEqual(json.loads((output / result["plan"]).read_text()), PLAN)
 
     def test_plan_rejects_unsupplied_line_and_allows_blocked_greenfield(self):
         invalid = copy.deepcopy(PLAN)

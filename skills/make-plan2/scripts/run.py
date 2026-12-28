@@ -52,7 +52,7 @@ class State(TypedDict, total=False):
     findings: list[dict]
     remediation: list[dict]
     earlier_remediation: list[dict]
-    verdict: str
+    verdict: str | None
 
 
 def json_text(value):
@@ -431,8 +431,8 @@ def build_graph(request, source, out, worker, models):
                   for item in sorted(report["resolutions"], key=lambda item: item["id"])]
         return {"author": author, "remediation": ledger, "plan": report["plan"],
                  "earlier_remediation": [*state.get("earlier_remediation", []), *state.get("remediation", [])],
-                 "version": state["version"] + 1,
-                "reviewer": None, "questions": [], "answers": [], "exchanges": 0}
+                 "version": state["version"] + 1, "findings": [], "verdict": None,
+                 "reviewer": None, "questions": [], "answers": [], "exchanges": 0}
 
     def after_review(state):
         if state["questions"]:
@@ -517,16 +517,27 @@ def main():
             if args.check_models_only:
                 result["status"] = "READY"
             else:
-                state = build_graph(request, source, out, worker, models).invoke(
-                    {"reviewer": None, "answers": [], "exchanges": 0},
-                    {"recursion_limit": 60, "max_concurrency": 5},
-                )
-                write_json(out / "plan.json", state["plan"])
-                result.update(status=state["verdict"], plan="plan.json", findings=state["findings"],
-                              remediation=[*state.get("earlier_remediation", []), *state.get("remediation", [])],
-                              version=state["version"])
+                state = {}
+                try:
+                    graph = build_graph(request, source, out, worker, models)
+                    for state in graph.stream(
+                        {"reviewer": None, "answers": [], "exchanges": 0},
+                        {"recursion_limit": 60, "max_concurrency": 5}, stream_mode="values",
+                    ):
+                        # Only completed graph steps can add a validated plan or findings.
+                        pass
+                except Exception as error:
+                    result["error"] = str(error)
+                if "plan" in state:
+                    write_json(out / "plan.json", state["plan"])
+                    verdict = state.get("verdict")
+                    result.update(status=verdict or "REVISE", plan="plan.json", findings=state.get("findings", []),
+                                  remediation=[*state.get("earlier_remediation", []), *state.get("remediation", [])],
+                                  version=state["version"])
+                    if verdict is None:
+                        result["review_complete"] = False
     except Exception as error:
-        result["error"] = str(error)
+        result["publication_error" if "error" in result else "error"] = str(error)
     except KeyboardInterrupt as error:
         interrupted = error
         raise

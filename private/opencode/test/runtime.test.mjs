@@ -1077,6 +1077,54 @@ describe("the plugin as an installed package", { skip: plannerSkip, timeout: 300
   const npmCache = process.env.npm_config_cache ?? join(homedir(), ".npm");
   const plannerEnv = (env) => ({ ...process.env, ...env, npm_config_cache: npmCache, PYTHONDONTWRITEBYTECODE: "1" });
 
+  it("publishes the last validated plan when the independent review fails", async () => {
+    const plan = {
+      summary: "Plan the cache lifetime after verifying the caller contract.",
+      approach: "Confirm the lifetime before proposing a change.", network: "No network changes are proposed.",
+      file_changes: [], call_stacks: [], phases: [], verification: [],
+      open_decisions: [{ question: "How long may an entry remain cached?", needed_evidence: "The caller contract.",
+        blocks: "Choose and test an expiry policy." }],
+    };
+    const reviews = [];
+    const rt = await start({ respond: ({ body }) => {
+      const current = body.messages.filter(({ role }) => role === "user").at(-1);
+      const prompt = textOfRole({ body: { messages: [current] } }, "user");
+      let reply = { findings: [] };
+      if (prompt.includes("Check generated language only")) reply = { english: true };
+      else if (prompt.includes("Split the request")) reply = { investigations: [{ question: "Find the caller contract", references: [] }] };
+      else if (prompt.includes("Answer the assigned question")) reply = { findings: ["Caller contract unavailable."], missing_source: [] };
+      else if (prompt.includes("Draft the implementation plan")) reply = plan;
+      else if (prompt.includes("Independently review")) {
+        reviews.push(prompt);
+        reply = { status: "APPROVE" }; // Invalid envelope; the review never completes.
+      }
+      return { text: JSON.stringify(reply) };
+    } });
+    const { env, base } = rt.terminal();
+    const state = join(env.XDG_STATE_HOME, "opencode");
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, "service.json"), JSON.stringify({ url: base, password: env.OPENCODE_SERVER_PASSWORD }));
+    const request = join(rt.dir, "request.md");
+    writeFileSync(request, "Plan the cache lifetime. The caller contract is not supplied.");
+    const { code, stdout, stderr } = await promisify(execFile)("uv", ["run", "--no-project", "--script",
+      join(ROOT, "skills", "make-plan2", "scripts", "run.py"), "--repo", rt.ws, "--request", request,
+      "--executor", "stub/m", "--checker", "stub/m", "--reviewer", "stub/m"],
+    { env: plannerEnv(env), timeout: 90_000 }).then((run) => ({ code: 0, ...run }), (error) => error);
+    assert.equal(code, 0, `${stdout}${stderr}`);
+    const resultPath = stdout.split("\n").find((line) => line.startsWith("REVISE "))?.slice("REVISE ".length);
+    assert.ok(resultPath, stdout);
+    const result = JSON.parse(readFileSync(resultPath, "utf8"));
+    assert.equal(result.status, "REVISE");
+    assert.equal(result.review_complete, false);
+    assert.equal(result.version, 1);
+    assert.equal(result.error, "review-1-0 failed response validation: Return only findings");
+    assert.deepEqual(result.findings, []);
+    assert.deepEqual(result.archive_errors, []);
+    assert.equal(result.plan, "plan.json");
+    assert.deepEqual(JSON.parse(readFileSync(join(resultPath, "..", result.plan), "utf8")), plan);
+    assert.equal(reviews.length, 2, "publication only uses the plan already validated");
+  });
+
   async function archivedWorkers(path, ids) {
     const { DatabaseSync } = await import("node:sqlite");
     const database = new DatabaseSync(path, { readOnly: true });
