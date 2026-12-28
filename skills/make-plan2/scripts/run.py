@@ -25,6 +25,10 @@ from evidence import Evidence, has_credential, source_text
 from opencode import OpenCode
 
 
+MAX_REVIEW_ROUNDS = 3
+MAX_CORRECTION_ROUNDS = 3
+
+
 class State(TypedDict, total=False):
     assignments: list[dict]
     reports: Annotated[list[dict], operator.add]
@@ -36,12 +40,14 @@ class State(TypedDict, total=False):
     seen: list[dict]
     version: int
     contradictions: list[dict]
+    correction_rounds: int
     reviewer: str | None
     questions: list[str]
     answers: list[dict]
     exchanges: int
     findings: list[dict]
     remediation: list[dict]
+    earlier_remediation: list[dict]
     remediated_plan: dict
     verdict: str
 
@@ -304,7 +310,8 @@ def build_graph(request, source, out, worker, models):
             "Record unknowns as blockers; do not make assumptions.\n\n" + PLAN_FORMAT
         ), f"{evidence_file.read_text(encoding='utf-8')}\n## Investigation reports\n{json_text(findings)}",
             lambda value: check_plan(value, evidence, request=request))
-        return {"plan": plan, "author": author, "evidence": evidence, "version": 1, "seen": []}
+        return {"plan": plan, "author": author, "evidence": evidence, "version": 1, "seen": [],
+                "correction_rounds": 0}
 
     def material(state):
         return (f"{brief}\n## Source\n{source_text(state['evidence'])}"
@@ -330,6 +337,9 @@ def build_graph(request, source, out, worker, models):
             "Unknowns recorded as blockers are valid if dependent work really waits. " + FINDINGS_FORMAT
         ), material(state) + f"\n## Prior review resolutions (if any)\n{json_text(state.get('remediation', []))}",
             check_findings, model_role="checker")
+        if state["correction_rounds"] >= MAX_CORRECTION_ROUNDS and report["findings"]:
+            raise RuntimeError(f"Consistency still has findings after {MAX_CORRECTION_ROUNDS} correction rounds; "
+                               f"see consistency-{number}.json (or its retry).")
         return {"seen": seen, "contradictions": report["findings"]}
 
     def correct(state):
@@ -354,7 +364,7 @@ def build_graph(request, source, out, worker, models):
            f"## Consistency findings\n{json_text(state['contradictions'])}\n"
            f"## Prior review resolutions (if any)\n{json_text(state.get('remediation', []))}",
             validate, state["author"])
-        return {"plan": plan, "author": author}
+        return {"plan": plan, "author": author, "correction_rounds": state["correction_rounds"] + 1}
 
     def review(state):
         def validate(report):
@@ -416,7 +426,8 @@ def build_graph(request, source, out, worker, models):
             check_plan(report["plan"], state["evidence"], request=request)
             check_remediation(report["plan"], resolutions, reviewed_plan=state["plan"])
 
-        author, report = ask("remediate", (
+        step = "remediate" if state["version"] == 1 else f"remediate-{state['version']}"
+        author, report = ask(step, (
             "Verify every review recommendation against the ticket and source before applying it. "
             "Apply supported fixes. Explain a disagreement with contrary evidence. If evidence "
             "or a decision is missing, mark the finding BLOCKED and add an open decision naming "
@@ -432,18 +443,22 @@ def build_graph(request, source, out, worker, models):
             "\n\n" + PLAN_FORMAT
         ), f"{material(state)}\n"
            f"## Clarifications\n{json_text(state['answers'])}\n"
+           f"## Prior review resolutions (if any)\n{json_text(state.get('remediation', []))}"
            f"## Recommendations in ID order, starting at 1\n{json_text(state['findings'])}",
             validate, state["author"])
         ledger = [{"finding": state["findings"][item["id"] - 1], "resolution": item}
                   for item in sorted(report["resolutions"], key=lambda item: item["id"])]
         return {"author": author, "remediation": ledger, "plan": report["plan"], "remediated_plan": report["plan"],
-                "version": 2, "seen": [],
+                "earlier_remediation": [*state.get("earlier_remediation", []), *state.get("remediation", [])],
+                "version": state["version"] + 1, "seen": [],
                 "reviewer": None, "questions": [], "answers": [], "exchanges": 0}
 
     def after_review(state):
         if state["questions"]:
             return "clarify"
-        return "remediate" if state["verdict"] == "REVISE" and state["version"] == 1 else END
+        if state["verdict"] == "REVISE" and state["version"] < MAX_REVIEW_ROUNDS:
+            return "remediate"
+        return END
 
     graph = StateGraph(State)
     for step in (split, investigate, draft, consistency, correct, review, clarify, remediate):
@@ -519,7 +534,8 @@ def main():
             )
         write_json(out / "plan.json", state["plan"])
         result.update(status=state["verdict"], plan="plan.json", findings=state["findings"],
-                      remediation=state.get("remediation", []), version=state["version"])
+                      remediation=[*state.get("earlier_remediation", []), *state.get("remediation", [])],
+                      version=state["version"])
     except Exception as error:
         result["error"] = str(error)
     except KeyboardInterrupt as error:
