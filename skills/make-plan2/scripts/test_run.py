@@ -13,7 +13,7 @@ from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO, StringIO
 from pathlib import Path
-from threading import Event, Lock, Thread
+from threading import Barrier, Event, Lock, Thread
 from urllib.error import HTTPError
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
@@ -23,9 +23,9 @@ from langsmith import get_tracing_context, tracing_context
 from langsmith.run_trees import RunTree
 from langsmith.utils import tracing_is_enabled
 
-from contracts import check_plan, parse, rows, strings
+from contracts import check_plan, compact_call_stacks, parse, rows, strings
 from evidence import Evidence, git_environment, repo_path
-from opencode import OpenCode, new_id, same_model
+from opencode import CompactionRequired, OpenCode, new_id, same_model
 from run import build_graph, cancel_on_interrupt, json_text, main, model_ref
 
 
@@ -41,7 +41,7 @@ PLAN = {
         "evidence": {"explanation": "The public queue entry point.", "source": [{"path": "queue.py", "line": 2}]},
     }]}],
     "call_stacks": [{"flow": "Enqueue an item", "trigger": "Caller submits an item",
-                     "current": [START], "proposed": [{**START}], "observable_result": "Queue size"}],
+                     "current": [START], "proposed": [{"current": 0}], "observable_result": "Queue size"}],
     "phases": [{"title": "Handle duplicate submissions", "test_first": "Enqueue the same item twice.",
                 "then": "Reject the second enqueue."}],
     "verification": ["Start with an empty queue, enqueue the same value twice, expect one stored item."],
@@ -89,6 +89,7 @@ class ScriptedWorker:
         self.replies = replies
         self.calls = []
         self.language_calls = []
+        self.replays = {}
         self.sessions = []
         self.lock = Lock()
         self.cancelled = Event()
@@ -104,9 +105,15 @@ class ScriptedWorker:
     def interrupt_active(self):
         pass
 
-    def ask(self, role, prompt, model, session):
+    def ask(self, role, prompt, model, session, *, continuation=None):
         with self.lock:
             supplied = session
+            if continuation is not None:
+                self.replays[role] = prompt
+            if session in self.handoffs:
+                session = None
+            if session is not None and continuation is not None:
+                prompt = continuation
             if session is None:
                 session = f"ses_{role.replace('-', '_')}"
                 self.sessions.append(session)
@@ -121,6 +128,28 @@ class ScriptedWorker:
 
 
 class OpenCodeTest(unittest.TestCase):
+    def test_continuation_replays_full_material_when_handoff_is_needed(self):
+        model = MODELS["executor"]
+        for state in ("resumed", "already archived", "native compaction"):
+            with self.subTest(state=state):
+                worker, _ = self.api_worker([])
+                if state == "already archived":
+                    worker.handoffs["ses_prior"] = "HANDOFF.md"
+                result = ("ses_result", "{}")
+                error = CompactionRequired("ses_prior")
+                replies = [error, result] if state == "native compaction" else [result]
+                with patch.object(worker, "ask_once", side_effect=replies) as ask_once, \
+                        patch.object(worker, "save_handoff") as handoff:
+                    self.assertEqual(worker.ask("follow-up", "Complete evidence", model, "ses_prior",
+                                                continuation="New lines only"), result)
+                expected = []
+                if state != "already archived":
+                    expected.append(("follow-up", "New lines only", model, "ses_prior"))
+                if state != "resumed":
+                    expected.append(("follow-up", "Complete evidence", model, None))
+                self.assertEqual([call.args for call in ask_once.call_args_list], expected)
+                self.assertEqual(handoff.call_count, int(state == "native compaction"))
+
     def test_isolation_distinguishes_token_refresh_from_an_active_account_change(self):
         worker_url = "http://127.0.0.1:43210"
         account = {"integrationID": "fixture-oauth", "id": "cred_original", "active": True,
@@ -1245,6 +1274,7 @@ class PlanningGraphTest(unittest.TestCase):
                 draft_calls = [call for call in worker.calls if call[0].startswith("draft")]
                 self.assertEqual([call[0] for call in draft_calls], list(draft_replies))
                 self.assertEqual([call[1] for call in draft_calls], [None] + ["ses_draft"] * (attempts - 1))
+                self.assertEqual([call[0] for call in worker.language_calls], ["english-split"])
 
     def test_draft_retry_does_not_read_unavailable_citations(self):
         for path, line in (("settings.ini", 1), (".env", 1), ("queue.py", 999), ("local.py", 1)):
@@ -1927,20 +1957,17 @@ with patch("run.OpenCode", return_value=worker):
         self.assertEqual(temporary.read_text(), "unrelated writer")
 
     def test_defect7_exhausted_validation_has_safe_stage_specific_result(self):
-        for stage, reason in (("parse", "JSON"), ("citation", "supplied baseline line"),
-                              ("English", "English")):
+        for stage, reason in (("parse", "JSON"), ("citation", "supplied baseline line")):
             with self.subTest(stage=stage):
                 root, source = self.queue_fixture()
                 private = "FIXTURE_WORKER_CONTENT"
                 if stage == "parse":
-                    role, invalid = "draft", "{" + private
-                elif stage == "citation":
-                    role, invalid = "draft", copy.deepcopy(PLAN)
-                    invalid["file_changes"][0]["changes"][0]["evidence"]["source"][0]["path"] = private + ".py"
+                    invalid = "{" + private
                 else:
-                    role, invalid = "english-draft", {"english": False}
+                    invalid = copy.deepcopy(PLAN)
+                    invalid["file_changes"][0]["changes"][0]["evidence"]["source"][0]["path"] = private + ".py"
                 worker = ScriptedWorker(self.queue_replies({
-                    "draft-retry": PLAN, role: invalid, role + "-retry": invalid,
+                    "draft": invalid, "draft-retry": invalid,
                 }))
                 status, output, result = self.run_queue_cli(root, source, worker)
                 self.assertEqual(status, 1)
@@ -2073,7 +2100,7 @@ with patch("run.OpenCode", return_value=worker):
             future["file_changes"][0]["path"] = "src/queue.py"
             future["file_changes"][0]["changes"][0]["evidence"]["source"] = [{"path": "src/queue.py", "line": 1}]
             future["call_stacks"][0]["current"][0].update(path="src/queue.py", line=4)
-            future["call_stacks"][0]["proposed"][0].update(path="src/queue.py", line=1)
+            future["call_stacks"][0]["proposed"][0] = {**START, "path": "src/queue.py", "line": 1}
             with self.assertRaisesRegex(ValueError, "supplied baseline line"):
                 check_plan(future, evidence)
 
@@ -2104,8 +2131,7 @@ with patch("run.OpenCode", return_value=worker):
             source = Evidence(root, baseline, [])
             compact_plan = copy.deepcopy(PLAN)
             compact_plan["file_changes"][0]["changes"][0]["evidence"]["source"][0]["line"] = 38
-            for side in ("current", "proposed"):
-                compact_plan["call_stacks"][0][side][0]["line"] = 38
+            compact_plan["call_stacks"][0]["current"][0]["line"] = 38
             worker = ScriptedWorker({
                 "split": {"investigations": [{"question": "Trace enqueue", "references": ["enqueue"]}]},
                 "investigate-1": {"findings": ["The queue has a public entry point"], "missing_source": []},
@@ -2329,6 +2355,51 @@ with patch("run.OpenCode", return_value=worker):
         selected = Evidence(root, commit, []).search(["SRC/FULL.PY", "BASENAME.PY", "ANOTHER"])
         self.assertEqual(list(selected), ["src/full.py", "src/another.py", "src/basename.py",
                                           "b.txt", "c.txt", "d.txt", "e.txt"])
+
+    def test_concurrent_lookups_share_exact_hits_and_misses_without_consuming_evidence(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        commit = init_repo(root, {"queue.py": "common token\n", "adapter.py": "other token\n"})
+        evidence = Evidence(root, commit, [])
+        batches = [[" common token ", "missing token"], ["common token", "other token", "missing token"]]
+        distinct = Barrier(2, timeout=10)
+        lookup = evidence._lookup
+
+        def coordinated(term, allowed):
+            if term != "common token":
+                distinct.wait()
+            return lookup(term, allowed)
+
+        with patch.object(evidence, "_lookup", side_effect=coordinated), \
+                patch.object(evidence, "git", wraps=evidence.git) as git, concurrent.futures.ThreadPoolExecutor() as pool:
+            first, second = pool.map(evidence.search, batches)
+            self.assertEqual(evidence.search(["missing token", "common token"]), first)
+        terms = [call.args[8] for call in git.call_args_list if call.args[0] == "grep"]
+        self.assertCountEqual(terms, ["common token", "other token", "missing token"])
+        self.assertEqual(first, {"queue.py": {1: "common token"}})
+        self.assertEqual(second, {**first, "adapter.py": {1: "other token"}})
+
+    def test_file_qualified_literals_scope_anchors_and_keep_source_eligibility(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        padding = "# header\n" * 40
+        commit = init_repo(root, {
+            "src/queue.py": padding + "def reserve_item():\n",
+            "other/queue.py": padding + "def reserve_item():\n",
+            "config.py": "timeout = 3\n",
+            "nested/config.py": "timeout = 5\n",
+            "elsewhere.py": padding + "def reserve_item():\nrequest: ReserveItem\n",
+            "withheld.py": 'password = "fixture-private-value"\n' + padding + "def reserve_item():\n",
+            ".env": "def reserve_item():\n",
+        })
+        evidence = Evidence(root, commit, [])
+        self.assertEqual(set(evidence.search(["src/queue.py: `def reserve_item`"])), {"src/queue.py"})
+        self.assertEqual(evidence.search(["src/queue.py: def reserve_item"])["src/queue.py"][41],
+                         "def reserve_item():")
+        self.assertEqual(evidence.search(["src/queue.py: missing_literal"]), {})
+        self.assertEqual(set(evidence.search(["queue.py: reserve_item"])), {"other/queue.py", "src/queue.py"})
+        self.assertEqual(evidence.search(["config.py: timeout"]), {"config.py": {1: "timeout = 3"}})
+        self.assertEqual(evidence.search(["withheld.py: reserve_item"]), {"withheld.py": {}})
+        self.assertEqual(evidence.search([".env: reserve_item"]), {})
+        self.assertEqual(set(evidence.search(["request: ReserveItem"])), {"elsewhere.py"})
 
     def test_blob_size_boundary_is_checked_before_reading(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -2972,6 +3043,41 @@ with patch("run.OpenCode", return_value=worker):
         self.assertIn("Verified the final send operation.", draft)
         self.assertIn("2: def send(item):", draft)
 
+    def test_followup_sends_delta_and_retries_with_complete_evidence(self):
+        root, _ = self.queue_fixture()
+        source = Mock(spec=Evidence, commit="fixture")
+        source.catalog.return_value = "queue.py"
+        source.search.side_effect = [
+            {**EVIDENCE, "withheld.py": {}},
+            {**EVIDENCE, "withheld.py": {}, "late.py": {}, "adapter.py": {2: "new source"}},
+            {"withheld.py": {}, "late.py": {}, "adapter.py": {2: "new source"}},
+        ]
+        gap = {"reference": "adapter.py: unknown", "reason": "The contract is still missing"}
+        worker = ScriptedWorker(self.queue_replies({
+            "investigate-1": {"findings": ["Queue uses append."], "missing_source": [gap]},
+            "follow-up-1": "invalid JSON",
+            "follow-up-1-retry": {"findings": ["Found the adapter."], "missing_source": [gap]},
+        }))
+        state = self.invoke_graph(build_graph("Reject duplicate queue submissions", source, root, worker, MODELS))
+        calls = {call[0]: call for call in worker.calls}
+        first = calls["investigate-1"]
+        followup = calls["follow-up-1"]
+        retry = calls["follow-up-1-retry"]
+        self.assertEqual(first[2], followup[1])
+        self.assertEqual(followup[2], retry[1])
+        self.assertNotIn("### queue.py", followup[-1])
+        self.assertNotIn("### withheld.py", followup[-1])
+        self.assertIn("### late.py\nWithheld:", followup[-1])
+        self.assertIn("### adapter.py\n2: new source", followup[-1])
+        for prompt in (worker.replays["follow-up-1"], retry[-1]):
+            self.assertIn("### queue.py", prompt)
+            self.assertIn("### withheld.py\nWithheld:", prompt)
+            self.assertIn("### late.py\nWithheld:", prompt)
+            self.assertIn("### adapter.py\n2: new source", prompt)
+        self.assertEqual(state["reports"][0]["report"]["missing_source"], [gap])
+        self.assertNotIn("follow-up-1-2", calls)
+        self.assertEqual([call[0] for call in worker.language_calls], ["english-split"])
+
     def test_consistency_corrects_once_and_leaves_the_verdict_to_review(self):
         root, source = self.queue_fixture()
         corrected = {**PLAN, "verification": [REVISED_VERIFICATION]}
@@ -2985,10 +3091,36 @@ with patch("run.OpenCode", return_value=worker):
                          ["consistency-1-1", "correct-1-1", "review-1-0"])
         self.assertIn(json_text(PLAN), check[-1])
         self.assertIn(json_text([finding]), correct[-1])
+        self.assertNotIn("## Source", correct[-1])
+        self.assertIn("## Source\n### queue.py", worker.replays["correct-1-1"])
+        self.assertIn("## Source\n### queue.py", review[-1])
         self.assertIn("before correction", review[-1])
         self.assertIn(json_text(corrected), review[-1])
         self.assertEqual((status, result["status"]), (0, "APPROVE"))
         self.assertEqual(json.loads((out / result["plan"]).read_text()), corrected)
+        language = {call[0]: call[-1] for call in worker.language_calls}
+        self.assertEqual(set(language), {"english-split", "english-consistency-1-1", "english-correct-1-1"})
+        self.assertEqual(json.loads(language["english-correct-1-1"].split("## Response to check\n")[1]),
+                         corrected)
+
+    def test_changed_plan_prose_is_checked_and_negative_verdict_is_not_cached(self):
+        root, _ = self.queue_fixture()
+        source = Mock(spec=Evidence, commit="fixture")
+        source.catalog.return_value = "queue.py"
+        source.search.return_value = EVIDENCE
+        candidate = {**PLAN, "verification": ["Verificați rezultatul."]}
+        worker = ScriptedWorker(self.queue_replies({
+            "consistency-1-1": {"findings": [FINDING]},
+            "correct-1-1": candidate, "correct-1-1-retry": candidate,
+            "english-correct-1-1": {"english": False}, "english-correct-1-1-retry": {"english": False},
+        }))
+        with self.assertRaisesRegex(ValueError, "Generated prose must be verified as English"):
+            self.invoke_graph(build_graph("Reject duplicate queue submissions", source, root, worker, MODELS))
+        checked = [call for call in worker.language_calls if call[0].startswith("english-correct")]
+        self.assertEqual([call[3] for call in checked], [MODELS["checker"], MODELS["checker"]])
+        for call in checked:
+            self.assertEqual(json.loads(call[-1].split("## Response to check\n")[1]),
+                             candidate)
 
     def test_consistency_and_review_reject_invalid_confidence_and_status(self):
         root, source = self.queue_fixture()
@@ -3129,6 +3261,24 @@ with patch("run.OpenCode", return_value=worker):
                 self.assertIn(reason, retry[-1])
                 self.assertIn(json_text(revised), review[-1])
 
+    def test_remediation_preserves_a_full_call_frame_used_as_proof(self):
+        root, source = self.queue_fixture()
+        revised = copy.deepcopy(PLAN)
+        frame = {**START, "via": "Return rejection for the duplicate submission"}
+        revised["call_stacks"][0]["proposed"][0] = frame
+        proof = {"path": ["call_stacks", 0, "proposed", 0], "before": {"current": 0}, "after": frame}
+        resolution = {**RESOLVED, "action": frame["via"], "proof": proof}
+        worker = ScriptedWorker(self.queue_replies({
+            "review-1-0": {"findings": [FINDING]},
+            "remediate": {"plan": revised, "resolutions": [resolution]},
+            "review-2-0": {"findings": []},
+        }))
+        graph = build_graph("Reject duplicate queue submissions", source, root, worker, MODELS)
+        state = self.invoke_graph(graph)
+        self.assertEqual(state["verdict"], "APPROVE")
+        self.assertEqual(state["plan"], revised)
+        self.assertEqual(state["remediation"], [{"finding": FINDING, "resolution": resolution}])
+
     def test_remediation_requires_well_formed_proof_for_removed_text(self):
         root, source = self.queue_fixture()
         removed = PLAN["verification"][0]
@@ -3184,7 +3334,6 @@ with patch("run.OpenCode", return_value=worker):
         ticket = "Respinge a doua trimitere."
         invalid = {
             "split": {"investigations": [{"question": question, "references": []}]},
-            "investigate-1": {"findings": [question], "missing_source": []},
             "clarify-1-0": {"answers": [{"id": 1, "status": "UNVERIFIED", "answer": question}]},
             "remediate": {"plan": {**PLAN, "verification": [REVISED_VERIFICATION]},
                           "resolutions": [{**RESOLVED, "action": question}]},
@@ -3210,7 +3359,7 @@ with patch("run.OpenCode", return_value=worker):
                         "review-1-1": {"findings": [FINDING]},
                         role: response, f"{role}-retry": response,
                         **{f"english-{name}": language for name in (
-                            "split", "investigate-1", "draft", "consistency-1-1", "review-1-0", "clarify-1-0",
+                            "split", "consistency-1-1", "review-1-0", "clarify-1-0",
                             "review-1-1", "remediate", f"{role}-retry")},
                     })
                     with self.assertRaisesRegex(ValueError, f"{role} failed English verification"):
@@ -3495,6 +3644,9 @@ with patch("run.OpenCode", return_value=worker):
                     plan = copy.deepcopy(PLAN)
                     target = (plan["file_changes"][0]["changes"][0]["evidence"]["source"][0] if context == "citation"
                               else plan["call_stacks"][0][context][0])
+                    if context == "proposed":
+                        target.clear()
+                        target.update(START)
                     target["line"] = line
                     with self.assertRaisesRegex(ValueError, "supplied baseline line: queue.py:"):
                         check_plan(plan, supplied)
@@ -3512,6 +3664,21 @@ with patch("run.OpenCode", return_value=worker):
             with self.subTest(current=current, proposed=proposed):
                 with self.assertRaisesRegex(ValueError, reason):
                     check_plan({**PLAN, "call_stacks": [{**stack, "current": current, "proposed": proposed}]}, EVIDENCE)
+
+    def test_proposed_frames_reuse_verified_locations_and_preserve_changed_connections(self):
+        plan = copy.deepcopy(PLAN)
+        stack = plan["call_stacks"][0]
+        other = {**START, "line": 3, "symbol": "append", "via": "Queue append"}
+        stack["proposed"] = [{**START, "via": "Return an event"}, other]
+        check_plan(plan, EVIDENCE)
+        compact_call_stacks(plan)
+        self.assertEqual(stack["proposed"], [{"current": 0, "via": "Return an event"}, other])
+        check_plan(plan, EVIDENCE)
+        for frame in ({"current": 1}, {"current": -1}, {"current": False}, {"current": 0.0},
+                      {"current": 0, "path": "queue.py"}, {"current": 0, "via": "```python\npass\n```"}):
+            with self.subTest(frame=frame), self.assertRaises(ValueError):
+                stack["proposed"] = [frame]
+                check_plan(plan, EVIDENCE)
 
     def test_plan_rejects_fences_patches_unfenced_declarations_and_extra_fields(self):
         for section, field, value in [

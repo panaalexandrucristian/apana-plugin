@@ -28,6 +28,18 @@ describe("which skills run in OpenCode", () => {
       assert.ok(readFileSync(path, "utf8").trim(), path);
     }
   });
+  it("exposes the challenge-task skill with ten questions for the task owner", async () => {
+    const { skills } = await loadCatalog();
+    const skill = skills.find((s) => s.id === "challenge-task");
+    assert.ok(skill?.autoinvoke);
+    const [, checklist] = skill.content.split("## Questions\n");
+    const questions = checklist.trim().split("\n\n")[0].split("\n");
+    assert.equal(questions.length, 10);
+    for (const [index, question] of questions.entries()) {
+      assert.ok(question.startsWith(`${index + 1}. **`) && question.includes("?**"), question);
+    }
+    assert.ok(skill.content.includes("Ask the person or agent responsible for the task to answer."));
+  });
   it("refuses a skill directory that is in neither list", async () => {
     const root = tempDir();
     cpSync(join(ROOT, "skills"), join(root, "skills"), { recursive: true });

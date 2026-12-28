@@ -1,8 +1,10 @@
 import os
 import re
 import subprocess
+from concurrent.futures import Future
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from threading import Lock
 
 _sanitizer_path = Path(__file__).resolve().parents[2] / "compact-handoff/scripts/handoff_verify/sanitize.py"
 _sanitizer_spec = spec_from_file_location("_make_plan2_sanitize", _sanitizer_path)
@@ -127,6 +129,8 @@ class Evidence:
         if missing := set(seeds) - set(self.paths):
             raise ValueError(f"Source paths unavailable at baseline: {', '.join(sorted(missing))}")
         self.seeds = list(dict.fromkeys(seeds))
+        self.lookup_lock = Lock()
+        self.lookups = {}
 
     def git(self, *args, accepted=(0,), binary=False):
         encoding = {} if binary else {"encoding": "utf-8", "errors": "replace"}
@@ -177,25 +181,64 @@ class Evidence:
                     snippets.setdefault(path, {})[number] = content
         return snippets
 
+    def _lookup(self, term, allowed):
+        file, separator, literal = term.partition(": ")
+        literal = literal.strip()
+        if separator and literal and repo_path(file):
+            folded_file = file.casefold()
+            scoped = {path: 10 for path in allowed if path.casefold() == folded_file}
+            if not scoped:
+                scoped = {path: 10 for path in allowed if path.rsplit("/", 1)[-1].casefold() == folded_file}
+            if scoped:
+                if literal.startswith("`") and literal.endswith("`") and literal.count("`") == 2:
+                    literal = literal[1:-1]
+                return scoped, scoped, literal
+
+        folded = term.casefold()
+        scores = {}
+        for path in allowed:
+            name = path.rsplit("/", 1)[-1]
+            if folded in (path.casefold(), name.casefold(), name.split(".")[0].casefold()):
+                scores[path] = 10
+        matches = self.git("grep", "--no-color", "-a", "-l", "-z", "-F", "-i", "-e", term, self.commit, "--",
+                            accepted=(0, 1)).stdout
+        for hit in matches.split("\0"):
+            path = hit.removeprefix(self.commit + ":")
+            if path in allowed:
+                scores[path] = scores.get(path, 0) + 1
+        return scores, None, term
+
     def search(self, terms):
         if not self.commit:
             return {}
         terms = list(dict.fromkeys(term.strip() for term in terms
                                    if term.strip() and not any(char in term for char in "\n\r\0")))[:8]
         paths = {path: 0 for path in self.seeds}
+        unscoped = set(self.seeds)
         allowed = set(self.paths)
+        anchors = []
         for term in terms:
-            folded = term.casefold()
-            for path in self.paths:
-                name = path.rsplit("/", 1)[-1]
-                if folded in (path.casefold(), name.casefold(), name.split(".")[0].casefold()):
-                    paths[path] = paths.get(path, 0) + 10
-            matches = self.git("grep", "--no-color", "-a", "-l", "-z", "-F", "-i", "-e", term, self.commit, "--",
-                               accepted=(0, 1)).stdout
-            for hit in matches.split("\0"):
-                path = hit.removeprefix(self.commit + ":")
-                if path in allowed:
-                    paths[path] = paths.get(path, 0) + 1
+            # Cache the literal lookup, not the batch ranking or an assignment's delivery.
+            with self.lookup_lock:
+                lookup = self.lookups.get(term)
+                needs_lookup = lookup is None
+                if needs_lookup:
+                    lookup = self.lookups[term] = Future()
+            if needs_lookup:
+                try:
+                    lookup.set_result(self._lookup(term, allowed))
+                except BaseException as error:
+                    lookup.set_exception(error)
+                    with self.lookup_lock:
+                        del self.lookups[term]
+                    raise
+            scores, scoped, literal = lookup.result()
+            for path, score in scores.items():
+                paths[path] = paths.get(path, 0) + score
+            if scoped is None:
+                unscoped.update(scores)
+            if literal and (scoped is not None or len(literal) > 1):
+                anchors.append((scoped, literal.casefold()))
 
         snippets = {}
         remaining = SOURCE_BATCH_CHARS
@@ -216,8 +259,10 @@ class Evidence:
                 continue
             if budget_spent:
                 continue
-            matches = [i for i, line in enumerate(lines) if any(
-                len(term) > 1 and term.casefold() in line.casefold() for term in terms)]
+            literals = [literal for scoped, literal in anchors if scoped is None or path in scoped]
+            matches = [i for i, line in enumerate(lines) if any(literal in line.casefold() for literal in literals)]
+            if not matches and path not in unscoped:
+                continue
             path_budget = min(remaining, 4_000)
             excerpt = {}
             for anchor in dict.fromkeys([*matches[:30], 0]):

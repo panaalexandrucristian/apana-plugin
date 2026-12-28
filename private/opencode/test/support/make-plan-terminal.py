@@ -1,6 +1,7 @@
-"""Run a palette command of Apana through the real OpenCode terminal against the private runtime test server: its dialogs, then the command is sent.
+"""Run an Apana command through the real OpenCode terminal against the private runtime test server.
 
-Without extra arguments it runs Make plan. Extra arguments after the request: the palette title, the toast that follows the last dialog, then the dialog titles."""
+By default it runs Make plan from the palette. A slash command in the request position is typed directly.
+Extra arguments: the palette title, the toast that follows the last dialog, then the dialog titles."""
 import os
 import sys
 import time
@@ -35,11 +36,17 @@ def main():
     try:
         expect(title)
         expect("ctrl+p")
-        send(b"\x10")
-        time.sleep(0.5)
-        send(command.encode())
-        palette = expect("Apana")
-        assert palette.count(command) == 2, f"Expected one query and one {command} command in the filtered palette"
+        if request.startswith("/"):
+            send(request.encode())
+            time.sleep(0.5)
+        else:
+            send(b"\x10")
+            time.sleep(0.5)
+            send(command.encode())
+            palette = expect("Apana")
+            if command == "Make plan":
+                palette = palette.replace("Make plan 2", "")
+            assert palette.count(command) == 2, f"Expected one query and one {command} command in the filtered palette"
         send(b"\r")
         for dialog in dialogs:
             expect(dialog)

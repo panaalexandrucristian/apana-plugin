@@ -323,12 +323,13 @@ class OpenCode:
                  and (info.get("metadata") or {}).get("apana", {}).get("makePlan2") is True
                  and same_model(info.get("model") or {}, settings["model"]))
 
-    def ask(self, role, prompt, model, session=None):
+    def ask(self, role, prompt, model, session=None, *, continuation=None):
         with self.lock:
             if session in self.handoffs:
                 session = None
         try:
-            return self.ask_once(role, prompt, model, session)
+            material = continuation if session is not None and continuation is not None else prompt
+            return self.ask_once(role, material, model, session)
         except CompactionRequired as error:
             self.save_handoff(str(error))
             if session is None:

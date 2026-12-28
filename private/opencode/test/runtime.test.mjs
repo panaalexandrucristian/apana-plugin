@@ -265,24 +265,6 @@ describe("on a real OpenCode 2.4.x or 2.5.x", { skip: reason, timeout: 600000 },
     await advisorTerminal(rt, source, title, "palette");
   });
 
-  it("runs Make plan through the real palette: seven dialogs, then the skill starts in the same session with the chosen settings", { timeout: 200000 }, async () => {
-    const rt = await startRuntime({ dir: join(realpathSync(tempDir("apana-make-plan-terminal-")), "run"), respond: () => ({ text: "PLAN_STUB_REPLY" }) });
-    open.push(rt);
-    const title = "Make plan source";
-    const source = await rt.session(title);
-    assert.match((await installApana(rt)).stdout, /Linking/);
-    await rt.restart();
-    await rt.ready();
-    assert.deepEqual(await loadedFeatures(rt), { server: true, tui: true });
-    const { binary, base, env } = rt.terminal();
-    await promisify(execFile)("python3", ["-B", join(ROOT, "private/opencode/test/support/make-plan-terminal.py"), binary, base, rt.ws, source, title, "x"],
-      { env, timeout: 130_000 });
-    await settle(rt, 1);
-    const user = textOfRole(rt.mainRequests()[0], "user");
-    assert.ok(user.includes("/apana:make-plan [make-plan settings] writer=stub/m#high reviewer=stub/m#high helpers=stub/m#high rounds=2"), user.slice(-300));
-    assert.ok(user.includes("OpenCode adapter. The tool names") && user.includes("$XDG_DATA_HOME/opencode/apana/plans/make-plan/"), "the skill's text came with the message");
-  });
-
   it("runs Review diff through the real palette: two dialogs, then the skill starts in the same session with the chosen reviewer", { timeout: 200000 }, async () => {
     const rt = await startRuntime({ dir: join(realpathSync(tempDir("apana-review-diff-terminal-")), "run"), respond: () => ({ text: "REVIEW_STUB_REPLY" }) });
     open.push(rt);
@@ -1073,6 +1055,41 @@ const plannerVersions = ["2.4.2", "2.5.1", "2.6.7"];
 const plannerSkip = plannerVersions.includes(version?.replace(/^v/, ""))
   ? false
   : reason || `make-plan2 requires OpenCode ${plannerVersions.join(", ")}, found ${version}`;
+
+for (const [command, dialogs, expected, skillText] of [
+  ["Make plan", [], "/apana:make-plan [make-plan settings] writer=stub/m#high reviewer=stub/m#high helpers=stub/m#high rounds=2",
+    "$XDG_DATA_HOME/opencode/apana/plans/make-plan/"],
+  ["Make plan 2", ["Plan executor model", "Plan executor effort", "Plan checker model", "Plan checker effort", "Plan reviewer model", "Plan reviewer effort"],
+    "/apana:make-plan2 --executor stub/m#high --checker stub/m#high --reviewer stub/m#high", "Workers run outside the target project"],
+]) {
+  it(`runs ${command} through the real palette and passes settings to the skill in the same session`, { skip: plannerSkip, timeout: 200_000 }, async () => {
+    const rt = await startRuntime({ dir: join(realpathSync(tempDir("apana-make-plan-terminal-")), "run"), respond: () => ({ text: "PLAN_STUB_REPLY" }) });
+    open.push(rt);
+    const title = "Planning source";
+    const source = await rt.session(title);
+    assert.match((await installApana(rt)).stdout, /Linking/);
+    await rt.restart();
+    await rt.ready();
+    assert.deepEqual(await loadedFeatures(rt), { server: true, tui: true });
+    const { binary, base, env } = rt.terminal();
+    const custom = dialogs.length ? [command, "Planning", ...dialogs] : [];
+    await promisify(execFile)("python3", ["-B", join(ROOT, "private/opencode/test/support/make-plan-terminal.py"), binary, base, rt.ws, source, title, "x", ...custom],
+      { env, timeout: 130_000 });
+    await settle(rt, 1);
+    const user = textOfRole(rt.mainRequests()[0], "user");
+    assert.ok(user.includes(expected), user.slice(-300));
+    assert.ok(user.includes("OpenCode adapter. The tool names") && user.includes(skillText), "the skill's text came with the message");
+    if (command === "Make plan 2") {
+      const task = "Add a retry button";
+      await promisify(execFile)("python3", ["-B", join(ROOT, "private/opencode/test/support/make-plan-terminal.py"),
+        binary, base, rt.ws, source, title, `/apana:plan2 ${task}`, ...custom], { env, timeout: 130_000 });
+      await settle(rt, 2);
+      const latest = textOfRole(rt.mainRequests().at(-1), "user");
+      assert.ok(latest.includes(`${expected}\n${task}`), "the slash command forwards its task after the settings");
+    }
+  });
+}
+
 describe("the plugin as an installed package", { skip: plannerSkip, timeout: 300000 }, () => {
   const npmCache = process.env.npm_config_cache ?? join(homedir(), ".npm");
   const plannerEnv = (env) => ({ ...process.env, ...env, npm_config_cache: npmCache, PYTHONDONTWRITEBYTECODE: "1" });
@@ -1289,12 +1306,18 @@ describe("the plugin as an installed package", { skip: plannerSkip, timeout: 300
     assert.deepEqual(result.remediation.map((entry) => entry.finding), [finding]);
     assert.deepEqual(JSON.parse(readFileSync(join(resultPath, "..", "plan.json"), "utf8")), corrected);
     const roles = ["split", "investigate-1", "draft", "consistency-1-1", "correct-1-1", "review-1-0", "review-2-0"];
-    roles.push(...[...roles, "remediate"].map((role) => `english-${role}`));
+    roles.push(...["split", "consistency-1-1", "correct-1-1", "review-1-0", "remediate"].map((role) => `english-${role}`));
+    for (const role of ["english-investigate-1", "english-draft"]) {
+      assert.equal(existsSync(join(resultPath, "..", `${role}.json`)), false);
+    }
     const recorded = (role) => JSON.parse(readFileSync(join(resultPath, "..", `${role}.json`), "utf8")).session;
     assert.deepEqual([...result.sessions].sort(), roles.map(recorded).sort());
     assert.equal(new Set(result.sessions).size, roles.length);
     assert.notEqual(recorded("correct-1-1"), recorded("draft"));
     assert.equal(recorded("remediate"), recorded("correct-1-1"));
+    assert.equal(recorded("english-review-2-0"), null);
+    const remediationCheck = JSON.parse(readFileSync(join(resultPath, "..", "english-remediate.json"), "utf8"));
+    assert.deepEqual(remediationCheck.reused_plan_fields, Object.keys(intermediate).filter((key) => key !== "verification"));
     assert.deepEqual(result.handoffs, [join(resultPath, "..", "handoffs", recorded("draft"), "HANDOFF.md")]);
     assert.match(readFileSync(result.handoffs[0], "utf8"), /Draft the implementation plan/);
     // mainRequests() omits turns with no advertised tools; identify these turns by their user prompt.
@@ -1310,6 +1333,14 @@ describe("the plugin as an installed package", { skip: plannerSkip, timeout: 300
       assert.equal(request.body.reasoning_effort, "high");
       assert.deepEqual(toolNames(request).filter((name) => name !== "invalid"), [], "planner tool availability");
     }
+    const lastPlannerPrompts = workerRequests.map(({ body }) =>
+      textOfRole({ body: { messages: [body.messages.filter(({ role }) => role === "user").at(-1)] } }, "user"));
+    for (const prompt of lastPlannerPrompts.filter((prompt) => prompt.includes("Independently review"))) {
+      assert.ok(prompt.includes("## Source"), "each independent review receives the complete evidence");
+    }
+    const remedy = lastPlannerPrompts.find((prompt) => prompt.includes("Verify every review recommendation"));
+    assert.ok(remedy.includes("## Candidate plan"));
+    assert.ok(!remedy.includes("## Source"), "the continuing author already has the evidence");
 
     // The same plan agent advertises tools without the planner session policy.
     const control = await planning.session("Tool availability control", {
@@ -1408,7 +1439,8 @@ describe("the plugin as an installed package", { skip: plannerSkip, timeout: 300
       "        if sys.argv[2] == 'between steps':",
       "            worker.request('POST', f'/api/session/{session}/compact', {})",
       "            worker.request('POST', f'/api/experimental/session/{session}/wait')",
-      "        replacement, result = worker.ask('correct', 'Correct only this candidate from the verified evidence.', model, session)",
+      "        replacement, result = worker.ask('correct', 'Correct only this candidate from the verified evidence.',",
+      "                                         model, session, continuation='Correct the same candidate.')",
       "    except RuntimeError as error:",
       "        if not blocked: raise",
       "        replacement, result = None, json.dumps({'error':str(error)})",

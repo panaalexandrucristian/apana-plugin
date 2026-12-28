@@ -7,7 +7,6 @@ export function setupMakePlanTui(context) {
     const route = context.ui.router.current();
     return route?.type === "session" ? route.sessionID : undefined;
   };
-  const notify = (message, variant = "info") => context.ui.toast.show({ title: "Make plan", message, variant });
   const rpc = async (method, input, location) => {
     // OpenCode registers RPCs asynchronously the first time a location is opened.
     const deadline = Date.now() + 2_000;
@@ -20,7 +19,7 @@ export function setupMakePlanTui(context) {
       }
     }
   };
-  const sessionLocation = async (sessionID) => {
+  const sessionLocation = async (sessionID, notify) => {
     try {
       const { location } = await context.client.session.get({ sessionID });
       if (location?.directory) return location;
@@ -32,14 +31,16 @@ export function setupMakePlanTui(context) {
   const running = new Set();
   const key = ({ providerID, id }) => `${providerID}/${id}`;
 
-  async function plan(request) {
+  async function plan(request, plan2 = false) {
     const sessionID = currentSession();
     if (!sessionID || running.has(sessionID)) return;
+    const title = plan2 ? "Make plan 2" : "Make plan";
+    const notify = (message, variant = "info") => context.ui.toast.show({ title, message, variant });
     running.add(sessionID);
     try {
-      const location = await sessionLocation(sessionID);
+      const location = await sessionLocation(sessionID, notify);
       if (!location || currentSession() !== sessionID) return;
-      const moved = () => notify("The session moved. Run Make plan again in its current directory.", "warning");
+      const moved = () => notify(`The session moved. Run ${title} again in its current directory.`, "warning");
       const select = async (dialog) => {
         const stop = context.data.on("session.moved", ({ data }) => {
           if (data.sessionID !== sessionID || currentSession() !== sessionID) return;
@@ -54,15 +55,15 @@ export function setupMakePlanTui(context) {
       };
       const stillHere = async () => {
         if (currentSession() !== sessionID) return false;
-        const latest = await sessionLocation(sessionID);
+        const latest = await sessionLocation(sessionID, notify);
         if (currentSession() !== sessionID || !latest) return false;
         if (latest.directory === location.directory && latest.projectID === location.projectID) return true;
         moved();
         return false;
       };
-      const { models } = await rpc("options", { sessionID }, location);
+      const { models } = await rpc("options", plan2 ? { sessionID, plan2 } : { sessionID }, location);
       if (!models.length) {
-        notify("No configured text model supports the tools that planning needs.", "warning");
+        notify(plan2 ? "No configured text model is available." : "No configured text model supports the tools that planning needs.", "warning");
         return;
       }
       // One model and one effort for a role; undefined when the user closes a dialog or the session moves meanwhile.
@@ -92,27 +93,31 @@ export function setupMakePlanTui(context) {
         const variant = model.variants[effort - 1];
         return { providerID: model.providerID, modelID: model.id, ...(variant === undefined ? {} : { variant }) };
       };
-      const writer = await choose("Plan writer");
-      if (!writer) return;
-      const reviewer = await choose("Plan reviewer");
-      if (!reviewer) return;
-      const helpers = await choose("Plan helpers");
-      if (!helpers) return;
-      if (!(await stillHere())) return;
-      const rounds = await select({
-        title: "Review rounds",
-        current: RECOMMENDED_ROUNDS,
-        options: [0, 1, 2, 3, 4, 5].map((value) => ({
-          title: value === 0 ? "No review (0 rounds)" : value === 1 ? "1 round" : `${value} rounds`, value,
-          ...(value === RECOMMENDED_ROUNDS ? { description: "Recommended" } : {}),
-        })),
-      });
-      if (rounds === undefined || !(await stillHere())) return;
+      const input = { sessionID, request: request ?? "" };
+      const roles = plan2 ? ["executor", "checker", "reviewer"] : ["writer", "reviewer", "helpers"];
+      for (const role of roles) {
+        const choice = await choose(`Plan ${role}`);
+        if (!choice) return;
+        input[role] = choice;
+      }
+      if (!plan2) {
+        if (!(await stillHere())) return;
+        const rounds = await select({
+          title: "Review rounds",
+          current: RECOMMENDED_ROUNDS,
+          options: [0, 1, 2, 3, 4, 5].map((value) => ({
+            title: value === 0 ? "No review (0 rounds)" : value === 1 ? "1 round" : `${value} rounds`, value,
+            ...(value === RECOMMENDED_ROUNDS ? { description: "Recommended" } : {}),
+          })),
+        });
+        if (rounds === undefined || !(await stillHere())) return;
+        input.rounds = rounds;
+      }
       notify("Planning. Stop it with the session's normal interrupt.");
-      const result = await rpc("start", { sessionID, request: request ?? "", writer, reviewer, helpers, rounds }, location);
+      const result = await rpc(plan2 ? "start2" : "start", input, location);
       if (!result.ok) notify(result.message, "warning");
     } catch {
-      notify("Make plan is unavailable. Check that the Apana server plugin is loaded in this project.", "error");
+      notify(`${title} is unavailable. Check that the Apana server plugin is loaded in this project.`, "error");
     } finally {
       running.delete(sessionID);
     }
@@ -123,7 +128,10 @@ export function setupMakePlanTui(context) {
     commands: [
       { id: "apana.make-plan", title: "Make plan", group: "Apana", palette: true,
         slash: { name: "apana:plan", arguments: true }, enabled: () => Boolean(currentSession()),
-        run: plan },
+        run: (request) => plan(request) },
+      { id: "apana.make-plan2", title: "Make plan 2", group: "Apana", palette: true,
+        slash: { name: "apana:plan2", arguments: true }, enabled: () => Boolean(currentSession()),
+        run: (request) => plan(request, true) },
     ],
   }));
 }

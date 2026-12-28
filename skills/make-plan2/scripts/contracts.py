@@ -22,7 +22,7 @@ PLAN_FORMAT = """Return a single object with this shape:
   }]}],
   "call_stacks": [{"flow":"behavior","trigger":"entry point","observable_result":"result",
     "current":[{"path":"...","symbol":"...","line":1,"via":"direct call, observer, event, etc."}],
-    "proposed":[{"path":"...","symbol":"...","line":null,"via":"..."}]
+    "proposed":[{"current":0,"via":"changed connection"}, {"path":"...","symbol":"...","line":null,"via":"..."}]
   }],
   "phases": [{"title":"...", "test_first":"baseline failure or regression check", "then":"change"}],
   "network": "affected requests, triggers and response authority, or why none",
@@ -35,9 +35,16 @@ Group changes by path. Cite supplied numbered baseline lines in evidence.source.
 grounded directly in the request, use {"requirement":"verbatim excerpt of the confirmed request"} as its
 evidence instead. Put source references in evidence.source, and use prose to explain what they prove.
 Existing frames must cite a numbered baseline line actually present in the evidence and name the
-enclosing symbol. Explain every edge and don't invent missing frames. Null is for a new proposed
+enclosing symbol. In `proposed`, use `{"current":0}` to reuse the location and connection of frame
+0 in this stack's `current` list. Update affected indices when you change the `current` list.
+Add `via` only when that connection changes. Use a full frame for a different location.
+Explain every edge and don't invent missing frames. Null is for a new proposed
 symbol in a changed file. A new or removed flow can leave one side empty. Use no call stacks for
 work without a runtime flow. Do not treat proposals or unverified contracts as current facts.
+State each behavioral rule and its result once, where the change or blocker is described. Use a
+short criterion or symbol name when another section refers to it. Use verification for concrete
+actions and assertions; use phases for order instead of copying verification steps. Keep each
+source citation and blocker needed to act on the plan.
 """ + PLAN_VERIFICATION + """
 For proposed changes, plan tests at the project's established levels, through each real entry point
 where possible; state preconditions, fixtures, actions and expected results, including relevant edge cases.
@@ -211,6 +218,13 @@ def check_plan(plan, evidence, *, request=""):
             raise PlanValidationError("Missing frames", stack["flow"])
         for key, frames in (("current", current), ("proposed", proposed)):
             for frame in frames:
+                if key == "proposed" and "current" in frame:
+                    index = frame["current"]
+                    if type(index) is not int or not 0 <= index < len(current):
+                        raise ValueError("A proposed frame reference must identify a current frame in the same stack")
+                    descriptions = ("via",) if "via" in frame else ()
+                    plan_fields(frame, *descriptions, structured=("current",))
+                    continue
                 plan_fields(frame, "symbol", "via", structured=("path", "line"))
                 path, line = frame["path"], frame["line"]
                 if line is None and key == "proposed" and repo_path(path) and path in changed:
@@ -218,3 +232,17 @@ def check_plan(plan, evidence, *, request=""):
                 require_line("Frame must cite a supplied baseline line", path, line)
     if missing:
         raise MissingPlanSource(missing)
+
+
+def compact_call_stacks(plan):
+    for stack in plan["call_stacks"]:
+        locations = {(frame["path"], frame["symbol"], frame["line"]): index
+                     for index, frame in enumerate(stack["current"])}
+        for index, frame in enumerate(stack["proposed"]):
+            if "current" not in frame:
+                existing = locations.get((frame["path"], frame["symbol"], frame["line"]))
+                if existing is not None:
+                    reuse = {"current": existing}
+                    if frame["via"] != stack["current"][existing]["via"]:
+                        reuse["via"] = frame["via"]
+                    stack["proposed"][index] = reuse
