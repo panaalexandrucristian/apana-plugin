@@ -11,7 +11,7 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
-`0.60.2` for capping consistency corrections and extending the model-step wait (see «Make plan 2»).
+`0.60.3` for continuing consistency corrections past the old cutoff (see «Make plan 2»).
 
 *Measured on 2026-12-26 on the release tree (n=1 run per command):* `npm test` passed 1,977 of 1,978 tests, with 1 skipped and 0 failures. `npm run test:claude-auto` passed 175 tests (calculated from 118 + 15 + 42), and `npm run test:make-plan2` passed all 116 tests.
 
@@ -691,6 +691,10 @@ Tests: `private/make-plan/test/skill.test.mjs` (9), `private/opencode/test/make-
 **Consistency correction limit and model-step wait (`0.60.2`).** The correction budget is three rounds per run (configured), shared across the initial draft and any revision after independent review. The checker reports all findings even when the budget is spent. A clean check can still proceed to review; outstanding findings at the cap produce `BLOCKED` with saved findings and no published plan. Response validation retries and compaction replays stay within their original round. OpenCode's per-step HTTP wait rises from 240 s to 1,800 s; the cleanup wait stays at 20 s (configured timeouts).
 
 *Measured on 2026-12-26 (n=1 fixture-suite run):* the cross-revision fixture exercised a clean check and a check with outstanding findings at the cap (n=2 cases), and the HTTP fixture verified the model-step and cleanup timeout arguments (n=1 case). No live model calls or elapsed waits were measured.
+
+**Consistency corrections continue past the old cutoff (`0.60.3`).** Removed the separate correction budget shared by the draft and revision. The graph alternates checking and correcting until a check is clean. A repeated candidate or exhaustion of the existing graph step limit blocks publication. Independent review still requires a clean consistency check.
+
+*Measured on 2026-12-28 (n=2 CLI fixture cases per version):* with findings still present after the third correction, the old runner blocked both before and after independent review. The new runner made a fourth correction in both cases, rechecked it, then obtained an independent verdict and published the plan. These fixtures used scripted model responses.
 
 **Cold model catalog (`0.60.1`).** When a role uses Claude Agent, the planner allows up to 65 s per OpenCode location for asynchronous model discovery (calculated from two upstream 30 s timeouts and a 5 s margin), with cancellable waits and catalog requests bounded by the remaining time. It keeps polling if another Claude Agent model appears before the requested model. If the exact model and effort cannot be verified, the run stops before sending the request.
 

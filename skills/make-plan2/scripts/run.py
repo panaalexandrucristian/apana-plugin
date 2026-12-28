@@ -25,9 +25,6 @@ from evidence import Evidence, has_credential, source_text
 from opencode import OpenCode
 
 
-MAX_CORRECTION_ROUNDS = 3
-
-
 class State(TypedDict, total=False):
     assignments: list[dict]
     reports: Annotated[list[dict], operator.add]
@@ -39,7 +36,6 @@ class State(TypedDict, total=False):
     seen: list[dict]
     version: int
     contradictions: list[dict]
-    correction_rounds: int
     reviewer: str | None
     questions: list[str]
     answers: list[dict]
@@ -308,8 +304,7 @@ def build_graph(request, source, out, worker, models):
             "Record unknowns as blockers; do not make assumptions.\n\n" + PLAN_FORMAT
         ), f"{evidence_file.read_text(encoding='utf-8')}\n## Investigation reports\n{json_text(findings)}",
             lambda value: check_plan(value, evidence, request=request))
-        return {"plan": plan, "author": author, "evidence": evidence, "version": 1, "seen": [],
-                "correction_rounds": 0}
+        return {"plan": plan, "author": author, "evidence": evidence, "version": 1, "seen": []}
 
     def material(state):
         return (f"{brief}\n## Source\n{source_text(state['evidence'])}"
@@ -322,11 +317,9 @@ def build_graph(request, source, out, worker, models):
         seen = [*state["seen"], plan]
         number = f"{state['version']}-{len(seen)}"
         write_json(out / f"candidate-{number}.json", plan)
-        used = state["correction_rounds"]
         _, report = ask(f"consistency-{number}", (
-            f"Correction rounds used: {used} of {MAX_CORRECTION_ROUNDS} for the whole run. "
-            "Report all remaining findings even if no correction rounds remain. "
-            "Check consistency only. Cross-check all requirements, file changes, current/proposed "
+            "Check consistency only and report all remaining findings. "
+            "Cross-check all requirements, file changes, current/proposed "
             "paths, phases, verification and declared blockers. Check for contradictory behavior, "
             "unsupported assumptions and call-frame or connection claims the source does not prove. "
             "Flag implementation source, even unfenced, and non-English functional prose. "
@@ -337,9 +330,6 @@ def build_graph(request, source, out, worker, models):
             "Unknowns recorded as blockers are valid if dependent work really waits. " + FINDINGS_FORMAT
         ), material(state) + f"\n## Prior review resolutions (if any)\n{json_text(state.get('remediation', []))}",
             check_findings, model_role="checker")
-        if used >= MAX_CORRECTION_ROUNDS and report["findings"]:
-            raise RuntimeError(f"Consistency still has findings after {used} correction rounds; "
-                               f"see consistency-{number}.json (or its retry).")
         return {"seen": seen, "contradictions": report["findings"]}
 
     def correct(state):
@@ -354,9 +344,7 @@ def build_graph(request, source, out, worker, models):
                         decision["question"] == item["decision"] for decision in plan["open_decisions"]):
                     raise ValueError(f"Keep the open decision for resolution {item['id']}")
 
-        round_number = state["correction_rounds"] + 1
         author, plan = ask(f"correct-{state['version']}-{len(state['seen'])}", (
-            f"Correction round {round_number} of {MAX_CORRECTION_ROUNDS} for the whole run. "
             "Correct every consistency finding in the current plan. Resolve it from evidence or "
             "record the unknown as a blocker and remove any dependent assumption. Preserve changes "
             "and open decisions required by prior review resolutions, including the absence of removed items. "
@@ -366,7 +354,7 @@ def build_graph(request, source, out, worker, models):
            f"## Consistency findings\n{json_text(state['contradictions'])}\n"
            f"## Prior review resolutions (if any)\n{json_text(state.get('remediation', []))}",
             validate, state["author"])
-        return {"plan": plan, "author": author, "correction_rounds": round_number}
+        return {"plan": plan, "author": author}
 
     def review(state):
         def validate(report):

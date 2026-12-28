@@ -2722,42 +2722,44 @@ with patch("run.OpenCode", return_value=worker):
                     "consistency-1-1", "correct-1-1", *(["consistency-1-2", "correct-1-2"] if cycle else []),
                 ])
 
-    def test_cli_shares_three_correction_rounds_across_plan_versions(self):
+    def test_cli_continues_past_three_corrections_before_or_after_review(self):
         first = {**PLAN, "summary": "Reject duplicate queue submissions without storing another copy."}
         second = {**first, "approach": "Compare the submitted item with the queued items at the entry point."}
+        third = {**second, "network": "Queue submission has no network calls."}
+        fourth = {**third, "summary": "Reject a repeated item before writing to the queue."}
         revised = {**second, "verification": [REVISED_VERIFICATION]}
         last = {**revised, "network": "Queue submission has no network calls."}
+        final = {**last, "summary": fourth["summary"]}
         findings = {"findings": [FINDING]}
         clean = {"findings": []}
-        for final_check in (findings, clean):
-            with self.subTest(final_check=final_check):
+        for after_review in (False, True):
+            with self.subTest(after_review=after_review):
                 root, source = self.queue_fixture()
-                worker = ScriptedWorker(self.queue_replies({
+                replies = {
                     "consistency-1-1": findings, "correct-1-1": first,
                     "consistency-1-2": findings, "correct-1-2": second,
-                    "consistency-1-3": clean, "review-1-0": findings,
-                    "remediate": {"plan": revised, "resolutions": [RESOLVED]},
-                    "consistency-2-1": findings, "correct-2-1": last,
-                    "consistency-2-2": final_check, "review-2-0": clean,
-                }))
-                status, out, result = self.run_queue_cli(root, source, worker)
-                corrections = [(role, prompt) for role, *_, prompt in worker.calls if role.startswith("correct-")]
-                self.assertEqual([role for role, _ in corrections], ["correct-1-1", "correct-1-2", "correct-2-1"])
-                for number, (_, prompt) in enumerate(corrections, 1):
-                    self.assertIn(f"Correction round {number} of 3", prompt)
-                final_prompt = next(call[-1] for call in worker.calls if call[0] == "consistency-2-2")
-                self.assertIn("Correction rounds used: 3 of 3", final_prompt)
-                self.assertTrue((out / "consistency-2-2.json").exists())
-                if final_check == findings:
-                    self.assertEqual((status, result["status"]), (1, "BLOCKED"))
-                    self.assertIn("after 3 correction rounds; see consistency-2-2.json", result["error"])
-                    self.assertFalse((out / "plan.json").exists())
-                    self.assertNotIn("plan", result)
-                    self.assertEqual(worker.calls[-1][0], "consistency-2-2")
+                }
+                if after_review:
+                    replies.update({
+                        "consistency-1-3": clean, "review-1-0": findings,
+                        "remediate": {"plan": revised, "resolutions": [RESOLVED]},
+                        "consistency-2-1": findings, "correct-2-1": last,
+                        "consistency-2-2": findings, "correct-2-2": final,
+                        "consistency-2-3": clean, "review-2-0": clean,
+                    })
+                    tail = ["correct-2-2", "consistency-2-3", "review-2-0"]
                 else:
-                    self.assertEqual((status, result["status"]), (0, "APPROVE"))
-                    self.assertEqual(json.loads((out / result["plan"]).read_text()), last)
-                    self.assertEqual(worker.calls[-1][0], "review-2-0")
+                    replies.update({
+                        "consistency-1-3": findings, "correct-1-3": third,
+                        "consistency-1-4": findings, "correct-1-4": fourth,
+                        "consistency-1-5": clean, "review-1-0": clean,
+                    })
+                    tail = ["correct-1-4", "consistency-1-5", "review-1-0"]
+                worker = ScriptedWorker(self.queue_replies(replies))
+                status, out, result = self.run_queue_cli(root, source, worker)
+                self.assertEqual((status, result["status"]), (0, "APPROVE"), result.get("error"))
+                self.assertEqual([call[0] for call in worker.calls[-3:]], tail)
+                self.assertEqual(json.loads((out / result["plan"]).read_text()), final if after_review else fourth)
 
     def test_review_retries_mixed_envelope_and_requires_findings_after_two_exchanges(self):
         root, source = self.queue_fixture()
