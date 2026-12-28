@@ -3010,6 +3010,88 @@ with patch("run.OpenCode", return_value=worker):
                 self.assertIn(json_text(plan), worker.calls[-1][-1])
                 self.assertIn(json_text(result["remediation"]), worker.calls[-1][-1])
 
+    def test_review_of_no_grounded_changes_keeps_verification_empty_and_forwards_blockers(self):
+        # Reduced from run-u3ziolhq: a runnable baseline suite was mistaken for planned verification.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        repo = root / "repo"
+        repo.mkdir()
+        command = "node --test private/*/test/*.mjs skills/*/scripts/test/*.mjs"
+        baseline = init_repo(repo, {"package.json": json_text({"scripts": {"test": command}})})
+        source = Evidence(repo, baseline, ["package.json"])
+        request = ("Plan a separate review-diff2 entry point and preserve the existing review-diff behavior. "
+                   "Gate only a clean no-edits result on the owner's output contract decision.")
+        owner_decision = {
+            "question": "How should a clean no-edits result be published?",
+            "needed_evidence": "The owner's output contract decision.",
+            "blocks": "Choose the representation of a clean no-edits result.",
+        }
+        missing_source = {
+            "question": "How are separate review commands registered?",
+            "needed_evidence": "The baseline command registration and its callers.",
+            "blocks": "Choose and test the separate production entry point.",
+        }
+        candidate = {
+            "summary": "The output contract decision gates every review outcome.",
+            "approach": "Choose an isolated entry point once the registration contract is verified.",
+            "network": "The entry point has no identified network changes.",
+            "file_changes": [], "call_stacks": [], "phases": [], "verification": [],
+            "open_decisions": [owner_decision],
+        }
+        revised = {
+            **candidate,
+            "summary": "Only a clean no-edits result waits on the owner's output contract decision.",
+            "open_decisions": [owner_decision, missing_source],
+        }
+        findings = [
+            {"issue": "Verification is empty.", "evidence": "package.json:3 defines an existing test suite.",
+             "fix": "Add npm test to verification.", "confidence": 100},
+            {"issue": "The summary gates every outcome.", "evidence": request,
+             "fix": "Scope the summary to a clean no-edits result.", "confidence": 100},
+            {"issue": "The production registration contract is missing.",
+             "evidence": "The approach leaves registration unverified and the supplied source only defines a test suite.",
+             "fix": "Verify baseline registration and its callers before choosing and testing the entry point.",
+             "confidence": 100},
+        ]
+        resolutions = [
+            {"id": 1, "status": "DISAGREED", "evidence": "package.json:3 runs existing baseline tests.",
+             "action": "Keep verification empty until a file change is grounded."},
+            {"id": 2, "status": "RESOLVED", "evidence": request, "action": "Narrow the gate in the summary.",
+             "proof": {"path": ["summary"], "before": candidate["summary"], "after": revised["summary"]}},
+            {"id": 3, "status": "BLOCKED", "evidence": missing_source["needed_evidence"],
+             "decision": missing_source["question"], "action": missing_source["blocks"]},
+        ]
+        worker = ScriptedWorker({
+            "split": {"investigations": [{"question": "Check the baseline", "references": ["package.json"]}]},
+            "investigate-1": {"findings": ["The baseline has a runnable npm test command."], "missing_source": []},
+            "draft": candidate, "consistency-1-1": {"findings": []},
+            "review-1-0": {"findings": findings},
+            "remediate": {"plan": revised, "resolutions": resolutions},
+            "review-2-0": {"findings": []},
+        })
+        status, output, result = self.run_queue_cli(root, source, worker, seeds=source.seeds, request_text=request)
+        prompts = {call[0]: call[-1] for call in worker.calls}
+        self.assertIn(f'3:     "test": "{command}"', prompts["review-1-0"])
+        for role in ("consistency-1-1", "review-1-0", "remediate", "review-2-0"):
+            with self.subTest(role=role):
+                instructions = prompts[role].split("\n\n## Request and confirmed decisions", 1)[0]
+                self.assertIn("A runnable baseline test does not itself ground a proposed file change.", instructions)
+                self.assertIn("leave `phases` and `verification` empty", instructions)
+                self.assertIn("require both `phases` and `verification` to be nonempty", instructions)
+                if role != "remediate":
+                    self.assertIn("Do not report empty `phases` or `verification` as defects", instructions)
+                    self.assertIn("check what evidence or decisions are missing", instructions)
+                else:
+                    self.assertIn("mark it DISAGREED and cite contrary evidence", instructions)
+                    self.assertIn("mark it BLOCKED and record or reuse a real open decision", instructions)
+        ledger = [{"finding": finding, "resolution": resolution}
+                  for finding, resolution in zip(findings, resolutions, strict=True)]
+        self.assertIn(json_text(revised), prompts["review-2-0"])
+        self.assertIn(json_text(ledger), prompts["review-2-0"])
+        self.assertNotIn("remediate-retry", prompts)
+        self.assertEqual(status, 0)
+        self.assertEqual((result["status"], result["version"], result["remediation"]), ("APPROVE", 2, ledger))
+        self.assertEqual(json.loads((output / result["plan"]).read_text()), revised)
+
     def test_worker_json_retries_and_never_approves_ambiguous_findings(self):
         malformed = [
             '{"findings":[],"findings":[{"issue":"bad","evidence":"source","fix":"correct"}]}',
@@ -3091,6 +3173,8 @@ with patch("run.OpenCode", return_value=worker):
         for field in ("phases", "verification"):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "no grounded changes"):
                 check_plan({**blocked, field: PLAN[field]}, {})
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
+                check_plan({**PLAN, field: [], "open_decisions": [DECISION]}, EVIDENCE)
         check_plan({**PLAN, "open_decisions": [DECISION]}, EVIDENCE)
 
     def test_parser_rejects_json_nonobjects_and_unpaired_surrogates(self):

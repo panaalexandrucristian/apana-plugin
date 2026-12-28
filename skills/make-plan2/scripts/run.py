@@ -19,12 +19,20 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 from langsmith import tracing_context
 
-from contracts import FINDINGS_FORMAT, PLAN_FORMAT, PlanValidationError, check_findings, check_plan, exact_ids, parse, rows, strings, text
+from contracts import (
+    FINDINGS_FORMAT, PLAN_FORMAT, PLAN_VERIFICATION, PlanValidationError,
+    check_findings, check_plan, exact_ids, parse, rows, strings, text,
+)
 from evidence import Evidence, has_credential, source_text
 from opencode import OpenCode
 
 
 MAX_REVIEW_ROUNDS = 3
+REVIEW_VERIFICATION = (
+    PLAN_VERIFICATION + " Do not report empty `phases` or `verification` as defects when `file_changes` is empty. "
+    "If no changes are grounded, "
+    "check what evidence or decisions are missing and whether the blockers name the work that must wait. "
+)
 
 
 class State(TypedDict, total=False):
@@ -285,8 +293,8 @@ def build_graph(request, source, out, worker, models):
         _, report = ask("consistency-1-1", (
             "Check consistency only. Propose a correction only when both the defect and the correction "
             "are fully supported by the plan and the supplied source or an explicit requirement. "
-            "Cross-check all requirements, file changes, current/proposed "
-            "paths, phases, verification and declared blockers. Check for contradictory behavior, "
+            "Cross-check all requirements, file changes, current/proposed paths and declared blockers. "
+            + REVIEW_VERIFICATION + "Check for contradictory behavior, "
             "unsupported assumptions and call-frame or connection claims the source does not prove. "
             "Flag implementation source, even unfenced, and non-English functional prose. "
             "Allow identifiers and exact source quotations as evidence. Verify requirement-only evidence against the request. "
@@ -324,9 +332,10 @@ def build_graph(request, source, out, worker, models):
                      if state["exchanges"] < 2 else "Return findings now; clarification is complete.")
         reviewer, report = ask(f"review-{state['version']}-{state['exchanges']}", (
             "Independently review the candidate against every acceptance criterion, the baseline "
-            "source and project conventions. Verify exact symbols and call edges, the conditions "
-            "and observable result of every change, preserved existing behavior, and executable "
-            "verification from real entry points. Verify any supplied consistency findings independently "
+            "source and project conventions. For proposed changes, verify the exact symbols and call edges, "
+            "conditions and observable results, preserved existing behavior, and executable "
+            "verification from real entry points. "
+            + REVIEW_VERIFICATION + "Verify any supplied consistency findings independently "
             "and include those that still hold in your findings. Check any prior remediation against evidence. "
             "Flag implementation source, even unfenced, and non-English functional prose. "
             "Allow identifiers and exact source quotations as evidence. Verify requirement-only evidence against the request. "
@@ -374,10 +383,12 @@ def build_graph(request, source, out, worker, models):
         step = "remediate" if state["version"] == 1 else f"remediate-{state['version']}"
         author, report = ask(step, (
             "Verify every review recommendation against the ticket and source before applying it. "
-            "Apply supported fixes. Explain a disagreement with contrary evidence. If evidence "
-            "or a decision is missing, mark the finding BLOCKED and add an open decision naming "
+            "Apply supported fixes. If a valid correction depends on missing evidence or a decision, "
+            "mark it BLOCKED and record or reuse a real open decision naming "
             'the dependent work that must wait; give the exact open-decision question in "decision" '
-            'and copy its "blocks" text into "action". Preserve correct changes. Return one revised plan '
+            'and copy its "blocks" text into "action". If a recommendation is inapplicable, '
+            "mark it DISAGREED and cite contrary evidence; do not invent a blocker. "
+            'Preserve correct changes. Return one revised plan '
             'and a complete ledger as {"plan":{...},"resolutions":[{"id":1,"status":"RESOLVED",'
             '"evidence":"...","action":"specific plan change, reason for disagreement, or blocker"}]}. '
             'For each RESOLVED item add "proof":{"path":["plan field",0,"key"],"before":...,"after":...}. '

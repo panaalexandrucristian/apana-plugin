@@ -5,6 +5,12 @@ import re
 from evidence import repo_path
 
 
+PLAN_VERIFICATION = (
+    "If `file_changes` is empty, record the missing evidence or decisions in `open_decisions` and "
+    "leave `phases` and `verification` empty. A runnable baseline test does not itself ground a proposed "
+    "file change. For grounded proposed file changes, require both `phases` and `verification` to be nonempty."
+)
+
 PLAN_FORMAT = """Return a single object with this shape:
 {
   "summary": "requirements and verified baseline",
@@ -31,10 +37,10 @@ evidence instead. Put source references in evidence.source, and use prose to exp
 Existing frames must cite a numbered baseline line actually present in the evidence and name the
 enclosing symbol. Explain every edge and don't invent missing frames. Null is for a new proposed
 symbol in a changed file. A new or removed flow can leave one side empty. Use no call stacks for
-work without a runtime flow. If no change is grounded yet, list the blockers and leave changes,
-phases and verification empty. Do not treat proposals or unverified contracts as current facts.
-Plan tests at the project's established levels, through each real entry point where possible;
-state preconditions, fixtures, actions and expected results, including relevant edge cases.
+work without a runtime flow. Do not treat proposals or unverified contracts as current facts.
+""" + PLAN_VERIFICATION + """
+For proposed changes, plan tests at the project's established levels, through each real entry point
+where possible; state preconditions, fixtures, actions and expected results, including relevant edge cases.
 """
 
 FINDINGS_FORMAT = (
