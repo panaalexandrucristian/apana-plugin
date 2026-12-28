@@ -40,6 +40,29 @@ describe("which skills run in OpenCode", () => {
     }
     assert.ok(skill.content.includes("Ask the person or agent responsible for the task to answer."));
   });
+  it("loads the Blood manual without starting an exercise and resolves its bundled references", async () => {
+    const { skills } = await loadCatalog();
+    const skill = skills.find((s) => s.id === "write-blood-apps");
+    assert.ok(skill?.autoinvoke);
+    const dir = join(ROOT, "skills", skill.id);
+    assert.ok(skill.content.includes(`Resolve the paths below from \`${dir}\`.`));
+    assert.ok(skill.content.includes("Acknowledge readiness briefly; stop there."));
+    assert.ok(skill.content.includes("does not create files, run commands, install anything, or start an exercise"));
+    for (const file of [
+      "examples/checklist/main.blood",
+      "examples/checklist/package.blood",
+      "references/v0.0.25/std.txt",
+      "references/v0.0.25/docs/guide/language.md",
+      "references/v0.0.25/docs/guide/ui.md",
+      "references/v0.0.25/pkg/http/README.md",
+      "references/v0.0.25/pkg/sql/README.md",
+      "references/v0.0.25/pkg/tui/README.md",
+    ]) {
+      const path = join(dir, file);
+      assert.ok(skill.content.includes(`(${file}`), file);
+      assert.ok(readFileSync(path, "utf8").trim(), path);
+    }
+  });
   it("refuses a skill directory that is in neither list", async () => {
     const root = tempDir();
     cpSync(join(ROOT, "skills"), join(root, "skills"), { recursive: true });

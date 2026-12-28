@@ -1,0 +1,88 @@
+namespace checklist
+
+@derive(std.Json)
+priv struct Task {
+    title: str,
+    done: bool,
+}
+
+@derive(std.Json)
+priv struct Summary {
+    completed: u64,
+    pending: Vec<str>,
+}
+
+priv fn summarize(move tasks: Vec<Task>) -> Summary {
+    let completed: u64 = 0
+    let pending: Vec<str> = []
+    for task in move tasks {
+        if task.done {
+            completed += 1
+        } else {
+            pending.push(move task.title)
+        }
+    }
+    Summary { completed, pending: move pending }
+}
+
+priv fn write_summary(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let text = std.sys.Fs.read_text(path)?
+    let tasks = std.json.decode<Vec<Task>>(text)?
+    let json = std.json.encode(summarize(move tasks))
+    std.sys.Stdio.write_out("$json\n")?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 1 {
+        std.sys.Stdio.eprintln("Usage: checklist TASKS.json")
+        return 2
+    }
+
+    try {
+        write_summary(args[0])?
+        0
+    } catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("checklist: I/O error ($kind): $path")
+            1
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("checklist: input is not UTF-8")
+            1
+        },
+        std.json.Bad { at, expected, .. } => {
+            std.sys.Stdio.eprintln("checklist: invalid checklist JSON at byte $at; expected $expected")
+            1
+        },
+    }
+}
+
+test "empty checklist" {
+    let result = summarize([])
+    assert result.completed == 0
+    assert result.pending.is_empty()
+}
+
+test "all tasks completed" {
+    let result = summarize([Task { title: "build", done: true }, Task { title: "test", done: true }])
+    assert result.completed == 2
+    assert result.pending.is_empty()
+}
+
+test "all tasks pending in input order" {
+    let result = summarize([Task { title: "build", done: false }, Task { title: "test", done: false }])
+    assert result.completed == 0
+    assert result.pending == ["build", "test"]
+}
+
+test "reads mixed JSON and writes a summary with UTF-8 titles" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("tasks.json", r#"[{"title":"Build","done":true},{"title":"Încă un test","done":false}]"#)?
+        write_summary("tasks.json")?
+        let output = std.sys.Stdio.Capture.stdout_text()?
+        let result = std.json.decode<Summary>(output)?
+        assert result.completed == 1
+        assert result.pending == ["Încă un test"]
+    }
+}
