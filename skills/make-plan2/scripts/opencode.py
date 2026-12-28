@@ -269,14 +269,14 @@ class OpenCode:
                 if any(field in entry and not isinstance(entry[field], dict) for field in overlays):
                     raise ValueError("Invalid OpenCode model settings")
             # Compare the selected inputs conservatively; ignore display metadata and unselected variants.
-            inputs = (
-                [model.get(field) for field in ("modelID", "package", "canonical", "family", "capabilities",
-                                                "compatibility", "limit", *overlays)],
-                [provider.get(field) for field in ("integrationID", "activation", *overlays)],
-                chosen,
-            )
+            inputs = {
+                **{f"model.{field}": model.get(field) for field in (
+                    "modelID", "package", "canonical", "family", "capabilities", "compatibility", "limit", *overlays)},
+                **{f"provider.{field}": provider.get(field) for field in ("integrationID", "activation", *overlays)},
+                "model.variant": chosen,
+            }
             # Type-sensitive comparison; never log or save catalog settings, which can include credentials.
-            return json.dumps(inputs, sort_keys=True, allow_nan=False)
+            return {field: json.dumps(value, sort_keys=True, allow_nan=False) for field, value in inputs.items()}
 
         for role, ref in roles.items():
             resolved = []
@@ -291,9 +291,15 @@ class OpenCode:
                     raise ValueError(f"The {role} model or effort is unavailable in the {name}; "
                                      "choose a selection available in both locations")
                 resolved.append(selection)
-            if resolved[0] != resolved[1]:
+            target_inputs, worker_inputs = resolved
+            differences = [field for field in target_inputs if target_inputs[field] != worker_inputs[field]]
+            if differences:
+                details = f"Model selection differs in: {', '.join(differences)}."
+                if {"model.package", "provider.integrationID", "provider.activation"}.intersection(differences):
+                    details += (" A configured plugin may be replacing the provider in the target project. "
+                                "The isolated worker does not load configured plugins.")
                 raise ValueError(f"The {role} model or effort differs between the target project and isolated worker "
-                                 "directory; choose a selection that resolves the same way in both locations")
+                                 f"directory. {details}")
             key = ref["providerID"], ref["id"]
             self.step_limits[key] = step_limit(catalog(self.directory)[key].get("limit") or {})
 

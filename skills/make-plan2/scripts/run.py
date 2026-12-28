@@ -20,7 +20,7 @@ from langgraph.types import Send
 from langsmith import tracing_context
 
 from contracts import (
-    FINDINGS_FORMAT, PLAN_FORMAT, PLAN_VERIFICATION, PlanValidationError,
+    FINDINGS_FORMAT, PLAN_FORMAT, PLAN_VERIFICATION, MissingPlanSource, PlanValidationError,
     check_findings, check_plan, exact_ids, parse, rows, strings, text,
 )
 from evidence import Evidence, has_credential, source_text
@@ -168,10 +168,10 @@ def build_graph(request, source, out, worker, models):
         if verdict.keys() != {"english"} or verdict["english"] is not True:
             raise ValueError("Generated prose must be verified as English; keep quotations and identifiers verbatim")
 
-    def ask(role, instruction, material, validate, session=None, *, model_role="executor"):
-        for attempt in range(2):
+    def ask(role, instruction, material, validate, session=None, *, model_role="executor", recover_source=None):
+        for suffix in ("", "-retry", "-source-retry"):
             worker.check_cancelled()
-            name = role if attempt == 0 else role + "-retry"
+            name = role + suffix
             model = models[model_role]
             session, raw = worker.ask(name, f"{instruction}\n\n{material}", model, session)
             write_json(out / f"{name}.json", {"session": session, "model": model, "response": raw})
@@ -193,7 +193,14 @@ def build_graph(request, source, out, worker, models):
                 else:
                     reason = str(error)
                 failure = f"{role} failed {phase}: {reason}"
+                recovery = None
+                if recover_source is not None and suffix != "-source-retry" and isinstance(error, MissingPlanSource):
+                    recovery = recover_source(error.references)
+                if suffix == "-source-retry" or (suffix == "-retry" and recovery is None):
+                    break
                 instruction += f"\nThe response did not pass validation: {reason}. Return a complete corrected object."
+                if recovery is not None:
+                    material += recovery
         raise ValueError(failure)
 
     def split(state):
@@ -273,15 +280,33 @@ def build_graph(request, source, out, worker, models):
                 merged.setdefault(path, {}).update(lines)
         evidence = {path: dict(sorted(lines.items())) for path, lines in sorted(merged.items())}
         evidence_file = out / "evidence.md"
-        evidence_file.write_text(f"{brief}\n\n## Source\n{source_text(evidence)}", encoding="utf-8")
+        initial_source = f"{brief}\n\n## Source\n{source_text(evidence)}"
+        evidence_file.write_text(initial_source, encoding="utf-8")
+        looked_up = set()
+
+        def recover_source(references):
+            new_references = references - looked_up
+            if not new_references:
+                return None
+            looked_up.update(new_references)
+            snippets = source.cited_lines(new_references)
+            for path, lines in snippets.items():
+                evidence.setdefault(path, {}).update(lines)
+            if snippets:
+                ordered = {path: dict(sorted(lines.items())) for path, lines in sorted(evidence.items())}
+                evidence_file.write_text(f"{brief}\n\n## Source\n{source_text(ordered)}", encoding="utf-8")
+            return (f"\n## Draft citation recovery\n{source_text(snippets)}\n"
+                    "Recheck the draft against the supplied excerpts. For citations still unavailable, "
+                    "remove unsupported claims and record the missing evidence and dependent work in `open_decisions`.")
+
         author, plan = ask("draft", (
             "Draft the implementation plan. Verify investigation claims against the actual source "
             "and request. Cover every acceptance criterion with the smallest supported change. "
             "Record unknowns as blockers; do not make assumptions. Any remaining missing_source "
             "entry is an unresolved baseline lookup, not evidence that the file or behavior is absent.\n\n"
             + PLAN_FORMAT
-        ), f"{evidence_file.read_text(encoding='utf-8')}\n## Investigation reports\n{json_text(findings)}",
-            lambda value: check_plan(value, evidence, request=request))
+        ), f"{initial_source}\n## Investigation reports\n{json_text(findings)}",
+            lambda value: check_plan(value, evidence, request=request), recover_source=recover_source)
         return {"plan": plan, "author": author, "evidence": evidence, "version": 1}
 
     def material(state):

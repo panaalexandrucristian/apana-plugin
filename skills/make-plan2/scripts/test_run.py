@@ -1196,6 +1196,77 @@ class PlanningGraphTest(unittest.TestCase):
         self.assertIn(f"{result['status']} {output / 'result.json'}", stdout.getvalue().splitlines())
         return status, output, result
 
+    def test_draft_recovers_citations_with_or_without_a_format_retry(self):
+        root, source = self.queue_fixture()
+        queue = source.repo / "queue.py"
+        baseline = init_repo(source.repo, {
+            "queue.py": queue.read_text() + "# spacer\n" * 50 + "# committed queue policy\n",
+            "storage.py": "# spacer\n" * 50 + "def persist(item):\n    append(item)\n",
+        })
+        queue.write_text(queue.read_text().replace("committed queue policy", "uncommitted queue policy"))
+        plan = copy.deepcopy(PLAN)
+        change = plan["file_changes"][0]["changes"][0]
+        change["evidence"]["source"].append({"path": "queue.py", "line": 54})
+        plan["call_stacks"][0]["current"].append(
+            {"path": "storage.py", "line": 51, "symbol": "persist", "via": "direct call"})
+        malformed = copy.deepcopy(plan)
+        malformed["file_changes"][0]["changes"][0]["evidence"]["unexpected"] = True
+
+        def verify_sources(prompt):
+            self.assertIn("54: # committed queue policy", prompt)
+            self.assertIn("51: def persist(item):", prompt)
+            self.assertNotIn("uncommitted queue policy", prompt)
+
+        def recover(prompt):
+            verify_sources(prompt)
+            return plan
+
+        def review(prompt):
+            verify_sources(prompt)
+            return {"findings": []}
+
+        source = Evidence(source.repo, baseline, [])
+        for attempts, draft_replies in (
+            (2, {"draft": plan, "draft-retry": recover}),
+            (3, {"draft": malformed, "draft-retry": plan, "draft-source-retry": recover}),
+        ):
+            with self.subTest(attempts=attempts):
+                data = root / str(attempts)
+                data.mkdir()
+                worker = ScriptedWorker(self.queue_replies({**draft_replies, "review-1-0": review}))
+                status, output, result = self.run_queue_cli(data, source, worker)
+                self.assertEqual((status, result["status"]), (0, "APPROVE"), result.get("error"))
+                self.assertEqual(json.loads((output / result["plan"]).read_text()), plan)
+                verify_sources((output / "evidence.md").read_text())
+                draft_calls = [call for call in worker.calls if call[0].startswith("draft")]
+                self.assertEqual([call[0] for call in draft_calls], list(draft_replies))
+                self.assertEqual([call[1] for call in draft_calls], [None] + ["ses_draft"] * (attempts - 1))
+
+    def test_draft_retry_does_not_read_unavailable_citations(self):
+        for path, line in (("settings.ini", 1), (".env", 1), ("queue.py", 999), ("local.py", 1)):
+            with self.subTest(path=path, line=line):
+                root, source = self.queue_fixture()
+                repo = source.repo
+                baseline = init_repo(repo, {
+                    "settings.ini": "Do not send settings blob\npassword = 'q1'\n",
+                    ".env": "Do not send excluded blob\n",
+                })
+                (repo / "local.py").write_text("Do not send untracked blob\n")
+                rejected = copy.deepcopy(PLAN)
+                rejected["file_changes"][0]["changes"][0]["evidence"]["source"].append({"path": path, "line": line})
+
+                source = Evidence(repo, baseline, [])
+                worker = ScriptedWorker(self.queue_replies({"draft": rejected, "draft-retry": rejected}))
+                status, output, result = self.run_queue_cli(root, source, worker)
+                self.assertEqual((status, result["status"]), (1, "BLOCKED"))
+                self.assertIn("supplied baseline line", result["error"])
+                self.assertNotIn("plan", result)
+                self.assertEqual([call[0] for call in worker.calls][-2:], ["draft", "draft-retry"])
+                self.assertIn("record the missing evidence and dependent work in `open_decisions`", worker.calls[-1][-1])
+                self.assertNotIn("Do not send", (output / "evidence.md").read_text())
+                for call in worker.calls:
+                    self.assertNotIn("Do not send", call[-1])
+
     def test_defect1_explicit_short_credentials_block_request_and_withhold_committed_blobs(self):
         assignments = ["password = 'q1'", '"passwd": "q2"', "passphrase=q3", "password: q1",
                        "password: [q2]", "<password>\nq3\n</password>",
@@ -1406,6 +1477,40 @@ class PlanningGraphTest(unittest.TestCase):
                 self.assertFalse(worker.calls)
                 self.assertFalse(result["sessions"])
                 self.assertNotIn(private, json_text(result))
+
+    def test_model_preflight_names_differences_without_leaking_values_or_substituting_a_provider(self):
+        ref = MODELS["executor"]
+        private = "FIXTURE_CATALOG_SECRET"
+        builtin = {**ref, "modelID": "actual-sonnet", "enabled": True,
+                   "package": "aisdk:@opencode/claude-agent", "limit": {"context": 200_000},
+                   "variants": [{"id": ref["variant"], "settings": {"effort": 1}}]}
+        replacement = {**builtin, "package": "aisdk:fixture-provider-3928ba47-82dd-4f89-8f4c-f0cbfa8f3375"}
+        provider = {"id": ref["providerID"]}
+        for model, target_provider, fields in (
+            (replacement, provider, "model.package"),
+            ({**builtin, "variants": [{"id": ref["variant"], "settings": {"effort": True}}]},
+             provider, "model.variant"),
+            ({**builtin, "limit": {"context": 100_000}}, {**provider, "headers": {"authorization": private}},
+             "model.limit, provider.headers"),
+        ):
+            with self.subTest(fields=fields):
+                root, source = self.queue_fixture()
+                worker = ScriptedWorker({})
+                worker.directory = str(root / "workers")
+                worker.step_limits = {}
+                worker.request = Mock(side_effect=[[model], target_provider, [builtin], provider])
+                worker.check_models = OpenCode.check_models.__get__(worker)
+                with patch("run.model_ref", return_value=ref):
+                    status, output, result = self.run_queue_cli(root, source, worker)
+                self.assertEqual((status, result["status"]), (1, "BLOCKED"))
+                self.assertIn(f"differs in: {fields}.", result["error"])
+                if fields == "model.package":
+                    self.assertIn("A configured plugin may be replacing the provider", result["error"])
+                for value in (private, builtin["package"], replacement["package"]):
+                    self.assertNotIn(value, json_text(result))
+                self.assertEqual(result["sessions"], [])
+                self.assertFalse(worker.calls)
+                self.assertFalse((output / "evidence.md").exists())
 
     def test_model_preflight_rechecks_empty_catalogs_in_both_locations(self):
         ref = MODELS["executor"]

@@ -151,7 +151,22 @@ class PlanValidationError(ValueError):
         self.reason = reason
 
 
+class MissingPlanSource(PlanValidationError):
+    def __init__(self, missing):
+        reason, path, line = missing[0]
+        super().__init__(reason, f"{path}:{line}")
+        self.references = {(path, line) for _, path, line in missing}
+
+
 def check_plan(plan, evidence, *, request=""):
+    missing = []
+
+    def require_line(reason, path, line):
+        if not repo_path(path) or type(line) is not int or line < 1:
+            raise PlanValidationError(reason, f"{path}:{line}")
+        if not supplied_line(evidence, path, line):
+            missing.append((reason, path, line))
+
     plan_fields(plan, "summary", "approach", "network",
                 structured=("open_decisions", "file_changes", "phases", "verification", "call_stacks"))
     decisions = rows(plan, "open_decisions", "question", "needed_evidence", "blocks", allow_empty=True)
@@ -179,9 +194,7 @@ def check_plan(plan, evidence, *, request=""):
             plan_fields(basis, "explanation", structured=("source",))
             for cite in rows(basis, "source"):
                 plan_fields(cite, structured=("path", "line"))
-                if not supplied_line(evidence, cite["path"], cite["line"]):
-                    raise PlanValidationError("Change evidence must cite a supplied baseline line",
-                                              f"{cite['path']}:{cite['line']}")
+                require_line("Change evidence must cite a supplied baseline line", cite["path"], cite["line"])
     phases = rows(plan, "phases", allow_empty=not changes)
     verification = strings(plan, "verification", allow_empty=not changes)
     if not changes and (phases or verification):
@@ -202,5 +215,6 @@ def check_plan(plan, evidence, *, request=""):
                 path, line = frame["path"], frame["line"]
                 if line is None and key == "proposed" and repo_path(path) and path in changed:
                     continue
-                if not supplied_line(evidence, path, line):
-                    raise PlanValidationError("Frame must cite a supplied baseline line", f"{path}:{line}")
+                require_line("Frame must cite a supplied baseline line", path, line)
+    if missing:
+        raise MissingPlanSource(missing)

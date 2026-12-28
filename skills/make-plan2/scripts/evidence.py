@@ -46,6 +46,8 @@ CODE_EXPRESSIONS = {
 CODE_EXPRESSIONS[".mjs"] = CODE_EXPRESSIONS[".js"]
 CODE_EXPRESSIONS[".ts"] = CODE_EXPRESSIONS[".js"]
 TRUNCATED = " [truncated]"
+SOURCE_BATCH_CHARS = 13_000
+SOURCE_BATCH_FILES = 7
 
 
 def has_credential(value, *, request=False, source_suffix=None):
@@ -83,6 +85,13 @@ def source_path(path):
             and not any(word in name for word in ("secret", "credential", "keystore"))
             and not name.endswith((".env", ".lock", ".pem", ".key", ".p12", ".pfx", ".jks"))
             and not has_credential(path))
+
+
+def excerpt_line(line):
+    content = line.removesuffix("\r").replace("\r", r"\r")
+    if len(content) > 240:
+        return content[:240 - len(TRUNCATED)] + TRUNCATED
+    return content
 
 
 class Evidence:
@@ -135,6 +144,39 @@ class Evidence:
         ))
         return "\n".join(dict.fromkeys([*self.seeds, *ranked[:120]]))
 
+    def _read_lines(self, path):
+        spec = f"{self.commit}:{path}"
+        if int(self.git("cat-file", "-s", spec).stdout) > 400_000:
+            return None
+        raw = self.git("show", spec, binary=True).stdout.decode("utf-8", errors="replace")
+        if not raw or "\0" in raw:
+            return None
+        # Withhold the whole blob so multiline secrets cannot leak or shift source line numbers.
+        if has_credential(raw, source_suffix=Path(path).suffix.lower()):
+            return []
+        return raw.removesuffix("\n").split("\n")
+
+    def cited_lines(self, references):
+        allowed = set(self.paths)
+        by_path = {}
+        for path, number in sorted(references):
+            if path in allowed:
+                by_path.setdefault(path, []).append(number)
+        snippets = {}
+        remaining = SOURCE_BATCH_CHARS
+        for path in list(by_path)[:SOURCE_BATCH_FILES]:
+            lines = self._read_lines(path)
+            if not lines:
+                continue
+            for number in by_path[path]:
+                if 1 <= number <= len(lines):
+                    content = excerpt_line(lines[number - 1])
+                    remaining -= len(content) + 10
+                    if remaining < 0:
+                        return snippets
+                    snippets.setdefault(path, {})[number] = content
+        return snippets
+
     def search(self, terms):
         if not self.commit:
             return {}
@@ -156,29 +198,24 @@ class Evidence:
                     paths[path] = paths.get(path, 0) + 1
 
         snippets = {}
-        remaining = 13_000
+        remaining = SOURCE_BATCH_CHARS
         files = 0
         withheld = 0
         seeds = set(self.seeds)
         for path in sorted(allowed.intersection(paths), key=lambda path: (-paths[path], len(path), path)):
-            budget_spent = remaining < 250 or files == 7
+            budget_spent = remaining < 250 or files == SOURCE_BATCH_FILES
             if budget_spent and path not in seeds:
                 continue
-            spec = f"{self.commit}:{path}"
-            if int(self.git("cat-file", "-s", spec).stdout) > 400_000:
+            lines = self._read_lines(path)
+            if lines is None:
                 continue
-            raw = self.git("show", spec, binary=True).stdout.decode("utf-8", errors="replace")
-            # Withhold the whole blob so multiline secrets cannot leak or shift source line numbers.
-            if not raw or "\0" in raw:
-                continue
-            if has_credential(raw, source_suffix=Path(path).suffix.lower()):
-                if withheld < 7:
+            if not lines:
+                if withheld < SOURCE_BATCH_FILES:
                     snippets[path] = {}
                     withheld += 1
                 continue
             if budget_spent:
                 continue
-            lines = raw.removesuffix("\n").split("\n")
             matches = [i for i, line in enumerate(lines) if any(
                 len(term) > 1 and term.casefold() in line.casefold() for term in terms)]
             path_budget = min(remaining, 4_000)
@@ -187,9 +224,7 @@ class Evidence:
                 for i in range(max(0, anchor - 10), min(anchor + 17, len(lines))):
                     if i + 1 in excerpt:
                         continue
-                    content = lines[i].removesuffix("\r").replace("\r", r"\r")
-                    if len(content) > 240:
-                        content = content[:240 - len(TRUNCATED)] + TRUNCATED
+                    content = excerpt_line(lines[i])
                     cost = len(content) + 10
                     if path_budget < cost:
                         break
