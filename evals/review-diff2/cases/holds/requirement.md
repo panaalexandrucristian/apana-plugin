@@ -1,0 +1,1 @@
+Expired holds must not block stock. A hold ends exactly at its expiry time (at `expires`, not after it), and from then on its units can be reserved by somebody else. `Stock.reserve` returns null when there are too few units, instead of throwing, and an order for too many units still answers 409. Nothing else changes for the other users of `Stock`.

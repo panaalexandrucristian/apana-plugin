@@ -36,3 +36,5 @@ jobs:
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - name: Make plan 2 (local fixtures, no model calls)
         run: npm run test:make-plan2
+      - name: Review diff 2 (local fixtures, no model calls)
+        run: npm run test:review-diff2

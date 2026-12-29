@@ -28,6 +28,7 @@
     "test:opencode-runtime": "APANA_OPENCODE_RUNTIME=1 node --test --test-timeout=300000 private/opencode/test/runtime.test.mjs private/opencode-auto/test/runtime.test.mjs",
     "test:claude-scope": "python3 -B -m unittest skills/uninstall-claude-scope/scripts/test_uninstall.py",
     "test:write-evals": "python3 -B -m unittest discover -s skills/write-evals/scripts -p 'test_*.py'",
-    "test:make-plan2": "uv run --no-project --with langgraph==1.3.6 python -B skills/make-plan2/scripts/test_run.py"
+    "test:make-plan2": "uv run --no-project --with langgraph==1.3.6 python -B skills/make-plan2/scripts/test_run.py",
+    "test:review-diff2": "uv run --no-project --with langgraph==1.3.6 python -B skills/review-diff2/scripts/test_run.py"
   }
 }

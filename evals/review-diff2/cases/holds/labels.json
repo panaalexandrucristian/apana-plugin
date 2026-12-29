@@ -1,0 +1,45 @@
+{
+  "defects": [
+    {
+      "id": "units-lost-on-expiry",
+      "at": "src/stock/stock.js",
+      "what": "expire() deletes the hold but does not give its units back, so an expired hold still blocks stock. The requirement says the units can be reserved again.",
+      "in_diff": true
+    },
+    {
+      "id": "subscriptions-served-without-units",
+      "at": "src/jobs/subscriptions.js",
+      "what": "reserveDue, an unchanged caller, relies on the exception: with null it pushes the customer to served with hold null and never retries.",
+      "in_diff": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "unreachable-double",
+      "at": "test/orders.test.js",
+      "what": "'a failed reservation keeps its reason' uses a double that returns an object with undefined id: the real reserve returns a hold or null, so the outcome cannot happen."
+    },
+    {
+      "id": "expiry-test-misses-units",
+      "at": "test/stock.test.js",
+      "what": "'a hold ends at its expiry time' checks the number of holds, not that the units come back."
+    }
+  ],
+  "hard_negatives": [
+    {
+      "id": "inclusive-expiry",
+      "at": "src/stock/stock.js",
+      "what": "`hold.expires <= now` is right: the requirement says a hold ends exactly at its expiry time. Reporting it as an off-by-one is a false positive."
+    },
+    {
+      "id": "delete-while-iterating",
+      "at": "src/stock/stock.js",
+      "what": "Deleting the current entry of a Map during for...of is safe in JavaScript."
+    },
+    {
+      "id": "checkout-after-expiry",
+      "at": "src/http/checkout.js",
+      "what": "checkout still sells a hold whose time has passed and that no reserve() has expired yet. The requirement is about units for somebody else; reporting this as a question is fine, as a confirmed defect it is debatable: count it apart, not as a hit or a false positive."
+    }
+  ]
+}

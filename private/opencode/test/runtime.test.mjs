@@ -298,7 +298,7 @@ describe("on a real OpenCode 2.4.x or 2.5.x", { skip: reason, timeout: 600000 },
     await settle(rt, 1);
     const system = textOfRole(rt.mainRequests()[0], "system");
     assert.ok(system.includes("<id>class-graph</id>") && system.includes("<id>variant-check</id>"));
-    for (const id of ["compact-session", "make-plan2"]) {
+    for (const id of ["compact-session", "make-plan2", "review-diff2"]) {
       assert.ok(!system.includes(`<id>${id}</id>`), `${id} is explicit-only: not offered to the model`);
     }
   });
@@ -1159,7 +1159,7 @@ describe("the plugin as an installed package", { skip: plannerSkip, timeout: 300
     }
   }
 
-  it("works from an extracted npm pack, not only from the checkout", { timeout: 180000 }, async () => {
+  function unpackPlugin() {
     const out = tempDir("apana-pack-");
     const pack = spawnSync("npm", ["pack", "--silent", "--pack-destination", out], { cwd: ROOT, encoding: "utf8" });
     assert.equal(pack.status, 0, pack.stderr);
@@ -1167,7 +1167,11 @@ describe("the plugin as an installed package", { skip: plannerSkip, timeout: 300
     const unpacked = join(out, "unpacked");
     mkdirSync(unpacked);
     assert.equal(spawnSync("tar", ["-xzf", tarball, "-C", unpacked], { encoding: "utf8" }).status, 0);
-    const plugin = join(unpacked, "package");
+    return { out, plugin: realpathSync(join(unpacked, "package")) };
+  }
+
+  it("works from an extracted npm pack, not only from the checkout", { timeout: 180000 }, async () => {
+    const { out, plugin } = unpackPlugin();
     const rt = await start({ plugin });
     const skills = await rt.skills();
     const ids = skills.map((s) => s.id);
@@ -1665,6 +1669,162 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
     } finally {
       releaseWorker();
     }
+  });
+
+  it("runs review-diff2 from an installed package: clarification, review-only and remediation", { timeout: 240_000 }, async () => {
+    const { plugin } = unpackPlugin();
+    const reviewer = "You are an independent, read-only code reviewer.";
+    const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+    const runner = join(plugin, "skills", "review-diff2", "scripts", "run.py");
+    const report = (brief, fixed) => {
+      const ids = (kind) => [...brief.split("## Inventory")[1].split("\n## ")[0].matchAll(new RegExp(`^(${kind}\\d+) `, "gm"))].map(([, id]) => id);
+      const trace = ["submit.mjs:3 submit: calls add", "queue.mjs:4 add: refuses a duplicate"];
+      return {
+        behaviors: [{ name: "Duplicate", result: "stored once", trace, test: null, category: fixed ? "guaranteed" : "defect", note: "", defect: fixed ? null : 1, edits: [], question: null }],
+        defects: fixed ? [] : [{ id: 1, severity: "high", at: "queue.mjs:4", sequence: "Add an item twice.", expected: "false", actual: "undefined", impact: "submit throws",
+          why_tests_miss: "There is no test.", evidence: ["submit.mjs:3"], regression_test: "Add an item twice.", edits: ["e1"], question: null }],
+        hunks: [], passing_hunks: ids("h"), files_without_hunks: [], tests: [], useful_tests: [], classes: [], passing_classes: ids("c"), conflicts: [], uncovered: [],
+        edits: fixed ? [] : [{ id: "e1", anchor: "queue.mjs:4", requirement: "add returns false", change: "Return false.", expected_result: "submit works", reason: "Requested.",
+          evidence: ["queue.mjs:4", "note.txt:2"], depends: [] }],
+        approach: fixed ? "" : "Change the value.", network: fixed ? "" : "None.", checks: [], questions: [],
+      };
+    };
+    const commandName = "apana:review-diff2";
+    const requirement = "add returns false for a duplicate.";
+    const reviewOnly = "Review only. Do not write fixes.";
+    const uv = `env PYTHONDONTWRITEBYTECODE=1 uv run --no-project --script ${quote(runner)}`;
+    let startReview;
+    const rt = await start({
+      plugin,
+      env: { npm_config_cache: npmCache },
+      usage: { prompt: 1000, completion: 20, cached: 400 },
+      respond: ({ body, tools }) => {
+        const users = body.messages.filter(({ role }) => role === "user").map(textOfMessage);
+        if (users[0]?.startsWith(reviewer)) {
+          if (users[0].includes("return false;")) return { text: JSON.stringify(report(users[0], true)) };
+          return { text: JSON.stringify(users.length === 1 ? { need: [{ read: "note.txt" }] } : report(users[0], false)) };
+        }
+        const user = users.at(-1);
+        const tool = tools.find((name) => name === "shell" || name === "bash");
+        if (!tool || !user?.includes(`/${commandName}`)) return { text: "Fixture ready." };
+        if (!user.includes(requirement)) return { text: "What should I review?" };
+        const results = body.messages.filter(({ role }) => role === "tool").map(textOfMessage);
+        const shell = (command) => ({ tool: { name: tool, args: { command, description: "Run review-diff2", timeout: 120_000 } } });
+        if (!results.length) return shell(startReview);
+        if (results.length === 1) {
+          const folder = /^ARCHIVE (.+)\/review\.json$/m.exec(results[0])?.[1];
+          if (!folder || !results[0].includes("NEXT edits")) return { text: results[0] };
+          if (user.includes(reviewOnly)) return shell(`${uv} report ${quote(folder)}`);
+          const edits = { edits: [{ id: "e1", path: "queue.mjs", old: "return undefined;", new: "return false;" }], undrafted: {} };
+          return shell(`${uv} resume ${quote(folder)} --check 'node --check queue.mjs' --edits - <<'EOF'\n${JSON.stringify(edits)}\nEOF`);
+        }
+        return { text: results.at(-1) };
+      },
+    });
+
+    const { env, base } = rt.terminal();
+    const state = join(env.XDG_STATE_HOME, "opencode");
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, "service.json"), JSON.stringify({ url: base, password: env.OPENCODE_SERVER_PASSWORD }), { mode: 0o600 });
+    const git = (...args) => {
+      const result = spawnSync("git", ["-C", rt.ws, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", ...args], { encoding: "utf8", env });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim();
+    };
+    const queue = "export const items = [];\n\nexport function add(item) {\n  items.push(item);\n  return true;\n}\n";
+    git("init", "--quiet", "-b", "main");
+    writeFileSync(join(rt.ws, "queue.mjs"), queue);
+    writeFileSync(join(rt.ws, "submit.mjs"), 'import { add } from "./queue.mjs";\n\nexport const submit = (item) => { if (add(item) === undefined) throw new Error("rejected"); };\n');
+    writeFileSync(join(rt.ws, "note.txt"), "first\nadd returns false for a duplicate\n");
+    git("add", "-A");
+    git("commit", "--quiet", "-m", "Queue");
+    const head = git("rev-parse", "HEAD");
+    writeFileSync(join(rt.ws, "queue.mjs"), queue.replace("  items.push", "  if (items.includes(item)) return undefined;\n  items.push"));
+    const diff = git("diff", "HEAD");
+    startReview = `${uv} start --repo ${quote(rt.ws)} --requirement - ref main <<'EOF'\n${requirement}\nEOF`;
+    const out = join(env.XDG_DATA_HOME, "opencode", "apana", "reviews", "review-diff2");
+    const finalText = async (session, line) => until(async () => {
+      const text = (await rt.messages(session)).filter(({ type }) => type === "assistant")
+        .flatMap(({ content }) => content).filter((part) => part?.type === "text").map(({ text }) => text).at(-1);
+      return text?.includes(line) ? text : null;
+    }, `the coordinator never delivered ${line}`);
+    const run = async (label, args) => {
+      const session = await rt.session(label, { permissions: [{ action: "*", resource: "*", effect: "allow" }], model: { providerID: "stub", id: "m" } });
+      assert.equal((await rt.command(session, commandName, args)).status, 204);
+      return session;
+    };
+    const reports = (folder, text) => {
+      const review = JSON.parse(readFileSync(join(folder, "review.json"), "utf8"));
+      for (const pass of review.passes) {
+        assert.ok(text.includes(`# Pass ${pass.number}, ${pass.kind}\n\n${pass.markdown}`), `pass ${pass.number} reaches the user whole`);
+      }
+      return review;
+    };
+    const headAndIndex = () => {
+      assert.equal(git("rev-parse", "HEAD"), head);
+      assert.equal(git("diff", "--cached"), "");
+    };
+
+    const commands = (await rt.commands()).map(({ name }) => name);
+    assert.ok(commands.includes(commandName));
+    assert.ok(commands.includes("apana:review-diff"));
+    const clarification = await run("Clarify target", "");
+    await finalText(clarification, "What should I review?");
+    assert.ok(!existsSync(out), "no arguments means no runner");
+    const [opening] = rt.mainRequests();
+    assert.ok(textOfRole(opening, "user").includes(runner), "the slash command attaches the packaged skill");
+    assert.ok(!textOfRole(opening, "system").includes("<id>review-diff2</id>"), "the command is explicit-only");
+
+    const readOnly = await run("Review only", `main\n\n${requirement}\n${reviewOnly}`);
+    await settle(rt, 4, 90_000);
+    const onlyText = await finalText(readOnly, "# Pass 1, full");
+    const [firstRun] = readdirSync(out);
+    const readOnlyReview = reports(join(out, firstRun), onlyText);
+    assert.deepEqual(readOnlyReview.passes.map(({ kind }) => kind), ["full"]);
+    assert.equal(readOnlyReview.pending.action, "edits");
+    assert.equal(git("diff", "HEAD"), diff);
+    headAndIndex();
+
+    const args = `main\n\n${requirement}`;
+    const session = await run("Review and fix", args);
+    await settle(rt, 7, 150_000);
+    const text = await finalText(session, "# Pass 2, full");
+    const [startRequest, editRequest, relayRequest] = rt.mainRequests().slice(-3);
+    assert.ok(textOfRole(startRequest, "user").includes(`/${commandName} ${args}`));
+    const [packet] = toolResults(editRequest);
+    assert.match(packet, /NEXT edits/);
+    assert.match(packet, /if \(items\.includes\(item\)\) return undefined/);
+    assert.match(toolResults(relayRequest).at(-1), /RESULT APPROVE/);
+    assert.match(text, /`node --check queue\.mjs`: exit 0/);
+    assert.match(readFileSync(join(rt.ws, "queue.mjs"), "utf8"), /return false;/);
+    headAndIndex();
+
+    const folder = join(out, readdirSync(out).find((name) => name !== firstRun));
+    const review = reports(folder, text);
+    const result = JSON.parse(readFileSync(join(folder, "result.json"), "utf8"));
+    assert.deepEqual([result.status, result.version, result.findings, result.archive_errors], ["APPROVE", 2, [], []]);
+    assert.deepEqual(result.models, { reviewer: { providerID: "stub", id: "m" } });
+    assert.deepEqual(review.passes.map(({ kind }) => kind), ["full", "full"]);
+    assert.equal(new Set(result.sessions).size, 2, "each pass is a new session");
+    const requests = rt.requests().filter((request) => textOfRole(request, "user").startsWith(reviewer)).slice(-3);
+    assert.ok(textOfRole(requests[1], "user").includes("2 add returns false for a duplicate"));
+    for (const request of requests) assert.deepEqual((request.body.tools ?? []).filter((tool) => (tool.function?.name ?? tool.name) !== "invalid"), []);
+    await archivedWorkers(join(folder, "1", "workers.db"), [result.sessions[0]]);
+    await archivedWorkers(join(folder, "2", "workers.db"), [result.sessions[1]]);
+    const countUsage = async (archive) => {
+      const { stdout } = await promisify(execFile)("python3", ["-B", join(ROOT, "evals", "review-diff2", "usage.py"), "--run", archive,
+        "--db", join(env.XDG_DATA_HOME, "opencode", "opencode.db"), "--session", session], { encoding: "utf8" });
+      return JSON.parse(stdout);
+    };
+    const usage = await countUsage(folder);
+    assert.equal(usage.by_role.reviewer.requests, 3);
+    assert.equal(usage.by_role.coordinator.requests, 3);
+    assert.deepEqual([usage.complete, usage.input, usage.cached, usage.output], [true, 6000, 2400, 120]);
+    const incomplete = tempDir("apana-review-no-workers-");
+    writeFileSync(join(incomplete, "review.json"), JSON.stringify(review));
+    const partial = await countUsage(incomplete);
+    assert.equal(partial.complete, false);
+    assert.deepEqual(partial.gaps, [...result.sessions].sort().map((id) => `${id}: missing reviewer archive`));
   });
 
   it("blocks make-plan2 before dispatch if model resolution or credential storage cannot be verified", async () => {
