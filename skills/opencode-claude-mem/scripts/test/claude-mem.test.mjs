@@ -5,7 +5,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { INSTALL_ARGS, INSTALL_ENV, VERSION, neutralise, paths, run, telemetryIn } from "../claude-mem.mjs";
+import { EXCLUDED_PROJECTS, INSTALL_ARGS, INSTALL_ENV, MEM_SETTINGS, SKIP_TOOLS, VERSION, neutralise, paths, run, telemetryIn } from "../claude-mem.mjs";
 
 // Copied from the 17.3.0 bundles (worker-service.cjs, npx-cli/index.js), key shortened to its form.
 const BUNDLE = [
@@ -94,7 +94,13 @@ describe("install", () => {
     const p = paths({}, root);
     assert.deepEqual(json(p.claudeSettings), { model: "opus", enabledPlugins: { "other@x": true } });
     assert.equal(readdirSync(dirname(p.claudeSettings)).filter((f) => f.startsWith("settings.json.bak-claude-mem-")).length, 1);
-    assert.deepEqual(json(p.memSettings), { CLAUDE_MEM_PROVIDER: "claude", CLAUDE_MEM_RUNTIME: "worker", CLAUDE_MEM_MODEL: "haiku", CLAUDE_MEM_WORK_VIEW_CLAUDE_MODEL: "haiku", CLAUDE_MEM_AUTO_UPDATE: "false", CLAUDE_MEM_SEMANTIC_INJECT: "true", CLAUDE_MEM_SEMANTIC_INJECT_LIMIT: "3", CLAUDE_MEM_SEMANTIC_INJECT_FORMAT: "narrative", CLAUDE_CODE_PATH: CLAUDE });
+    assert.deepEqual(json(p.memSettings), {
+      ...MEM_SETTINGS,
+      CLAUDE_MEM_RUNTIME: "worker",
+      CLAUDE_CODE_PATH: CLAUDE,
+      CLAUDE_MEM_EXCLUDED_PROJECTS: EXCLUDED_PROJECTS.join(","),
+      CLAUDE_MEM_SKIP_TOOLS: SKIP_TOOLS.join(","),
+    });
     assert.equal(json(p.telemetry).enabled, false);
     assert.equal(json(p.telemetry).installId, "i");
     assert.equal(json(p.knownMarketplaces).thedotmack.autoUpdate, false);
@@ -191,6 +197,96 @@ describe("install", () => {
     assert.match(go(root, ["--check"]).output, /^warn .*CLAUDE_MEM_SEMANTIC_INJECT_LIMIT is "5", not "3"; CLAUDE_MEM_SEMANTIC_INJECT_FORMAT is "index", not "narrative"/m);
     assert.equal(go(root, []).code, 0);
     assert.equal(go(root, ["--check"]).code, 0);
+  });
+
+  it("applies cross-project memory hygiene settings when upgrading from 0.34.3 and preserves user list additions", () => {
+    const root = home();
+    go(root, [], { installer: fakeInstaller(root, []) });
+    const p = paths({}, root);
+    write(p.memSettings, JSON.stringify({
+      CLAUDE_MEM_PROVIDER: "claude",
+      CLAUDE_MEM_MODEL: "haiku",
+      CLAUDE_MEM_WORK_VIEW_CLAUDE_MODEL: "haiku",
+      CLAUDE_MEM_AUTO_UPDATE: "false",
+      CLAUDE_MEM_SEMANTIC_INJECT: "true",
+      CLAUDE_MEM_SEMANTIC_INJECT_LIMIT: "3",
+      CLAUDE_MEM_SEMANTIC_INJECT_FORMAT: "narrative",
+      CLAUDE_CODE_PATH: CLAUDE,
+      CLAUDE_MEM_EXCLUDED_PROJECTS: "my-sandbox,custom-evals",
+      CLAUDE_MEM_SKIP_TOOLS: "skill,custom_noop",
+    }));
+    const check = go(root, ["--check"]);
+    assert.equal(check.code, 1);
+    for (const key of Object.keys(MEM_SETTINGS).filter((k) => !["CLAUDE_MEM_PROVIDER", "CLAUDE_MEM_MODEL", "CLAUDE_MEM_WORK_VIEW_CLAUDE_MODEL", "CLAUDE_MEM_AUTO_UPDATE", "CLAUDE_MEM_SEMANTIC_INJECT", "CLAUDE_MEM_SEMANTIC_INJECT_LIMIT", "CLAUDE_MEM_SEMANTIC_INJECT_FORMAT"].includes(k))) {
+      assert.match(check.output, new RegExp(`${key} is null, not "${MEM_SETTINGS[key].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
+    }
+    assert.match(check.output, /CLAUDE_MEM_EXCLUDED_PROJECTS is missing \/tmp\/\*\*/);
+    assert.match(check.output, /CLAUDE_MEM_SKIP_TOOLS is missing ListMcpResourcesTool, SlashCommand, TodoWrite, AskUserQuestion, question, todoread, claude-mem_search/);
+
+    const preview = go(root, ["--dry-run"]);
+    assert.equal(preview.code, 0, preview.output);
+    assert.match(preview.output, /would .*settings\.json: set /);
+    assert.match(preview.output, /^info --dry-run: nothing was written$/m);
+    assert.equal(json(p.memSettings).CLAUDE_MEM_CLAUDE_OBSERVATION_BATCH_SIZE, undefined);
+
+    const r = go(root, [], { workers: () => ["4242"] });
+    assert.equal(r.code, 0, r.output);
+    assert.match(r.output, /^warn a claude-mem worker is running \(PID 4242\)/m);
+    const after = json(p.memSettings);
+    assert.equal(after.CLAUDE_MEM_CLAUDE_OBSERVATION_BATCH_SIZE, "6");
+    assert.equal(after.CLAUDE_MEM_PROJECT_NAME_SOURCE, "git-remote");
+    assert.equal(after.CLAUDE_MEM_DEDUP_ENABLED, "true");
+    assert.equal(after.CLAUDE_MEM_CONTEXT_OBSERVATION_TYPES, "decision,bugfix,feature,refactor,change,security_alert,security_note,sensitive");
+    assert.equal(after.CLAUDE_MEM_CONTEXT_OBSERVATIONS, "25");
+    assert.equal(after.CLAUDE_MEM_CONTEXT_SESSION_COUNT, "5");
+    assert.equal(after.CLAUDE_MEM_LOG_RETENTION_DAYS, "7");
+    assert.deepEqual(after.CLAUDE_MEM_EXCLUDED_PROJECTS.split(","), ["my-sandbox", "custom-evals", ...EXCLUDED_PROJECTS]);
+    assert.deepEqual(after.CLAUDE_MEM_SKIP_TOOLS.split(","), ["skill", "custom_noop", ...SKIP_TOOLS.filter((t) => t !== "Skill")]);
+    assert.equal(go(root, ["--check"]).code, 0);
+  });
+
+  it("handles whitespace, duplicates and case rules in list settings and repairs non-string values", () => {
+    const root = home();
+    go(root, [], { installer: fakeInstaller(root, []) });
+    const p = paths({}, root);
+    write(p.memSettings, JSON.stringify({
+      ...MEM_SETTINGS,
+      CLAUDE_CODE_PATH: CLAUDE,
+      CLAUDE_MEM_EXCLUDED_PROJECTS: ` ${EXCLUDED_PROJECTS[0]} , , ${EXCLUDED_PROJECTS.slice(1).join(" , ")} , ${EXCLUDED_PROJECTS[0]} `,
+      CLAUDE_MEM_SKIP_TOOLS: ` ${SKIP_TOOLS.map((t, i) => (i % 2 === 0 ? t.toLowerCase() : t.toUpperCase())).join(" , ")} , `,
+    }));
+    assert.equal(go(root, ["--check"]).code, 0, "whitespace, duplicates and SKIP_TOOLS case differences pass --check without rewriting");
+
+    write(p.memSettings, JSON.stringify({
+      ...MEM_SETTINGS,
+      CLAUDE_CODE_PATH: CLAUDE,
+      CLAUDE_MEM_CLAUDE_OBSERVATION_BATCH_SIZE: 6,
+      CLAUDE_MEM_DEDUP_ENABLED: true,
+      CLAUDE_MEM_EXCLUDED_PROJECTS: [EXCLUDED_PROJECTS[0]],
+      CLAUDE_MEM_SKIP_TOOLS: null,
+    }));
+    const nonStringCheck = go(root, ["--check"]);
+    assert.equal(nonStringCheck.code, 1);
+    assert.match(nonStringCheck.output, /CLAUDE_MEM_CLAUDE_OBSERVATION_BATCH_SIZE is 6, not "6"/);
+    assert.match(nonStringCheck.output, /CLAUDE_MEM_DEDUP_ENABLED is true, not "true"/);
+    assert.equal(go(root, []).code, 0);
+    assert.equal(json(p.memSettings).CLAUDE_MEM_CLAUDE_OBSERVATION_BATCH_SIZE, "6");
+    assert.equal(json(p.memSettings).CLAUDE_MEM_DEDUP_ENABLED, "true");
+    assert.deepEqual(json(p.memSettings).CLAUDE_MEM_EXCLUDED_PROJECTS.split(","), [...EXCLUDED_PROJECTS]);
+    assert.deepEqual(json(p.memSettings).CLAUDE_MEM_SKIP_TOOLS.split(","), [...SKIP_TOOLS]);
+
+    write(p.memSettings, JSON.stringify({
+      ...MEM_SETTINGS,
+      CLAUDE_CODE_PATH: CLAUDE,
+      CLAUDE_MEM_EXCLUDED_PROJECTS: EXCLUDED_PROJECTS.map((item) => (item === "/tmp/**" ? "/TMP/**" : item)).join(","),
+      CLAUDE_MEM_SKIP_TOOLS: SKIP_TOOLS.join(","),
+    }));
+    const caseCheck = go(root, ["--check"]);
+    assert.equal(caseCheck.code, 1, "EXCLUDED_PROJECTS stays case-sensitive");
+    assert.match(caseCheck.output, /CLAUDE_MEM_EXCLUDED_PROJECTS is missing \/tmp\/\*\*/);
+    assert.equal(go(root, []).code, 0);
+    assert.ok(json(p.memSettings).CLAUDE_MEM_EXCLUDED_PROJECTS.split(",").includes("/TMP/**"));
+    assert.ok(json(p.memSettings).CLAUDE_MEM_EXCLUDED_PROJECTS.split(",").includes("/tmp/**"));
   });
 
   it("reinstalls when another version is installed", () => {

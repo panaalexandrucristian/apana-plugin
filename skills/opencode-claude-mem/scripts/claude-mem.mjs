@@ -18,16 +18,65 @@ export const INSTALL_ARGS = Object.freeze(["-y", `claude-mem@${VERSION}`, "insta
 // Off for the installer run itself; claude-mem reads these before telemetry.json.
 export const INSTALL_ENV = Object.freeze({ DO_NOT_TRACK: "1", CLAUDE_MEM_TELEMETRY: "0", CLAUDE_MEM_AUTO_UPDATE: "false", NO_COLOR: "1" });
 // CLAUDE_MEM_MODEL is the observer's model; the My Work refresh has its own, sonnet for three of its six tasks unless this one is set.
-// SEMANTIC_INJECT adds the 3 best-matching observations to each prompt, with title and full narrative.
+// Batching, git-remote project keys, deduplication, non-discovery startup types, shorter startup limits and 7-day log retention keep
+// observer calls and startup context lean across any repository. SEMANTIC_INJECT adds the 3 best-matching observations to each prompt.
 export const MEM_SETTINGS = Object.freeze({
   CLAUDE_MEM_PROVIDER: "claude",
   CLAUDE_MEM_MODEL: "haiku",
   CLAUDE_MEM_WORK_VIEW_CLAUDE_MODEL: "haiku",
   CLAUDE_MEM_AUTO_UPDATE: "false",
+  CLAUDE_MEM_CLAUDE_OBSERVATION_BATCH_SIZE: "6",
+  CLAUDE_MEM_PROJECT_NAME_SOURCE: "git-remote",
+  CLAUDE_MEM_DEDUP_ENABLED: "true",
+  CLAUDE_MEM_CONTEXT_OBSERVATION_TYPES: "decision,bugfix,feature,refactor,change,security_alert,security_note,sensitive",
+  CLAUDE_MEM_CONTEXT_OBSERVATIONS: "25",
+  CLAUDE_MEM_CONTEXT_SESSION_COUNT: "5",
+  CLAUDE_MEM_LOG_RETENTION_DAYS: "7",
   CLAUDE_MEM_SEMANTIC_INJECT: "true",
   CLAUDE_MEM_SEMANTIC_INJECT_LIMIT: "3",
   CLAUDE_MEM_SEMANTIC_INJECT_FORMAT: "narrative",
 });
+
+// Generic OS temp and agent-internal folders excluded in any project; user-added exclusions in settings.json stay intact.
+export const EXCLUDED_PROJECTS = Object.freeze([
+  "/tmp/**",
+  "/private/tmp/**",
+  "/var/tmp/**",
+  "/private/var/tmp/**",
+  "/var/folders/**",
+  "/private/var/folders/**",
+  "~/.local/share/opencode/**",
+  "~/.claude/plugins/**",
+  "~/.claude/scratchpad/**",
+]);
+
+// Built-in claude-mem skip defaults, OpenCode's unmapped interactive/todo tools, and OpenCode's claude-mem_* MCP tools (matching is case-insensitive, so TodoWrite covers todowrite); user-added tools stay intact.
+export const SKIP_TOOLS = Object.freeze([
+  "ListMcpResourcesTool",
+  "SlashCommand",
+  "Skill",
+  "TodoWrite",
+  "AskUserQuestion",
+  "question",
+  "todoread",
+  "claude-mem_search",
+  "claude-mem_dumb_search",
+  "claude-mem_timeline",
+  "claude-mem_get_observations",
+  "claude-mem_get_tool_uses",
+  "claude-mem_save_memory",
+  "claude-mem_session_start_context",
+  "claude-mem_important_workflow",
+  "claude-mem_work_state_read",
+  "claude-mem_work_state_write",
+  "claude-mem_get_review_stack",
+  "claude-mem_import_review_cards",
+]);
+
+const LIST_SETTINGS = Object.freeze([
+  { key: "CLAUDE_MEM_EXCLUDED_PROJECTS", required: EXCLUDED_PROJECTS, ignoreCase: false },
+  { key: "CLAUDE_MEM_SKIP_TOOLS", required: SKIP_TOOLS, ignoreCase: true },
+]);
 
 // The one form of claude-mem's isDoNotTrackSet in the 17.3.0 bundles (9 copies in 9 files, minified names differ).
 const GATE = /function ([\w$]+)\(([\w$]+)\)\{let ([\w$]+)=\2\.DO_NOT_TRACK;return \3===void 0\|\|\3===""\?!1:\3!=="0"&&\3!=="false"\}/g;
@@ -147,6 +196,42 @@ const hasEntry = (settings) => Boolean(settings.enabledPlugins) && typeof settin
 /** The settings the worker needs: MEM_SETTINGS and, when claude is found, its absolute path (a worker started by a service may lack the caller's PATH). */
 const wantedSettings = (cli) => (cli ? { ...MEM_SETTINGS, CLAUDE_CODE_PATH: cli } : { ...MEM_SETTINGS });
 
+function mergeList(current, required, ignoreCase) {
+  const raw = typeof current === "string" ? current : "";
+  const items = raw.split(",").map((s) => s.trim()).filter(Boolean);
+  const norm = (s) => (ignoreCase ? s.toLowerCase() : s);
+  const seen = new Set(items.map(norm));
+  const missing = [];
+  for (const item of required) {
+    const key = norm(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    missing.push(item);
+    items.push(item);
+  }
+  return { missing, next: missing.length ? items.join(",") : null };
+}
+
+/** Computes missing/changed settings for ~/.claude-mem/settings.json while preserving user-added list items. */
+function settingsUpdates(current, cli) {
+  const updates = {};
+  const warnings = [];
+  for (const [key, value] of Object.entries(wantedSettings(cli))) {
+    if (current[key] !== value) {
+      updates[key] = value;
+      warnings.push(`${key} is ${JSON.stringify(current[key] ?? null)}, not "${value}"`);
+    }
+  }
+  for (const { key, required, ignoreCase } of LIST_SETTINGS) {
+    const { missing, next } = mergeList(current[key], required, ignoreCase);
+    if (next !== null) {
+      updates[key] = next;
+      warnings.push(`${key} is missing ${missing.join(", ")}`);
+    }
+  }
+  return { updates, warnings };
+}
+
 function report(p, out, cli, login) {
   const missing = missingInstall(p);
   if (missing) out("warn", `claude-mem ${VERSION} is not installed for OpenCode: ${missing}`);
@@ -160,9 +245,9 @@ function report(p, out, cli, login) {
   const mem = readJson(p.memSettings);
   if (mem.error) out("fail", `${p.memSettings} ${mem.error}`);
   else {
-    const wrong = Object.entries(wantedSettings(cli)).filter(([key, value]) => mem.value[key] !== value);
-    if (wrong.length) out("warn", `${p.memSettings}: ${wrong.map(([key, value]) => `${key} is ${JSON.stringify(mem.value[key] ?? null)}, not "${value}"`).join("; ")}`);
-    else out("ok", `${p.memSettings}: the worker summarises with Claude Code (haiku), each prompt gets its 3 best-matching observations in full, and claude-mem never updates`);
+    const { warnings } = settingsUpdates(mem.value, cli);
+    if (warnings.length) out("warn", `${p.memSettings}: ${warnings.join("; ")}`);
+    else out("ok", `${p.memSettings}: the worker summarises in batches with Claude Code (haiku), unifies git worktrees, filters noisy projects/tools/types, deduplicates observations, injects 3 best-matching memories per prompt, and never auto-updates`);
   }
 
   const telemetry = readJson(p.telemetry);
@@ -265,13 +350,19 @@ export function run(argv, { env = process.env, home = homedir(), installer = def
   }
 
   const time = stamp();
-  const wanted = wantedSettings(cli);
-  const mem = readJson(p.memSettings).value;
-  const memChanges = Object.entries(wanted).some(([key, value]) => mem[key] !== value);
+  const memRead = readJson(p.memSettings);
+  if (memRead.error) return stop(1, `${p.memSettings} ${memRead.error}; nothing was changed`);
+  const { updates: memUpdates } = settingsUpdates(memRead.value, cli);
+  const memChanges = Object.keys(memUpdates).length > 0;
   if (memChanges) {
     changes.push({
-      what: `${p.memSettings}: set ${Object.entries(wanted).map(([k, v]) => `${k}=${v}`).join(", ")}`,
-      apply: () => (backup(p.memSettings, time), writeAtomic(p.memSettings, JSON.stringify({ ...readJson(p.memSettings).value, ...wanted }, null, 2) + "\n")),
+      what: `${p.memSettings}: set ${Object.entries(memUpdates).map(([k, v]) => `${k}=${v}`).join(", ")}`,
+      apply: () => {
+        const latestRead = readJson(p.memSettings);
+        if (latestRead.error) throw new Error(`${p.memSettings} ${latestRead.error}`);
+        backup(p.memSettings, time);
+        writeAtomic(p.memSettings, JSON.stringify({ ...latestRead.value, ...settingsUpdates(latestRead.value, cli).updates }, null, 2) + "\n");
+      },
     });
   }
   const telemetry = readJson(p.telemetry).value;
