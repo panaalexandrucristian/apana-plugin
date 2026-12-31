@@ -22,10 +22,11 @@ LAUNCHER = "opencode-auto"
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(os.path.dirname(HERE), "assets")
 OWN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-SOURCE_FILES = ("opencode-auto/server.js", "opencode-auto/tui.js", "private/opencode-auto/server.mjs",
+SOURCE_FILES = ("opencode-auto/server.js", "opencode-auto/tui.js", "private/opencode-auto/server.mjs", "private/opencode-auto/cache.mjs",
                 "private/opencode-auto/tui.mjs", "private/opencode/handoff.mjs", "private/opencode/window.mjs",
-                "skills/compact-handoff/scripts/make_context.py")
-MEASURED = (2, 4)                       # the OpenCode release line the plugin was measured on
+                "skills/compact-handoff/scripts/make_context.py", "skills/compact-handoff/scripts/resume_index.py")
+MEASURED_LINE = (2, 4)
+MEASURED_PATCH = "2.6.7"                 # verified on this patch with the installed launcher
 ENC = dict(encoding="utf-8", errors="surrogateescape", newline="")   # keep every byte and line ending of the rc as is
 
 problems = []
@@ -241,11 +242,11 @@ def check_environment():
         found = re.search(r"(\d+)\.(\d+)\.(\d+)", r.stdout + r.stderr)
         if r.returncode != 0 or not found:
             attention("`opencode --version` gave no version (exit %d)" % r.returncode)
-        elif (int(found.group(1)), int(found.group(2))) != MEASURED:
-            attention("opencode %s: the plugin was measured on %d.%d.x only; its hooks and events may differ here"
-                      % (found.group(0), MEASURED[0], MEASURED[1]))
-        else:
+        elif (int(found.group(1)), int(found.group(2))) == MEASURED_LINE or found.group(0) == MEASURED_PATCH:
             say("ok", "opencode %s" % found.group(0))
+        else:
+            attention("opencode %s: the plugin was verified on %d.%d.x and %s; its hooks and events may differ here"
+                      % (found.group(0), *MEASURED_LINE, MEASURED_PATCH))
     if shutil.which("python3"):
         say("ok", "python3 is on PATH (the handoff writer runs with it)")
     else:

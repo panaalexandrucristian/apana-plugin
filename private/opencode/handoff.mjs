@@ -30,14 +30,34 @@ export function parseHandoff(stdout) {
   return ready && prompt ? { ready: ready.trim(), prompt } : null;
 }
 
+export function parseResumeIndex(stdout) {
+  const line = /^resume index: (.+)$/m.exec(stdout)?.[1];
+  if (!line) return null;
+  try {
+    const index = JSON.parse(line);
+    if (Number.isSafeInteger(index?.header) && index.header > 0 && index.header <= 400 &&
+        Array.isArray(index.required) && Array.isArray(index.matches) &&
+        [...index.required, ...index.matches].every((ref) => Array.isArray(ref) && ref.length === 3 &&
+          typeof ref[0] === "string" && Number.isSafeInteger(ref[1]) && Number.isSafeInteger(ref[2]) &&
+          ref[1] > 0 && ref[2] >= ref[1])) return index;
+  } catch {
+    // Older or malformed output still has the full-note path.
+  }
+  return null;
+}
+
 /** Run a bundled Python helper without a shell. */
-export function runHandoffScript(script, args, timeoutMs, { env = process.env, children, signal } = {}) {
+export function runHandoffScript(script, args, timeoutMs, { env = process.env, children, signal, input } = {}) {
   return new Promise((resolve) => {
     if (signal?.aborted) {
       resolve({ code: -1, stdout: "", stderr: "" });
       return;
     }
-    const child = spawn("python3", ["-I", "-B", script, ...args], { env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("python3", ["-I", "-B", script, ...args], { env, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+    if (child.stdin) {
+      child.stdin.on("error", () => {}); // The child can exit before consuming the query.
+      child.stdin.end(input);
+    }
     children?.add(child);
     let stdout = "";
     let stderr = "";

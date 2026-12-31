@@ -19,17 +19,18 @@ This skill puts it in place. The bundled `scripts/install.py` does the work, so 
    python3 -I ${CLAUDE_SKILL_DIR}/scripts/install.py
    ```
 
-   It does four things:
+   The installer:
    - links `~/.config/opencode/plugins/apana-auto` (or `$XDG_CONFIG_HOME/opencode/plugins/`) to the `opencode-auto/` folder of the apana repository it belongs to. From a plugin cache copy (`~/.claude/plugins/cache/...`) it uses the marketplace clone instead, because a cache copy is replaced on every update. OpenCode finds a new or removed link within about 10 seconds, without a restart (measured);
    - copies the launcher to `~/.config/opencode/opencode-auto/` and adds one marked block to the zsh rc (`$ZDOTDIR/.zshrc`, else `~/.zshrc`) that puts that folder on PATH. A block from an older install is updated in place, so there is never a second one;
    - creates `~/.local/state/opencode/apana/auto/enabled` (or under `$XDG_STATE_HOME`): handoffs happen only while this file exists;
-   - checks the result: `opencode` and `python3` are on PATH, `opencode` is 2.4.x (the supported line, verified on 2.4.2), the compact-handoff script exists.
+   - requires both `compact-handoff/scripts/make_context.py` and `compact-handoff/scripts/resume_index.py` in the source checkout before writing anything;
+   - checks that `opencode` and `python3` are on PATH. It accepts OpenCode 2.4.x (verified on 2.4.2) and 2.6.7.
 
    Useful flags: `--dry-run` shows what would change and writes nothing (use it when the user wants to see first); `--no-rc` skips the rc edit; `--rc FILE` edits another file; `--source DIR` points the link at another checkout.
 
 2. Read the output. Lines start with `ok`, `info`, `warn` or `fail`; a `warn` makes the exit code 1 even though the install went through.
    - `opencode is not on PATH`: nothing to fix here; opencode-auto cannot start a session without it. Tell the user.
-   - `the plugin was measured on 2.4.x only`: the hooks and events it uses may differ on that release. Say so; do not claim it works.
+   - `its hooks and events may differ here`: report that the installed OpenCode version is outside the verified versions.
    - `is not a link; it was left alone`: something else sits where the link goes. Show the path and ask.
    - `markers ... unbalanced`: the rc has half a block, probably from a hand edit. The installer left the rc alone on purpose, because guessing which lines to keep could damage it. Show the user the two marker lines (`# >>> opencode-auto >>>` / `# <<< opencode-auto <<<`) and ask what to do.
    - `mentions opencode-auto outside the block`: a line the user wrote (an alias, an export). It is left alone, but it may shadow the PATH entry. Mention it.
@@ -37,6 +38,8 @@ This skill puts it in place. The bundled `scripts/install.py` does the work, so 
 3. Report in a few lines: what was new, updated or unchanged; that the rc got the block (and where the backup is); that a running OpenCode picks up the server part by itself but a TUI that is already open has no TUI part, so the user opens a new terminal (or runs `exec zsh`) and starts `opencode-auto` instead of `opencode`. Quote the threshold line the installer prints. Do not restart OpenCode or its service yourself.
 
 ## Things worth knowing
+
+- **Handoff on OpenAI.** When the server supports the cache hooks, the successor uses the predecessor's OpenAI cache key and starts with a short excerpt when available. Cache hits depend on the shared prefix. Other providers use the archive by default. Set `APANA_AUTO_INLINE_RESUME=0` in the server environment to use the archive on OpenAI too, or `=1` to try the excerpt on another provider. The full archive is always available for lookups.
 
 - **Do not print the rc file.** It often holds API keys and tokens. The installer never prints its contents, and you have no reason to either.
 - **Why PATH and not an alias:** a PATH entry also works from scripts and non-interactive shells, and one marked block is easy to remove exactly.
@@ -49,4 +52,4 @@ This skill puts it in place. The bundled `scripts/install.py` does the work, so 
 - **Skill reload after handoff.** By default the new session reloads no skills; `APANA_OPENCODE_AUTO_SKILLS=all` or a comma-separated list of exact names changes that. The one exception is `caveman`: if the closed session loaded it, the note asks the next session to reload it, because that mode stays on until the user ends it.
 - **Edit the repository, not the installed copy.** The launcher's source is `assets/opencode-auto` here; every install overwrites the copy in `~/.config/opencode/opencode-auto/`. A change reaches the user only after a plugin release and `claude plugin update apana@apana-private` (and an update of the marketplace clone), then a new run of this skill.
 - **Tests.** `npm run test:opencode-auto` (the plugin's unit tests and `scripts/test_setup.py`, on a throw-away HOME), `npm run test:opencode-runtime` (a real OpenCode server with a stub model, cost 0). `scripts/live_check.py` runs a real TUI in a pty against a private server and a stub model; it costs nothing and touches no real config, but it starts processes, so run it only when the user asks or after a change to the TUI part.
-- Handoff notes go to `~/.local/share/opencode/apana/handoffs/auto/`, and `auto.log` to `~/.local/state/opencode/apana/auto/`.
+- Handoff notes go to `~/.local/share/opencode/apana/handoffs/auto/`, and `auto.log` to `~/.local/state/opencode/apana/auto/`. A note may link to earlier notes stored beside it. Keep those notes and their blobs together when moving or backing up the archive.

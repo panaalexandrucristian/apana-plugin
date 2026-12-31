@@ -35,13 +35,16 @@ describe("opencode-auto/server.js", () => {
     assert.equal(fake.hooks.get("tool.execute.before").length, 0);
     assert.equal(fake.subscribers.size, 0);
   });
-  it("registers nothing of apana itself: no skills, no commands, no session hooks", async () => {
+  it("registers only Auto hooks and no skills or commands", async () => {
     const plugin = await load("server.js");
     const fake = fakeCtx();
     await quietly(() => plugin.setup(fake.ctx));
     assert.equal(fake.registry.size, 0);
     assert.equal(fake.commands.length, 0);
-    assert.deepEqual(fake.order, ["tool.hook:execute.before"]);
+    assert.deepEqual(fake.order, [
+      "session.hook:model.request", "session.hook:experimental.ws.send", "session.hook:http.request",
+      "tool.hook:execute.before",
+    ]);
   });
   it("warns with a fixed text, returns no cleanup and leaves nothing registered when OpenCode lacks a call", async () => {
     const plugin = await load("server.js");

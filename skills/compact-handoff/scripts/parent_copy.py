@@ -129,6 +129,7 @@ class _Entry:
         self.name = self.source.name
         self.dependencies = []
         self.links = []
+        self.missing_first_link = False
         self.raw = b""
         self.end = 0
         self.output = None
@@ -140,8 +141,9 @@ class _Entry:
 
 
 class _Graph:
-    def __init__(self, dest):
+    def __init__(self, dest, *, reference_root=None):
         self.dest = _safe_path(dest)
+        self.reference_root = reference_root
         self.entries = {}
         self.sources = {}
         self.claimed = set()
@@ -221,12 +223,13 @@ class _Graph:
             self.read_links(entry, depth)
         # Validate all copied payloads, including opaque data, before copytree
         # can follow a symlink or special file. Exclude only this node's sidecar.
-        if entry.folder:
-            for child in sorted(entry.source.iterdir()):
-                if child.name != "parents":
-                    _inventory(child)
-        else:
-            _inventory(entry.source)
+        if self.reference_root is None:
+            if entry.folder:
+                for child in sorted(entry.source.iterdir()):
+                    if child.name != "parents":
+                        _inventory(child)
+            else:
+                _inventory(entry.source)
         entry.state = "discovered"
         return entry
 
@@ -307,7 +310,7 @@ class _Graph:
                     tokens = [(start, stop, line[start:stop])]
                 else:
                     raise ValueError("empty parent reference in %s" % entry.path)
-            for token in tokens:
+            for position, token in enumerate(tokens):
                 if isinstance(token, tuple):
                     start, stop, value = token
                 else:
@@ -335,6 +338,10 @@ class _Graph:
                 if stored is None:
                     if not (target.name == "HANDOFF.md" or target.name.startswith("handoff-") and target.suffix == ".md"):
                         raise ValueError("unsupported parent provenance path in %s: %s" % (entry.path, target))
+                    if self.reference_root is not None and (self.reference_root not in target.parents or not target.exists()):
+                        if position == 0:
+                            entry.missing_first_link = True
+                        continue
                     stored = self.add(target, True, depth + 1)
                     entry.dependencies.append(stored)
                 entry.links.append((offset + start, offset + stop, stored))
@@ -468,6 +475,26 @@ class _Graph:
                 entry.metadata_output = index
             return
         raise ValueError("cannot allocate an unoccupied parent destination")
+
+
+def reference_auto_parent(parent, note, dest, recent):
+    """Use a sibling Auto archive; return the notes reachable without copying payloads."""
+    if _given(parent).parent.parent != _given(note).parent.parent or _given(parent) == _given(note):
+        return []
+    root = Path(note).parent.parent.resolve()
+    path = _safe_path(root / Path(parent).parent.name / "HANDOFF.md")
+    if not path.is_file():
+        return []
+    graph = _Graph(root / Path(dest).parent.name / Path(dest).name, reference_root=root)
+    entry = graph.add(path, True)
+    recent.append(parent)
+    if entry.missing_first_link:
+        recent.append(None)
+    elif entry.links:
+        start, _, first = entry.links[0]
+        prefix = entry.raw[:start].rsplit(b"\n", 1)[-1]
+        recent.append(None if b"` (nu mai exista" in prefix else str(first.path))
+    return [entry.path, *(path for path, dep in graph.entries.items() if dep.handoff and path != entry.path)]
 
 
 def copy_parents(parents, dest, recent=None):

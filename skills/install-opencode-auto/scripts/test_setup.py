@@ -13,9 +13,9 @@ ASSETS = os.path.join(HERE, "..", "assets")
 LAUNCHER = os.path.join(ASSETS, "opencode-auto")
 START, END = "# >>> opencode-auto >>>", "# <<< opencode-auto <<<"
 ORIGINALS = [b"", b"a\n", b"a", b"a\n\n", b"a\nb\n", b"a\r\nb\r\n", b"\xff\xfe=\n", b"export X=1\n\n\n"]
-SOURCE_FILES = ("opencode-auto/server.js", "opencode-auto/tui.js", "private/opencode-auto/server.mjs",
+SOURCE_FILES = ("opencode-auto/server.js", "opencode-auto/tui.js", "private/opencode-auto/server.mjs", "private/opencode-auto/cache.mjs",
                 "private/opencode-auto/tui.mjs", "private/opencode/handoff.mjs", "private/opencode/window.mjs",
-                "skills/compact-handoff/scripts/make_context.py")
+                "skills/compact-handoff/scripts/make_context.py", "skills/compact-handoff/scripts/resume_index.py")
 FAKE_OPENCODE = """#!/bin/sh
 if [ "$1" = "--version" ]; then echo "opencode v%s"; exit 0; fi
 echo "auto=${APANA_OPENCODE_AUTO-unset} tokens=${APANA_OPENCODE_AUTO_TOKENS-unset}"
@@ -238,13 +238,15 @@ class Install(Setup):
         out = self.ok(self.install(env=dict(self.env, PATH=self.bin)), 1)
         self.assertIn("`python3` is not on PATH", out)
 
-    def test_an_opencode_release_other_than_the_measured_one_is_reported(self):
-        for version in ("2.3.2", "3.0.1", "2.2.9"):
+    def test_opencode_compatibility_warning_only_for_unverified_versions(self):
+        for version in ("2.3.2", "3.0.1", "2.2.9", "2.6.6", "2.6.8"):
             self.fake_opencode(version)
             out = self.ok(self.install(), 1)
-            self.assertIn("measured on 2.4.x only", out, version)
-        self.fake_opencode("2.4.0")
-        self.ok(self.install())
+            self.assertIn(f"warn  opencode {version}: the plugin was verified on 2.4.x and 2.6.7", out)
+        for version in ("2.4.0", "2.6.7"):
+            self.fake_opencode(version)
+            out = self.ok(self.install())
+            self.assertIn(f"ok    opencode {version}", out)
 
     def test_a_plain_folder_where_the_link_goes_is_left_alone(self):
         os.makedirs(os.path.join(self.link, "mine"))
@@ -271,6 +273,17 @@ class Install(Setup):
         self.fake_checkout(other)
         self.ok(self.install("--source", other))
         self.assertEqual(os.readlink(self.link), os.path.join(other, "opencode-auto"))
+
+    def test_source_missing_the_resume_index_fails_before_installing(self):
+        other = os.path.join(self.tmp, "checkout")
+        self.fake_checkout(other)
+        index = "skills/compact-handoff/scripts/resume_index.py"
+        os.unlink(os.path.join(other, index))
+        for flags in (("--dry-run",), ()):
+            with self.subTest(flags=flags):
+                out = self.ok(self.install("--source", other, *flags), 2)
+                self.assertIn(index, out)
+                self.assertEqual(tree(self.home), [])
 
     def test_a_copy_in_the_plugin_cache_links_to_the_marketplace_clone(self):
         cache = os.path.join(self.home, ".claude", "plugins", "cache", "apana-private", "apana", "0.16.0")

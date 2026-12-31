@@ -11,6 +11,8 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.67.0` for shorter OpenCode Auto handoffs, shared parent archives, and installer verification on OpenCode 2.6.7 (see «opencode-auto»).
+
 `0.66.0` for cross-project `opencode-claude-mem` hygiene and OpenCode/MCP noise filtering (see «opencode-claude-mem»).
 
 *Measured on 2026-12-30 on the release worktree (n=1 run per command):* `npm test` passed 1,983 of 1,986 tests (3 skipped, 0 failed), `npm run test:claude-auto` passed 175 tests (calculated from 118 + 15 + 42), `npm run test:opencode-auto` passed 213 tests (calculated from 159 + 54), `npm run test:claude-scope` passed 5, `npm run test:opencode-plugin-skills-sync` passed 27, `npm run test:make-plan2` passed 132, and `npm run test:review-diff2` passed 44.
@@ -933,7 +935,13 @@ The shared skill verifies a pinned Harness² installation, runs the local creden
 
 ## opencode-auto
 
-**Automatic source archiving (`0.59.0`).** The server archives the old session after the successor's kickoff and the source link. It retries rejected archive updates without creating another successor; the original transcript remains readable. An interruption between linking and archiving can leave an ordinary source active after a server restart. An automatic window returning to a background-archived source can stay on its transcript. The installer still warns about OpenCode `2.6.x`, and on `2.4.2` archiving still needs the terminal to follow the handoff.
+**Shorter handoffs (`0.67.0`).** Auto still keeps the verified transcript and blobs. It can start a successor with a short dialogue excerpt or guide it to the relevant archive passages, with a full-note fallback. The excerpt is enabled by default for OpenAI when the cache hooks are available, and the successor reuses the chain's cache key. Other providers use the archive by default. Archives in the same Auto storage directory can reference their predecessors rather than copying all their files. Move the referenced archives together or export the whole chain.
+
+*Measured on 2026-12-31:* On OpenCode 2.6.7, the unchanged historical replay passed 6/6 in every variant on GPT‑6.2 Sol, Sonnet, and Gemini 4 Neon via Antigravity ACP (n=6 cases per model and variant, one rotation each). The excerpt consumed 51,658 vs. 966,963 installed tokens on GPT‑6.2 Sol (18.72× reduction, calculated); first-input cache exceeded 50% in 5/6 cases. With the excerpt explicitly enabled, calculated reductions versus installed were 11.21× on Sonnet and 5.00× on Gemini, and measured first-input cache exceeded 50% in 6/6 and 3/6 cases respectively. An isolated install with the actual launcher and a stand-in provider verified the default threshold, terminal navigation and cooldown (n=1 rotation). Live OpenAI verified the default excerpt, key reuse and exact answer with a lowered test threshold; the provider reported 0 of 3,600 cached first-input tokens (n=1 rotation).
+
+*Measured on one real parent chain (n=5 paired timings):* parent preservation copied 1,256,427 bytes before the change and zero with sibling references. Median time for that step was 96.03 ms before and 1.00 ms after (calculated from the timings). This measures parent preservation only.
+
+**Automatic source archiving (`0.59.0`).** The server archives the old session after the successor's kickoff and the source link. It retries rejected archive updates without creating another successor; the original transcript remains readable. An interruption between linking and archiving can leave an ordinary source active after a server restart. An automatic window returning to a background-archived source can stay on its transcript. On `2.4.2` archiving needs the terminal to follow the handoff.
 
 *Measured on 2026-12-25:* a real OpenCode `2.6.7` session with DeepSeek completed the handoff with the terminal closed, returned a reply in the successor, and left both the successor and the unrelated control session active while the archived source transcript stayed readable (n=1 successful live-model run). After adding archive retries, the background scenario also passed on `2.6.7` with the stand-in provider (n=1 run). The terminal fallback passed on `2.4.2` (n=1 run).
 

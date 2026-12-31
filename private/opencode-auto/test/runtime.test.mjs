@@ -3,7 +3,7 @@
 // Off unless APANA_OPENCODE_RUNTIME=1, and only for the release line it was written for: a run that skips proves nothing about OpenCode.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { ROOT } from "../../opencode/catalog.mjs";
@@ -262,7 +262,9 @@ describe("opencode-auto on a real OpenCode 2.4.x", { skip: reason, timeout: 6000
   });
 
   it("keeps the numbered title in the session and the first message across two consecutive handoffs", async () => {
-    const rt = await start({ usage: { prompt: 70_000, completion: 10 } });
+    const inline = process.env.APANA_AUTO_INLINE_RESUME === "1";
+    const rt = await start({ usage: { prompt: 70_000, completion: 10 },
+      env: inline ? { APANA_AUTO_INLINE_RESUME: "1" } : {} });
     const id = await rt.session("X", { metadata: { apana: { auto: { ...MARK, max: 2 } } } });
     await rt.prompt(id, "do the task");
     const second = await nextSession(rt, id);
@@ -274,14 +276,26 @@ describe("opencode-auto on a real OpenCode 2.4.x", { skip: reason, timeout: 6000
       const sections = text.split("\n\nTitlul sesiunii noi: ");
       assert.equal(sections.length, 2);
       const [continuation, titleData] = sections;
-      assert.match(continuation, /^Citește .*\/HANDOFF\.md mai întâi/);
+      if (inline && destination === second) {
+        assert.match(continuation, /^Reia ultima sarcină din extrasul istoric\./);
+        assert.match(continuation, /do the task/);
+      } else {
+        assert.match(continuation, /^Citește .*\/HANDOFF\.md mai întâi/);
+      }
       assert.match(continuation, /reia imediat lucrul/);
       assert.equal((continuation.match(/^Sesiunea −/gm) ?? []).length, destination === second ? 1 : 2);
       assert.equal(saved.title, title);
       assert.equal(JSON.parse(titleData), saved.title);
     }
     assert.equal((await getSession(rt, id)).title, "X");
-    assert.equal((await getSession(rt, third)).metadata.apana.next, undefined);
+    const predecessor = (await getSession(rt, second)).metadata.apana.handoffNote;
+    const { handoffNote, next } = (await getSession(rt, third)).metadata.apana;
+    assert.equal(next, undefined);
+    assert.ok(existsSync(predecessor), "the original predecessor remains readable");
+    const parentLink = relative(dirname(handoffNote), predecessor);
+    assert.ok(parentLink.startsWith("../"));
+    assert.ok(readFileSync(handoffNote, "utf8").includes(`\`${parentLink}\``));
+    assert.equal(existsSync(join(dirname(handoffNote), "parents")), false);
     assert.equal((await allSessions(rt)).filter((s) => s.metadata?.apana?.auto).length, 3);
   });
 

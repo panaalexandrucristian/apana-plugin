@@ -47,6 +47,7 @@ import compact_context as cc
 import opencode_source as oc
 import read_handoff as rh
 import auto_status
+from resume_index import print_index
 DURABLE = os.path.expanduser("~/.claude/handoffs")
 INTRO = """# Handoff: continuarea unei sesiuni
 
@@ -121,12 +122,15 @@ def reading_plan(lines, budget=READ_BUDGET, prefix=8, max_lines=400):
     return chunks
 
 
-def build_intro(cut, sid, ts, src, kept, parents, lines=0, chunks=((1, 1),), skills=False, notices=False, opencode=None, sdks=False, goal="", reload=""):
+def build_intro(cut, sid, ts, src, kept, parents, lines=0, chunks=((1, 1),), skills=False, notices=False, opencode=None, sdks=False, goal="", reload="", linked=False):
     """The introduction with every instruction. It names no absolute path of the handoff itself (only the source transcript, which is durable).
     `goal`: the section about an active /goal (goal_paragraph), "" without one. `reload`: the section about the skills to load again (skills_paragraph), "" without one. `opencode`: None for a Claude Code transcript; for an OpenCode session (blob mode) a pair (has compaction `recent` texts in blobs, has image files in blobs), and `sid` is then the full ses_ id."""
     plan = ", ".join("%d:%d" % c for c in chunks)
     oc_clause = "" if opencode is None else OC_EVENTS + (OC_RECENT if opencode[0] else "") + (OC_IMAGES if opencode[1] else "") + "."
-    return (INTRO if opencode is None else INTRO_OC).format(sid=sid, ts=ts, lines=lines, n=len(chunks), plan=plan, parents=parents, skills=reload, goal=goal, temp=TEMP_NOTE[(bool(kept), bool(cut))],
+    temp = TEMP_NOTE[(bool(kept), bool(cut))]
+    if linked:
+        temp = temp.split(" Căile din el", 1)[0]
+    return (INTRO if opencode is None else INTRO_OC).format(sid=sid, ts=ts, lines=lines, n=len(chunks), plan=plan, parents=parents, skills=reload, goal=goal, temp=temp,
                         what=(WHAT_CUT if cut else WHAT_BLOBS + (" " + SKILL_CLAUSE if skills else "") + (" " + NOTICE_CLAUSE if notices else "") + (" " + SDK_CLAUSE + " " + SDK_ANSWERS if sdks else "") + oc_clause), missing=(OC_MISSING if opencode is not None else MISSING_CUT.format(src=src) if cut else MISSING_BLOBS))
 
 
@@ -309,13 +313,14 @@ def copy_flat(fp, dest):
     return copy_parents([fp], dest)[0][1]
 
 
-def parents_paragraph(copies, base):
+def parents_paragraph(copies, base, *, linked=False):
     """The section about the parent handoffs, with paths RELATIVE to `base` (the folder of the new HANDOFF.md)."""
     if not copies: return ""
     return ("## Handoff părinte\nAceastă sesiune a pornit din alt handoff. Părintele este păstrat întreg în: " + "; ".join(
         ("`%s`" % os.path.relpath(cp, base)) if ok else ("`%s` (nu mai exista când s-a făcut acest handoff)" % os.path.basename(fp)) for fp, cp, ok in copies)
         + " (căi relative la folderul acestui fișier). Din el ai inline doar rezumatul din acest fișier; citește-l (tot în bucăți, cu planul lui de citire) când ai nevoie de detalii. Dacă și el a pornit dintr-un handoff, "
-        "îl găsești lângă el, în același folder; la fel toți strămoșii, unul lângă altul.\n\n")
+        + ("urmează trimiterea din nota lui. Păstrează arhivele referite; la mutare, copiază-le și pe ele cu aceeași structură de directoare." if linked else
+           "îl găsești lângă el, în același folder; la fel toți strămoșii, unul lângă altul.") + "\n\n")
 
 
 GOAL_LIMIT = 4000   # characters of a /goal condition that Claude Code accepts
@@ -476,14 +481,25 @@ def build_opencode(db, session, rest, skills_opt=None, list_sk=False, auto=False
     os.makedirs(folder, exist_ok=True); final = os.path.join(folder, "HANDOFF.md")
     recent = [] if auto else None
     pattern = OPENCODE_HANDOFF_PATH if auto else HANDOFF_PATH
-    copies = preserve_parents(oc.find_parents(R.first_calls, pattern), os.path.join(folder, "parents"), auto_parent, recent)
+    found = oc.find_parents(R.first_calls, pattern)
+    dest = os.path.join(folder, "parents")
+    linked = []
+    if auto_parent:
+        from parent_copy import reference_auto_parent
+        linked = reference_auto_parent(auto_parent, final, dest, recent)
+    if linked:
+        covered = {os.fspath(path) for path in linked}
+        other = [path for path in found if os.path.realpath(path) not in covered]
+        copies = [(auto_parent, auto_parent, True), *copy_parents(other, dest)]
+    else:
+        copies = preserve_parents(found, dest, auto_parent, recent)
     for fp, cp, ok in copies: print("parent handoff:", fp, "->", cp if ok else "MISSING (not copied)")
     if reloads: print("skills to reload: %s | %d characters of skill text (--no-skills leaves them out)" % (", ".join(n for n, _ in reloads), sum(c for _, c in reloads)))
     work = tempfile.mkdtemp(prefix="make_context_")
     try:
         os.makedirs(os.path.join(work, "out", "transcript"))
         open(os.path.join(work, "out", "transcript", "chunk-0000.txt"), "w", encoding="utf-8", newline="").write(R.text)
-        ts = now.strftime("%Y-%m-%d %H:%M"); paragraph = parents_paragraph(copies, folder); flags = (R.n_compaction_recent > 0, R.n_files > 0)
+        ts = now.strftime("%Y-%m-%d %H:%M"); paragraph = parents_paragraph(copies, folder, linked=bool(linked)); flags = (R.n_compaction_recent > 0, R.n_files > 0)
         ro_uuids = frozenset(R.readonly) if ro else frozenset(); forced = dict(R.forced)
         def compact(intro, dest):   # -> (printed check line, passed)
             import io, contextlib
@@ -491,14 +507,14 @@ def build_opencode(db, session, rest, skills_opt=None, list_sk=False, auto=False
             with contextlib.redirect_stdout(buf):
                 ok = cc.cmd_check(os.path.join(work, "out"), dest, cc.DEFAULT_LIMITS, cc.DEFAULT_PREVIEW, ro, intro, "HANDOFF.md", True, frozenset(), frozenset(), ro_uuids, forced, R.original)
             return buf.getvalue().strip(), ok
-        draft = build_intro(False, sid, ts, db, kept, paragraph, opencode=flags, reload=rpar)
+        draft = build_intro(False, sid, ts, db, kept, paragraph, opencode=flags, reload=rpar, linked=bool(linked))
         chunks, lines = ((1, 1),), 0
         for attempt in range(3):   # as for a Claude transcript: the plan changes only numbers inside one line
             scratch = os.path.join(work, "draft%d" % attempt); line, ok = compact(draft, scratch)
             text_lines = rh.text_lines(open(os.path.join(scratch, "HANDOFF.md"), encoding="utf-8", newline="").read())
             new_chunks = tuple(rh.reading_plan(text_lines)); new_lines = len(text_lines)
             if (new_chunks, new_lines) == (chunks, lines): break
-            chunks, lines = new_chunks, new_lines; draft = build_intro(False, sid, ts, db, kept, paragraph, lines, chunks, opencode=flags, reload=rpar)
+            chunks, lines = new_chunks, new_lines; draft = build_intro(False, sid, ts, db, kept, paragraph, lines, chunks, opencode=flags, reload=rpar, linked=bool(linked))
         line, ok = compact(draft, folder)
         print(line)
         if not ok: sys.exit("the check did not pass")
@@ -529,6 +545,9 @@ def build_opencode(db, session, rest, skills_opt=None, list_sk=False, auto=False
         print("location: %s" % ("durable (~/.claude/handoffs or the folder you gave)" if kept else "temporary (/tmp)"))
         print("ready:", final)
         if auto: auto_status.print_status([r.text for r in R.recs], recent, final)
+        if auto:
+            query = sys.stdin.read(48_000) if "--index-query-stdin" in rest else ""
+            print_index(final, query, resume=True, linked=linked, inline=not reloads and "--inline-resume" in rest)
         print("start the new session with:\n  opencode --prompt " + shlex.quote(opencode_prompt(final, chunks[0][1])))
     finally:
         if keep_work: print("work files kept in", work)

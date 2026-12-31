@@ -1,9 +1,9 @@
 // End to end on a small invented transcript: nothing real is read, nothing leaves the machine. Needs python3 and the copy of handoff-verify's modules (scripts/handoff_verify/), both in this repo.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -121,12 +121,28 @@ for (const harness of ["Claude Code", "OpenCode"]) {
       const r = py([
         ...args, out, "--auto-status", ...(parent ? ["--auto-parent", parent] : []),
         ...(pendingReply ? ["--auto-reply-stdin"] : []),
-      ], {}, pendingReply);
+        ...(harness === "OpenCode" ? ["--index-query-stdin", "--inline-resume"] : []),
+      ], {}, pendingReply ?? (harness === "OpenCode" ? "quoted example" : undefined));
       assert.equal(r.status, 0, r.stderr + r.stdout);
       const status = JSON.parse(r.stdout.split("\n").find((line) => line.startsWith("auto status: ")).slice(13));
       assert.equal((status.match(/^Sesiunea −/gm) ?? []).length, Math.min(i, 3));
       outputs.push(status);
-      parent = join(out, "HANDOFF.md");
+       parent = join(out, "HANDOFF.md");
+       if (harness === "OpenCode") {
+         assert.equal(existsSync(join(out, "parents")), false);
+         if (i > 1) {
+           const previous = `../${"a".repeat(64)}-round-${i - 1}/HANDOFF.md`;
+           assert.ok(intro(readFileSync(parent, "utf8")).includes(`\`${previous}\``));
+         }
+         if (i === 4) {
+           const index = JSON.parse(r.stdout.split("\n").find((line) => line.startsWith("resume index: ")).slice(14));
+           assert.match(index.excerpt, /built 4/);
+           assert.doesNotMatch(index.excerpt, /built 1/);
+           assert.ok(Buffer.byteLength(index.excerpt) <= 12_000);
+           const [file, start, end] = index.matches.find(([file]) => file === `../${"a".repeat(64)}-round-1/HANDOFF.md`);
+           assert.match(readFileSync(join(out, file), "utf8").split("\n").slice(start - 1, end).join("\n"), /quoted example/);
+         }
+       }
       if (i === 1) writeFileSync(join(out, ".auto-status.json"), "{broken");
       if (i === 2) {
         assert.match(status, /Făcut: "built 2"/);
@@ -148,12 +164,60 @@ for (const harness of ["Claude Code", "OpenCode"]) {
     }
     assert.match(last, /Ultimul mesaj al asistentului: "Checking the last result."/);
     assert.doesNotMatch(last, /built 1|quoted example/);
-    const archived = join(dirname(parent), "parents", `${"a".repeat(64)}-round-1`, "HANDOFF.md");
-    assert.match(readFileSync(archived, "utf8"), /built 1/);
-    const [ , relativeParent] = intro(readFileSync(parent, "utf8")).match(/`(parents\/[^`]+\/HANDOFF\.md)`/);
-    assert.ok(existsSync(join(dirname(parent), relativeParent)));
+     const archived = harness === "Claude Code"
+       ? join(dirname(parent), "parents", `${"a".repeat(64)}-round-1`, "HANDOFF.md")
+       : join(storage, `${"a".repeat(64)}-round-1`, "HANDOFF.md");
+     assert.match(readFileSync(archived, "utf8"), /built 1/);
+     if (harness === "OpenCode") {
+       const exported = join(chain, "export", "parents");
+       const exportedChain = spawnSync("python3", ["-B", "-c",
+         "import sys; from parent_copy import copy_parents; copy_parents([sys.argv[1]], sys.argv[2])",
+         join(storage, basename(dirname(parent)), "HANDOFF.md"), exported], { cwd: SCRIPTS, encoding: "utf8" });
+       assert.equal(exportedChain.status, 0, exportedChain.stderr);
+       renameSync(storage, join(chain, "offline-storage"));
+       for (let i = 1; i <= 4; i++) {
+         const name = `${"a".repeat(64)}-round-${i}`;
+         const folder = join(exported, name);
+         const note = readFileSync(join(folder, "HANDOFF.md"), "utf8");
+         assert.match(note, new RegExp(`built ${i}`));
+         if (i > 1) {
+           const [, link] = intro(note).match(/`(\.\.\/[^`]+\/HANDOFF\.md)`/);
+           const expected = join(exported, `${"a".repeat(64)}-round-${i - 1}`, "HANDOFF.md");
+           assert.equal(join(folder, link), expected);
+         }
+       }
+       renameSync(join(chain, "offline-storage"), storage);
+       renameSync(join(storage, `${"a".repeat(64)}-round-3`), join(chain, "missing-grandparent"));
+       const sid = "ses_abcdefgh-000000000005";
+       const db = ocDb(join(chain, "after-loss.db"), {
+         [sid]: [["user", { text: "continue the work" }, 5],
+                 ["assistant", { content: [{ type: "text", text: "Done: built 5" }] }, 2]],
+       });
+       const afterLoss = join(chain, "notes", `${"a".repeat(64)}-round-5`);
+       const r = py(["--opencode", db, afterLoss, "--auto-status", "--auto-parent", parent]);
+       assert.equal(r.status, 0, r.stderr);
+       const status = JSON.parse(r.stdout.split("\n").find((line) => line.startsWith("auto status: ")).slice(13));
+       assert.match(status, /Sesiunea −2\n- Făcut: "built 4"/);
+       assert.match(status, /Sesiunea −3\n- Făcut: neconfirmat în transcript/);
+       assert.equal(existsSync(join(afterLoss, "parents")), false);
+     }
   });
 }
+
+it("OpenCode Auto archives its previous kickoff without reusing it as a new request", () => {
+  const sid = "ses_abcdefgh-000000000006";
+  const out = join(root, "auto-excerpt-kickoff");
+  const kickoff = "Reia ultima sarcină din extrasul istoric.\nExtras istoric (JSON): \"old excerpt\"\n" +
+    "Sesiunea precedentă a fost oprită automat la ~200k tokeni de context.";
+  const db = ocDb(`${out}.db`, { [sid]: [
+    ["user", { text: kickoff }, 5],
+    ["assistant", { content: [{ type: "text", text: "Done: still continuing" }] }, 2],
+  ] });
+  const r = py(["--opencode", db, out, "--auto-status", "--inline-resume"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(readFileSync(join(out, "HANDOFF.md"), "utf8"), /old excerpt/);
+  assert.doesNotMatch(r.stdout, /^resume index:/m);
+});
 
 it("automatic status leaves a missing grandparent unconfirmed instead of showing an unrelated note", () => {
   const folder = join(root, "auto-missing-grandparent");

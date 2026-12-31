@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { fakeCtx, tempDir } from "../../opencode/test/support/fake-ctx.mjs";
 import { ceilingOf, contextOf, continuation, createAuto, DEFAULTS, limitsOf, parseHandoff, refusalAfter, setupAuto, settingsOf, unquote, windowOf } from "../server.mjs";
 
@@ -9,7 +11,12 @@ const MODEL = { id: "m", providerID: "p", variant: "default" };
 const BIG = [{ id: "m", providerID: "p", limit: { context: 1_000_000, output: 4000 } }];
 const SMALL = [{ id: "m", providerID: "p", limit: { context: 100_000, output: 4000 } }];
 const NOTE = "Citește /out/HANDOFF.md mai întâi cu unealta read/Read, offset=1, limit=314; apoi urmează instrucțiunile din el.";
-const BUILT = `source inventory verified: 0 attachments\nready: /out/HANDOFF.md\nstart the new session with:\n  opencode --prompt '${NOTE}'\n`;
+const READY = "source inventory verified: 0 attachments\nready: /out/HANDOFF.md\n";
+const COMMAND = `start the new session with:\n  opencode --prompt '${NOTE}'\n`;
+const BUILT = READY + COMMAND;
+const INDEXED = READY + `resume index: ${JSON.stringify({
+  header: 30, required: [["HANDOFF.md", 41, 43]], matches: [["parents/older/HANDOFF.md", 51, 52]],
+})}\n` + COMMAND;
 const LISTED = (...names) => `${names.map((n) => `skill: ${n} | 100 characters`).join("\n")}\nskills loaded: ${names.length} | 100 characters of skill text\n`;
 
 const flush = async () => {
@@ -42,9 +49,9 @@ function setup(t, { models = BIG, sessions = {}, enabled = true, handler, config
     pause,
     log: (message) => logs.push(message),
     waitMs: 40,
-    run: async (args) => {
+    run: async (args, _timeout, input) => {
       runs.push(args);
-      return answer(args, { runs, fake });
+      return answer(args, { runs, fake, input });
     },
   });
   if (auto.markGoalPrompt) void fake.ctx.session.hook("prompt", auto.markGoalPrompt);
@@ -100,6 +107,50 @@ describe("the numbers", () => {
     assert.equal(settingsOf({ skills: "caveman,review-plan", dir: "/notes" }).skills, "caveman,review-plan");
     assert.equal(settingsOf({ dir: "/notes" }).dir, "/notes");
   });
+});
+
+it("uses the current and ancestor ranges in an ordinary rotation", async (t) => {
+  const s = setup(t, { handler: (args) => ({ code: 0, stdout: args.includes("--list-skills") ? LISTED() : INDEXED }) });
+  await s.step(200_000);
+  const [{ text }] = s.fake.calls.prompt;
+  assert.match(text, /HANDOFF\.md": offset=41, limit=3/);
+  assert.match(text, /parents\/older\/HANDOFF\.md": offset=51, limit=2/);
+  assert.match(text, /extinde citirea până la planul integral/);
+  assert.ok(!text.includes(NOTE));
+});
+
+it("reads the complete recent sequence or falls back to the full note", async (t) => {
+  const scripts = fileURLToPath(new URL("../../../skills/compact-handoff/scripts/", import.meta.url));
+  const record = (role, text) => `[00000000-0000-0000-0000-000000000001 ${role}] ${text}\n`;
+  const toolSequence = record("assistant", "[tool_use edit] update store")
+    + record("user", "[tool_result] store updated")
+    + record("assistant", "[tool_use read] verify store")
+    + record("user", "[tool_result] first line");
+  const cases = [
+    { name: "multiline read after edit fits", reply: "Updating store.", read: "read line\n".repeat(16), limit: 22 },
+    { name: "multiline read after edit exceeds the line limit", reply: "Updating store.", read: "read line\n".repeat(100) },
+    { name: "assistant reply exceeds the byte limit", reply: "Updating store.".repeat(500), read: "" },
+  ];
+  for (const { name, reply, read, limit } of cases) {
+    await t.test(name, async (t) => {
+      const note = join(tempDir("apana-auto-index-"), "HANDOFF.md");
+      writeFileSync(note, "# Handoff\n---\n----- transcript (compact) -----\n"
+        + record("user", "Please update the store.") + record("assistant", reply) + toolSequence + read);
+      const index = execFileSync("python3", ["-B", "-c",
+        "import sys; from resume_index import print_index; print_index(sys.argv[1], resume=True)", note],
+      { cwd: scripts, encoding: "utf8" });
+      const s = setup(t, { handler: (args) => ({
+        code: 0, stdout: args.includes("--list-skills") ? LISTED() : READY + index + COMMAND,
+      }) });
+      await s.step(200_000);
+      const [{ text }] = s.fake.calls.prompt;
+      if (limit) {
+        assert.ok(text.includes(`"/out/HANDOFF.md": offset=4, limit=${limit}`), text);
+      } else {
+        assert.ok(text.startsWith(NOTE), text);
+      }
+    });
+  }
 });
 
 describe("what make_context.py prints", () => {
@@ -860,6 +911,7 @@ describe("native goal handoff", () => {
     const seen = { goal: initial, reads: [], commands: [], admitted: new Map(), instructions: new Map() };
     const s = setup(t, {
       pause: hooks.pause,
+      handler: hooks.handler,
       configure(fake) {
         const { ctx } = fake;
         const get = ctx.session.get;
@@ -939,6 +991,21 @@ describe("native goal handoff", () => {
     assert.equal(s.seen.admitted.get(destination).metadata.apanaGoalHandoff, entry.id);
     assert.deepEqual(s.fake.calls.prompt, []);
     assert.equal(s.fake.storage.has(journalKey), false);
+  });
+
+  it("forwards the paused objective and installs the supplied indexed goal instructions", async (t) => {
+    const s = goalSetup(t, active, { handler: (args, { input }) => {
+      if (args.includes("--list-skills")) return { code: 0, stdout: LISTED() };
+      assert.ok(args.includes("--index-query-stdin"));
+      assert.equal(input, objective);
+      return { code: 0, stdout: INDEXED };
+    } });
+    await s.step(200_000);
+    const destination = s.fake.sessions.get(sourceID).metadata.apana.next;
+    const { value } = s.seen.instructions.get(destination);
+    assert.match(value, /parents\/older\/HANDOFF\.md": offset=51, limit=2/);
+    assert.doesNotMatch(value, /dacă nu ai parcurs-o deja integral/);
+    assert.equal(s.seen.commands[0].text, `"${objective}"`);
   });
 
   it("creates no destination if the user wins interruption", async (t) => {
@@ -1211,13 +1278,16 @@ describe("two instances of one directory", () => {
 });
 
 describe("setup", () => {
-  it("registers the tool hook and one subscription, and removes both when it is disposed", async () => {
+  it("registers the Auto hooks and one subscription, and removes them when disposed", async () => {
     const fake = fakeCtx({ models: BIG });
     const auto = await setupAuto(fake.ctx, {}, { stateDir: tempDir("apana-auto-"), dataDir: tempDir("apana-auto-") });
     assert.equal(fake.hooks.get("tool.execute.before").length, 1);
     assert.equal(fake.subscribers.size, 1);
     await auto.dispose();
-    assert.deepEqual(fake.disposed, ["tool.hook:execute.before"]);
+    assert.deepEqual(fake.disposed, [
+      "tool.hook:execute.before", "session.hook:model.request",
+      "session.hook:experimental.ws.send", "session.hook:http.request",
+    ]);
     assert.equal(fake.subscribers.size, 0);
     assert.equal(fake.hooks.get("tool.execute.before").length, 0);
   });
@@ -1229,10 +1299,13 @@ describe("setup", () => {
       assert.equal(fake.subscribers.size, 0);
     }
   });
-  it("takes the tool hook back when the subscription cannot be made", async () => {
+  it("takes all hooks back when the subscription cannot be made", async () => {
     const fake = fakeCtx({ failAt: "event.subscribe" });
     await assert.rejects(setupAuto(fake.ctx, {}, {}), /injected failure at event\.subscribe/);
-    assert.deepEqual(fake.disposed, ["tool.hook:execute.before"]);
+    assert.deepEqual(fake.disposed, [
+      "tool.hook:execute.before", "session.hook:model.request",
+      "session.hook:experimental.ws.send", "session.hook:http.request",
+    ]);
     assert.equal(fake.hooks.get("tool.execute.before").length, 0);
   });
   it("registers and disposes the native prompt hook with the other registrations", async () => {

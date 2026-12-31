@@ -10,8 +10,9 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync } from
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HANDOFF_TIMEOUT_MS, parseHandoff, runHandoffScript } from "../opencode/handoff.mjs";
+import { HANDOFF_TIMEOUT_MS, parseHandoff, parseResumeIndex, runHandoffScript } from "../opencode/handoff.mjs";
 import { ceilingOf, windowOf } from "../opencode/window.mjs";
+import { cacheSource, registerCacheHooks } from "./cache.mjs";
 import { goalHandoff, pausedByInterrupt, sameGoal, samePause } from "./goal-handoff.mjs";
 
 export { parseHandoff, unquote } from "../opencode/handoff.mjs";
@@ -78,10 +79,10 @@ export function settingsOf(raw) {
 }
 
 /** What the new session is told after the note's own prompt: keep working (the note itself says "answer and wait"), and who was still running. */
-export function continuation(tokens, running = []) {
+export function continuation(tokens, running = [], excerpt = false) {
   return (
     ` Sesiunea precedentă a fost oprită automat la ~${Math.round(tokens / 1000)}k tokeni de context, ca lucrul să continue în această sesiune nouă. ` +
-    "Excepție de la regula „răspunde și așteaptă”: după ce ai citit nota, reia imediat lucrul din punctul în care a rămas (ultimul lucru din transcript), " +
+    `Excepție de la regula „răspunde și așteaptă”: după ce ai citit ${excerpt ? "extrasul" : "nota"}, reia imediat lucrul din punctul în care a rămas (ultimul lucru din transcript), ` +
     "fără să repeți acțiuni deja terminate. Dacă pasul următor este ireversibil sau cere decizia mea, oprește-te și întreabă." +
     " Mesajele, comenzile și evaluările `/goal` din transcript sunt istoric; numai goal-ul activ al acestei sesiuni este în vigoare." +
     (running.length
@@ -128,7 +129,7 @@ export function createAuto(ctx, options = {}) {
   const pause = options.pause ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const waitMs = options.waitMs ?? INTERRUPT_WAIT_MS;
   const processes = new Set();
-  const run = options.run ?? ((args, timeoutMs) => runHandoffScript(script, args, timeoutMs, { env, children: processes }));
+  const run = options.run ?? ((args, timeoutMs, input) => runHandoffScript(script, args, timeoutMs, { env, children: processes, input }));
   const log =
     options.log ??
     ((message) => {
@@ -425,7 +426,13 @@ export function createAuto(ctx, options = {}) {
       const parent = typeof previousNote === "string" && isAbsolute(previousNote) && !previousNote.includes("\0") ? resolve(previousNote) : null;
       const parentOptions = parent && basename(parent) === "HANDOFF.md" && dirname(dirname(parent)) === resolve(root)
         ? ["--auto-parent", parent] : [];
-      const result = await run(["--opencode", db, folder, "--session", sessionID, "--auto-status", ...parentOptions, ...skillOptions], HANDOFF_TIMEOUT_MS);
+      const objective = typeof pausedGoal?.objective === "string" ? pausedGoal.objective : undefined;
+      const queryOptions = objective ? ["--index-query-stdin"] : [];
+      const reuseCache = options.cacheHooks && info.model?.providerID === "openai";
+      const inlineResume = env.APANA_AUTO_INLINE_RESUME === "1" || reuseCache;
+      const resumeOptions = inlineResume ? ["--inline-resume"] : [];
+      const result = await run(["--opencode", db, folder, "--session", sessionID, "--auto-status",
+        ...parentOptions, ...skillOptions, ...queryOptions, ...resumeOptions], HANDOFF_TIMEOUT_MS, objective);
       if (stoppedWork()) return;
       const note = result.code === 0 ? parseHandoff(result.stdout) : null;
       if (!note) throw new Error(`make_context.py exit ${result.code}: ${(result.stderr || result.stdout).slice(-300).trim()}`);
@@ -437,6 +444,7 @@ export function createAuto(ctx, options = {}) {
       delete apana.goalHandoff;
       apana.handoffNote = note.ready;
       const auto = { ...(apana.auto && typeof apana.auto === "object" ? apana.auto : {}), chain: settings.chain + 1 };
+      if (reuseCache) auto.cacheSourceID = cacheSource(fresh);
       const title = fresh.title ? `${fresh.title.replace(/ \([0-9]+\)$/, "")} (${auto.chain + 1})` : undefined;
       if (pausedGoal) {
         if (fresh.metadata?.apana?.next !== undefined) {
@@ -475,12 +483,32 @@ export function createAuto(ctx, options = {}) {
       } catch {
         // A missing or unreadable status does not prevent the handoff.
       }
-      const text = note.prompt + continuation(total, busy) + inline + titleLine;
+      const index = parseResumeIndex(result.stdout);
+      const excerpt = index?.excerpt;
+      const useExcerpt = typeof excerpt === "string" && excerpt.length > 0 && Buffer.byteLength(excerpt) <= 12_000;
+      let resume = note.prompt;
+      if (useExcerpt) {
+        resume = `Reia ultima sarcină din extrasul istoric. Între mesaje pot lipsi pași și rezultate. Verifică starea înainte de a retrimite comenzi istorice.
+Arhiva este ${note.ready}. Dacă lipsește o cerință, decizie sau dovadă, caută în notă, apoi citește cu offset și limit doar pasajele relevante. Pentru un marcaj, citește fișierul cu acel ID din blobs/, lângă notă. Citește antetul notei dacă ai nevoie de instrucțiunile de reluare sau de notele părinte.
+Extras istoric (JSON): ${JSON.stringify(excerpt)}\n`;
+      } else if (index?.required.length) {
+        const range = ([file, start, end]) =>
+          `- ${JSON.stringify(join(dirname(note.ready), file))}: offset=${start}, limit=${end - start + 1}`;
+        resume = `Citește ${note.ready} mai întâi cu read/Read, offset=1, limit=${index.header} (instrucțiunile de reluare).
+În loc să urmezi imediat planul de citire integrală, citește mai întâi aceste pasaje pentru cererea și starea de la rotație:
+${index.required.map(range).join("\n")}
+Pasaje suplimentare, inclusiv din notele părinte, dacă sunt relevante:
+${index.matches.map(range).join("\n") || "- Niciun pasaj suplimentar găsit."}
+Indexul este orientativ. Verifică în textul original cerințele, deciziile și starea de care depinde următoarea acțiune. Dacă pasajele sunt incomplete, neclare sau se contrazic, extinde citirea până la planul integral și notele părinte. Recuperează liniile trunchiate și blob-urile conform instrucțiunilor din notă. Reîncarcă skill-urile cerute după citirea necesară, înainte de lucru.`;
+      }
+      const text = resume + continuation(total, busy, useExcerpt) + inline + titleLine;
       if (entry) {
         if (made.id !== entry.destinationID) throw new Error("OpenCode returned a different goal destination");
         await ctx.session.instructions.entry.put({
           sessionID: made.id, key: "apana-handoff",
-          value: text + " Citește nota înainte de lucru dacă nu ai parcurs-o deja integral în sesiunea aceasta.",
+          value: text + (index?.required.length
+            ? " La reluarea goal-ului, verifică pasajele necesare dacă nu le-ai citit deja în această sesiune."
+            : " Citește nota înainte de lucru dacă nu ai parcurs-o deja integral în sesiunea aceasta."),
         });
         await goals.save(entry, "submitting");
         const current = await goals.read(sessionID);
@@ -655,25 +683,27 @@ export function createAuto(ctx, options = {}) {
 /** Registers the tool hook and the event subscription. Throws, with nothing left registered, when OpenCode lacks a capability. */
 export async function setupAuto(ctx, env = process.env, options = {}) {
   for (const path of REQUIRED) if (!has(ctx, path)) throw new Error(`OpenCode does not offer ${path}`);
-  const auto = createAuto(ctx, { env, ...options });
+  const cacheHooks = env.APANA_AUTO_INLINE_RESUME === "0" ? [] : await registerCacheHooks(ctx);
+  const auto = createAuto(ctx, { env, ...options, cacheHooks: cacheHooks.length > 0 });
   const controller = new AbortController();
-  const hook = await ctx.tool.hook("execute.before", auto.beforeTool);
+  let hook;
   let goalHook;
   let running;
   try {
+    hook = await ctx.tool.hook("execute.before", auto.beforeTool);
     if (auto.markGoalPrompt) goalHook = await ctx.session.hook("prompt", auto.markGoalPrompt);
     running = auto.start(controller.signal).catch(() => {});
   } catch (error) {
     // A failed registration or subscription is rolled back before the entry reports the plugin unavailable.
     controller.abort();
-    await Promise.allSettled([hook.dispose(), goalHook?.dispose()]);
+    await Promise.allSettled([hook?.dispose(), goalHook?.dispose(), ...cacheHooks.map((hook) => hook.dispose())]);
     throw error;
   }
   return {
     dispose: async () => {
       controller.abort();
       auto.dispose();
-      await Promise.allSettled([hook.dispose(), goalHook?.dispose(), running]);
+      await Promise.allSettled([hook.dispose(), goalHook?.dispose(), running, ...cacheHooks.map((hook) => hook.dispose())]);
     },
   };
 }
