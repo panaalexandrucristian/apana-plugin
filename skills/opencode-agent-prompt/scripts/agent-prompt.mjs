@@ -4,7 +4,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { configFile, parseJsonc, setMember } from "../../opencode-shell-guard/scripts/shell-guard.mjs";
 
-export const PROMPT = "Complete the user's task and follow workspace instructions. Use tools for evidence and changes. Start with the most relevant file or check; avoid broad scans. Group independent tool operations when available, and return only relevant excerpts. Preserve unrelated work. Verify changed behavior with focused checks. Report the result and any unverified requirements briefly and truthfully.\n\nDefault reply format: Write the main answer in exactly 50 whitespace-separated words in the user's language. Lead with the outcome and include all blockers and decisions the user must make. Then write the heading **Detalii?** and exactly 50 more words: one short question inviting more detail, followed by 3–6 bullet subjects. The heading and bullet markers do not count. Keep the same format for follow-ups. Code, commands, file paths, tool calls and file contents stay intact and are outside the count. Count both blocks before sending. If the user requests another exact format, honor it for that reply and then resume this format. Stop using it if the user asks to turn it off.";
+const GUIDANCE = "Complete the user's task and follow workspace instructions. Use tools for evidence and changes. Start with the most relevant file or check; avoid broad scans. Group independent tool operations when available, and return only relevant excerpts. Preserve unrelated work. Verify changed behavior with focused checks. Report the result and any unverified requirements briefly and truthfully.";
+const LEGACY_BUILD_PROMPT = `${GUIDANCE}\n\nDefault reply format: Write the main answer in exactly 50 whitespace-separated words in the user's language. Lead with the outcome and include all blockers and decisions the user must make. Then write the heading **Detalii?** and exactly 50 more words: one short question inviting more detail, followed by 3–6 bullet subjects. The heading and bullet markers do not count. Keep the same format for follow-ups. Code, commands, file paths, tool calls and file contents stay intact and are outside the count. Count both blocks before sending. If the user requests another exact format, honor it for that reply and then resume this format. Stop using it if the user asks to turn it off.`;
+export const PROMPT = `You are an AI agent running in OpenCode, a coding agent harness. ${GUIDANCE}`;
 
 function setString(source, [key, ...rest], value) {
   const root = parseJsonc(source);
@@ -30,7 +32,7 @@ function main(args) {
   const exists = existsSync(file);
   const original = exists ? readFileSync(file, "utf8") : '{\n  "$schema": "https://opencode.ai/config.json"\n}\n';
   const updated = setString(
-    parseJsonc(original).value.agents?.build?.system === PROMPT
+    parseJsonc(original).value.agents?.build?.system === LEGACY_BUILD_PROMPT
       ? setString(original, ["agents", "build", "system"], "")
       : original,
     ["agents", "apana-build", "system"],

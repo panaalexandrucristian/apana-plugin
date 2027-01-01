@@ -11,6 +11,8 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.69.0` for restoring the opt-in `raspuns-50` skill and removing its format from the managed `apana-build` prompt (see «opencode-setup»).
+
 `0.68.0` for installing the concise OpenCode build prompt with the 50+50 format through setup and retiring the separate `raspuns-50` skill (see «opencode-setup»).
 
 `0.67.0` for shorter OpenCode Auto handoffs, shared parent archives, and installer verification on OpenCode 2.6.7 (see «opencode-auto»).
@@ -1087,7 +1089,9 @@ Scripts 2, 3 and 6 link OpenCode to the copy they run from, so `setup.mjs` run f
 
 *Managed Rust reads (`0.36.0`).* `opencode-setup` adds `opencode-rust-read` after `opencode-claude-mem` and delegates check, preview and install to its script. The setup tests exercise the new step in all three modes with fake sibling scripts.
 
-*Managed build prompt (`0.68.0`).* `opencode-setup` delegates check, preview and install to `opencode-agent-prompt` before the Rust read step. The installer sets `agents.apana-build.system`, clears only the earlier exact Apana override on `build`, preserves unrelated JSONC text and backs up an existing config before changing it. Council executors still select `build`; normal users select `apana-build` explicitly to use the concise prompt. That prompt includes the 50+50 format, so the separate `raspuns-50` skill is removed. The prompt including the reply format has no live token-savings measurement.
+*Managed build prompt (`0.68.0`).* `opencode-setup` delegates check, preview and install to `opencode-agent-prompt` before the Rust read step. The installer sets `agents.apana-build.system`, clears only the earlier exact Apana override on `build`, preserves unrelated JSONC text and backs up an existing config before changing it. Council executors still select `build`; normal users select `apana-build` explicitly to use the concise prompt. That prompt included the 50+50 format in this release.
+
+*Opt-in reply format (`0.69.0`).* The managed prompt opens by identifying the OpenCode coding harness and no longer sets a reply length. The previous text is recognized only to clear an exact legacy override on `build`. The original `raspuns-50` skill is available again by explicit request.
 
 ## opencode-rust-read
 

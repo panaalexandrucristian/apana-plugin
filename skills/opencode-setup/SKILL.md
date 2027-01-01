@@ -67,7 +67,7 @@ A script's check is `failed` when it cannot be run, ends by a signal or a status
 - **Skill 5** warns, and exits 1, when OpenCode's config does not list its links folder in `"skills"`. The script never edits the config, and neither does this skill; the warning is shown and the run stops until the user adds the entry.
 - **Skill 7** can run claude-mem's own installer (npx, minutes); its update gets 20 minutes instead of the default 2. Run the update with a shell timeout of at least 1800000 ms, or the shell tool moves it to the background after its own default. It stops before writing when Claude Code is not on PATH or not logged in (`claude auth login`).
 - **Skill 6** recreates its `enabled` file if the user deleted it to stop handoffs; that shows as `needs update`.
-- **Skill 8** installs the concise prompt with 50+50 rules on the optional `apana-build` agent. It backs up the config and clears the previous managed override on `build`, leaving the council executor on the native prompt.
+- **Skill 8** installs the concise prompt on the optional `apana-build` agent. It backs up the config and clears the previous managed override on `build`, leaving the council executor on the native prompt. Use `/apana:raspuns-50` separately for 50+50 replies.
 - **Skill 9** builds a managed OpenCode launcher on supported macOS ARM64 npm installations. Setup leaves the shared service running as-is. Follow the launcher's activation instructions after active sessions finish.
 - Script paths with spaces work; the scripts run in the caller's working directory and environment.
 

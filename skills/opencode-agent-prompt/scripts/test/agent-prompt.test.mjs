@@ -27,7 +27,8 @@ test("check and preview do not write; install creates a config and is idempotent
   assert.equal(go().status, 0);
   assert.equal(go("--check").status, 0);
   const data = JSON.parse(readFileSync(join(dir, "opencode.jsonc"), "utf8"));
-  assert.match(data.agents["apana-build"].system, /exactly 50 .*?\*\*Detalii\?\*\* and exactly 50/s);
+  assert.match(data.agents["apana-build"].system, /^You are an AI agent running in OpenCode, a coding agent harness\. Complete the user's task/);
+  assert.doesNotMatch(data.agents["apana-build"].system, /Default reply format|Detalii\?/);
   assert.equal(data.agents.build, undefined);
   assert.equal(go().status, 0);
   assert.deepEqual(readdirSync(dir), ["opencode.jsonc"]);
@@ -55,7 +56,8 @@ test("migrates only the exact old managed prompt off the council executor", (t) 
   assert.equal(go().status, 0);
   const file = join(dir, "opencode.jsonc");
   const { system } = JSON.parse(readFileSync(file, "utf8")).agents["apana-build"];
-  writeFileSync(file, JSON.stringify({ agents: { build: { system, model: "openai/example" } } }));
+  const legacy = system.slice(system.indexOf("Complete the user's task")) + "\n\nDefault reply format: Write the main answer in exactly 50 whitespace-separated words in the user's language. Lead with the outcome and include all blockers and decisions the user must make. Then write the heading **Detalii?** and exactly 50 more words: one short question inviting more detail, followed by 3–6 bullet subjects. The heading and bullet markers do not count. Keep the same format for follow-ups. Code, commands, file paths, tool calls and file contents stay intact and are outside the count. Count both blocks before sending. If the user requests another exact format, honor it for that reply and then resume this format. Stop using it if the user asks to turn it off.";
+  writeFileSync(file, JSON.stringify({ agents: { build: { system: legacy, model: "openai/example" }, "apana-build": { system: legacy } } }));
   assert.equal(go("--check").status, 1);
   assert.equal(go().status, 0);
   const data = JSON.parse(readFileSync(file, "utf8"));

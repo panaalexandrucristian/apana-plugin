@@ -51,6 +51,6 @@ describe("explica-clar skill", () => {
 
   it("pins the version in plugin.json", () => {
     const plugin = JSON.parse(readFileSync(join(ROOT, ".claude-plugin", "plugin.json"), "utf8"));
-    assert.equal(plugin.version, "0.68.0");
+    assert.equal(plugin.version, "0.69.0");
   });
 });
