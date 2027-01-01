@@ -11,6 +11,8 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.68.0` for installing the concise OpenCode build prompt with the 50+50 format through setup and retiring the separate `raspuns-50` skill (see «opencode-setup»).
+
 `0.67.0` for shorter OpenCode Auto handoffs, shared parent archives, and installer verification on OpenCode 2.6.7 (see «opencode-auto»).
 
 `0.66.0` for cross-project `opencode-claude-mem` hygiene and OpenCode/MCP noise filtering (see «opencode-claude-mem»).
@@ -1084,6 +1086,8 @@ Scripts 2, 3 and 6 link OpenCode to the copy they run from, so `setup.mjs` run f
 *The update starts with the plugin (`0.35.0`).* The owner asked (2026-12-09) that `opencode-setup` update the plugin before the steps, which SKILL.md had left to the agent. With no argument, `setup.mjs` runs `claude plugin marketplace update apana-private` and `claude plugin update apana@apana-private` (5 minutes each), then reads `installed_plugins.json` (user scope of `apana@apana-private`). Steps run from the copy it names, through `node <installPath>/skills/opencode-setup/scripts/setup.mjs` with `APANA_SETUP_PLUGIN_UPDATED=1` so that it does not update again, because the scripts beside the running copy are the old version's. A failed `claude` call stops the run before any step. `--check` and `--dry-run` stay read-only and do not update. Tests: 5 new ones with a fake `claude` first on PATH (the update tests and the real-installer tests now use it too, so none reaches the real plugin); all 5 fail on the 0.34.4 script, the other 22 pass on both (measured, n=1).
 
 *Managed Rust reads (`0.36.0`).* `opencode-setup` adds `opencode-rust-read` after `opencode-claude-mem` and delegates check, preview and install to its script. The setup tests exercise the new step in all three modes with fake sibling scripts.
+
+*Managed build prompt (`0.68.0`).* `opencode-setup` delegates check, preview and install to `opencode-agent-prompt` before the Rust read step. The installer sets `agents.apana-build.system`, clears only the earlier exact Apana override on `build`, preserves unrelated JSONC text and backs up an existing config before changing it. Council executors still select `build`; normal users select `apana-build` explicitly to use the concise prompt. That prompt includes the 50+50 format, so the separate `raspuns-50` skill is removed. The prompt including the reply format has no live token-savings measurement.
 
 ## opencode-rust-read
 

@@ -10,8 +10,8 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** Skills that run in OpenCode. A new directory under skills/ must be added here or to CLAUDE_ONLY_SKILLS (a test enforces it). */
 export const OPENCODE_SKILLS = Object.freeze([
   "android-emulator-tuning", "android-navigate", "android-ui-step", "certain-decisions", "challenge-task", "class-graph", "compact-handoff", "compact-session",
-  "explica-clar", "install-opencode-auto", "install-opencode-plugin", "logic-test-debug", "make-plan", "make-plan2", "opencode-claude-mem", "opencode-claude-rules", "opencode-plugin-skills-sync", "opencode-rust-read", "opencode-setup", "opencode-shell-guard", "opencode-tool-mask",
-  "openrouter-connector", "pr-convention-check", "raspuns-50", "review-diff", "review-diff2", "review-plan", "uninstall-opencode-auto", "variant-check", "write-blood-apps", "write-evals",
+  "explica-clar", "install-opencode-auto", "install-opencode-plugin", "logic-test-debug", "make-plan", "make-plan2", "opencode-agent-prompt", "opencode-claude-mem", "opencode-claude-rules", "opencode-plugin-skills-sync", "opencode-rust-read", "opencode-setup", "opencode-shell-guard", "opencode-tool-mask",
+  "openrouter-connector", "pr-convention-check", "review-diff", "review-diff2", "review-plan", "uninstall-opencode-auto", "variant-check", "write-blood-apps", "write-evals",
 ]);
 
 /** Skills that manage Claude Code itself (launchers, wrappers, its transcripts and sessions). They are never registered here. */

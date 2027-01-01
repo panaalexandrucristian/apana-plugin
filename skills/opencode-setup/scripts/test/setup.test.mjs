@@ -14,7 +14,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SETUP = join(HERE, "..", "setup.mjs");
 const SKILL_DIR = join(HERE, "..", "..");
 const NAMES = STEPS.map((step) => step.name);
-const [PLUGIN, SHELL, MASK, RULES, SYNC, AUTO, MEM, RUST] = NAMES;
+const [PLUGIN, SHELL, MASK, RULES, SYNC, AUTO, MEM, PROMPT, RUST] = NAMES;
 
 const FAKE_NODE = `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -140,16 +140,16 @@ function tree(overrides = {}, claude = {}) {
 const summary = (out) => out.split("\n").filter((line) => /^(ok|needs update|failed|not run)\s/.test(line));
 
 describe("check", () => {
-  it("visits the eight skills in order with the right arguments and exits 0 when all are ok", () => {
+  it("visits all nine skills in order with the right arguments and exits 0 when all are ok", () => {
     const { go, cwd } = tree();
     const r = go("--check");
     assert.equal(r.code, 0, r.out + r.err);
-    assert.deepEqual(r.calls, [`${PLUGIN} --check`, `${SHELL} --check`, `${MASK} --check`, `${RULES} --check`, `${SYNC} --check`, `${AUTO} --dry-run`, `${MEM} --check`, `${RUST} --check`]);
+    assert.deepEqual(r.calls, [`${PLUGIN} --check`, `${SHELL} --check`, `${MASK} --check`, `${RULES} --check`, `${SYNC} --check`, `${AUTO} --dry-run`, `${MEM} --check`, `${PROMPT} --check`, `${RUST} --check`]);
     assert.deepEqual(summary(r.out).map((line) => line.split(/\s+/)), NAMES.map((name) => ["ok", name]));
     assert.ok(r.cwds.every((c) => c === cwd), "children run in the caller's cwd");
   });
 
-  it("visits all eight when some are not ok and exits 1", () => {
+  it("visits all nine when some are not ok and exits 1", () => {
     const { go } = tree({
       [PLUGIN]: { check: { s: 1, o: "Apana is not active in this directory.\n" } },
       [SHELL]: { check: { s: 1, o: "fail invalid JSONC in opencode.jsonc\n" } },
@@ -161,7 +161,7 @@ describe("check", () => {
     assert.equal(r.code, 1);
     assert.equal(r.calls.length, NAMES.length);
     assert.deepEqual(summary(r.out).map((line) => line.replace(/\s+/g, " ")), [
-      `needs update ${PLUGIN}`, `failed ${SHELL}`, `failed ${MASK}`, `ok ${RULES}`, `needs update ${SYNC}`, `needs update ${AUTO}`, `ok ${MEM}`, `ok ${RUST}`,
+      `needs update ${PLUGIN}`, `failed ${SHELL}`, `failed ${MASK}`, `ok ${RULES}`, `needs update ${SYNC}`, `needs update ${AUTO}`, `ok ${MEM}`, `ok ${PROMPT}`, `ok ${RUST}`,
     ]);
     assert.match(r.out, /Apana is not active/);
     assert.match(r.out, /fail invalid JSONC/);
@@ -230,6 +230,16 @@ describe("update", () => {
     assert.deepEqual(update.calls.slice(-3), [`${RUST} --check`, RUST, `${RUST} --check`]);
   });
 
+  it("previews and applies the build prompt step before Rust read", () => {
+    const fixture = tree({ [PROMPT]: { check: DRIFT, checkAfter: OK } });
+    const preview = fixture.go("--dry-run");
+    assert.equal(preview.code, 0, preview.out);
+    assert.deepEqual(preview.calls.slice(-3), [`${PROMPT} --check`, `${PROMPT} --dry-run`, `${RUST} --check`]);
+    const update = fixture.go();
+    assert.equal(update.code, 0, update.out);
+    assert.deepEqual(update.calls.slice(-4), [`${PROMPT} --check`, PROMPT, `${PROMPT} --check`, `${RUST} --check`]);
+  });
+
   it("runs the writer only for skills that need it, in order, then checks again and reports before and after", () => {
     const { go } = tree({
       [PLUGIN]: { check: { s: 1, o: "Apana is not active in this directory.\n" } },
@@ -245,7 +255,7 @@ describe("update", () => {
       `${SYNC} --check`, `${SYNC}`, `${SYNC} --check`,
       `${AUTO} --dry-run`, `${AUTO}`, `${AUTO} --dry-run`,
       `${MEM} --check`, `${MEM}`, `${MEM} --check`,
-      `${RUST} --check`,
+      `${PROMPT} --check`, `${RUST} --check`,
     ]);
     assert.match(r.out, new RegExp(`${PLUGIN}: before=needs update, after=ok`));
     assert.match(r.out, new RegExp(`${AUTO}: before=needs update, after=ok`));
@@ -365,7 +375,7 @@ describe("dry run", () => {
     assert.deepEqual(r.calls, [
       `${PLUGIN} --check`, `${PLUGIN} --migrate --dry-run`, `${SHELL} --check`, `${MASK} --check`, `${RULES} --check`,
       `${SYNC} --check`, `${SYNC} --dry-run`, `${AUTO} --dry-run`, `${MEM} --check`, `${MEM} --dry-run`,
-      `${RUST} --check`,
+      `${PROMPT} --check`, `${RUST} --check`,
     ]);
     assert.ok(!existsSync(join(fake, `${PLUGIN}.fixed`)) && !existsSync(join(fake, `${SYNC}.fixed`)) && !existsSync(join(fake, `${AUTO}.fixed`)));
     assert.match(r.out, /Would link \/x/);
@@ -485,8 +495,8 @@ describe("install-opencode-auto through its real installer", () => {
 });
 
 describe("the skill itself", () => {
-  it("finds the eight real scripts next to it, in the order the plan fixes", () => {
-    assert.deepEqual(NAMES, ["install-opencode-plugin", "opencode-shell-guard", "opencode-tool-mask", "opencode-claude-rules", "opencode-plugin-skills-sync", "install-opencode-auto", "opencode-claude-mem", "opencode-rust-read"]);
+  it("finds the nine real scripts next to it, in setup order", () => {
+    assert.deepEqual(NAMES, ["install-opencode-plugin", "opencode-shell-guard", "opencode-tool-mask", "opencode-claude-rules", "opencode-plugin-skills-sync", "install-opencode-auto", "opencode-claude-mem", "opencode-agent-prompt", "opencode-rust-read"]);
     for (const step of STEPS) assert.ok(existsSync(join(SKILL_DIR, "..", step.name, "scripts", step.file)), step.name);
   });
 
