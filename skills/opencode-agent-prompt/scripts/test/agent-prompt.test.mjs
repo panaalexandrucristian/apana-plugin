@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { makeDefaultOnce } from "../agent-prompt.mjs";
 import { parseJsonc } from "../../../opencode-shell-guard/scripts/shell-guard.mjs";
 
 const script = fileURLToPath(new URL("../agent-prompt.mjs", import.meta.url));
@@ -78,4 +79,51 @@ test("rejects malformed or duplicate config without writing", (t) => {
     assert.equal(readFileSync(file, "utf8"), content);
     assert.deepEqual(readdirSync(dir), ["opencode.json"]);
   }
+});
+
+const defaultEnv = (dir) => ({ HOME: join(dir, ".."), XDG_CONFIG_HOME: join(dir, ".."), XDG_STATE_HOME: join(dir, "..", "state") });
+
+test("the first start makes apana-build the default, once", (t) => {
+  const { dir } = fixture(t);
+  mkdirSync(dir);
+  const file = join(dir, "opencode.jsonc");
+  const original = '{\n  // keep this\n  "model": "m"\n}\n';
+  writeFileSync(file, original);
+  assert.match(makeDefaultOnce(defaultEnv(dir)), /apana-build is now the default agent/);
+  const value = parseJsonc(readFileSync(file, "utf8")).value;
+  assert.equal(value.default_agent, "apana-build");
+  assert.match(value.agents["apana-build"].system, /^You are an AI agent/);
+  assert.ok(readFileSync(file, "utf8").includes("// keep this"));
+  assert.equal(readFileSync(join(dir, readdirSync(dir).find((name) => name.includes(".bak-"))), "utf8"), original);
+  // The user's later choice stays.
+  writeFileSync(file, '{ "default_agent": "plan" }\n');
+  assert.equal(makeDefaultOnce(defaultEnv(dir)), null);
+  assert.equal(readFileSync(file, "utf8"), '{ "default_agent": "plan" }\n');
+});
+
+test("a default already named in either config file stays", (t) => {
+  for (const name of ["opencode.jsonc", "opencode.json"]) {
+    const { dir } = fixture(t);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "opencode.jsonc"), "{}\n");
+    writeFileSync(join(dir, name), '{ "default_agent": "plan" }\n');
+    const before = readdirSync(dir).map((entry) => readFileSync(join(dir, entry), "utf8"));
+    assert.equal(makeDefaultOnce(defaultEnv(dir)), null);
+    assert.deepEqual(readdirSync(dir).map((entry) => readFileSync(join(dir, entry), "utf8")), before);
+  }
+});
+
+test("an invalid config is left alone and tried again at the next start", (t) => {
+  const { dir } = fixture(t);
+  mkdirSync(dir);
+  const file = join(dir, "opencode.jsonc");
+  writeFileSync(file, "{ nope");
+  assert.throws(() => makeDefaultOnce(defaultEnv(dir)));
+  assert.equal(readFileSync(file, "utf8"), "{ nope");
+  writeFileSync(file, "{}\n");
+  assert.match(makeDefaultOnce(defaultEnv(dir)), /default agent/);
+});
+
+test("the terminal entry calls it", () => {
+  assert.match(readFileSync(new URL("../../../../opencode-tui.js", import.meta.url), "utf8"), /makeDefaultOnce\(process\.env\)/);
 });

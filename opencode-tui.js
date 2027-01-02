@@ -14,6 +14,12 @@ export default {
       console.warn("[apana] the automatic handoff is unavailable in this terminal");
     }
     try {
+      const { makeDefaultOnce } = await import("./skills/opencode-agent-prompt/scripts/agent-prompt.mjs");
+      makeDefaultOnce(process.env);
+    } catch {
+      console.warn("[apana] apana-build was not made the default agent");
+    }
+    try {
       const { setupAdvisorTui } = await import("./private/opencode/advisor-tui.mjs");
       setupAdvisorTui(context);
     } catch {

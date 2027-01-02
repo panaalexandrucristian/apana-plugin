@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { configFile, parseJsonc, setMember } from "../../opencode-shell-guard/scripts/shell-guard.mjs";
 
 const GUIDANCE = "Complete the user's task and follow workspace instructions. Use tools for evidence and changes. Start with the most relevant file or check; avoid broad scans. Group independent tool operations when available, and return only relevant excerpts. Preserve unrelated work. Verify changed behavior with focused checks. Report the result and any unverified requirements briefly and truthfully.";
@@ -22,15 +23,60 @@ function setString(source, [key, ...rest], value) {
   return source.slice(0, member.valueStart) + setString(nested, rest, value) + source.slice(member.valueEnd);
 }
 
+const configDir = (env) => join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config"), "opencode");
+const EMPTY = '{\n  "$schema": "https://opencode.ai/config.json"\n}\n';
+
+/** Replaces the config by rename, through a symlink, keeping its mode. Returns the backup it made, or null for a new file. */
+function save(file, exists, text) {
+  mkdirSync(dirname(file), { recursive: true });
+  const target = exists ? realpathSync(file) : file;
+  const suffix = `${Date.now()}-${process.pid}`;
+  const backup = exists ? `${file}.bak-agent-prompt-${suffix}` : null;
+  if (backup) copyFileSync(target, backup);
+  const temporary = `${target}.tmp-agent-prompt-${suffix}`;
+  try {
+    writeFileSync(temporary, text, { mode: exists ? statSync(target).mode & 0o777 : 0o600, flag: "wx" });
+    renameSync(temporary, target);
+  } finally {
+    if (existsSync(temporary)) unlinkSync(temporary);
+  }
+  return backup;
+}
+
+/** Makes `apana-build` OpenCode's default agent, once per computer: a default the user names, before or after, stays.
+ * Returns what it wrote, or null when it wrote nothing. */
+export function makeDefaultOnce(env) {
+  const marker = join(env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local", "state"), "opencode", "apana", "default-agent-set");
+  if (existsSync(marker)) return null;
+  const dir = configDir(env);
+  const file = configFile(dir);
+  const exists = existsSync(file);
+  const original = exists ? readFileSync(file, "utf8") : EMPTY;
+  const named = ["opencode.jsonc", "opencode.json"].some((name) => existsSync(join(dir, name))
+    && parseJsonc(readFileSync(join(dir, name), "utf8")).value.default_agent !== undefined);
+  let message = null;
+  if (!named) {
+    // The agent must exist, so its prompt goes in too; a prompt already there is the user's.
+    const agent = parseJsonc(original).value.agents?.["apana-build"]?.system === undefined
+      ? setString(original, ["agents", "apana-build", "system"], PROMPT)
+      : original;
+    const backup = save(file, exists, setString(agent, ["default_agent"], "apana-build"));
+    message = `apana-build is now the default agent in ${file}${backup ? ` (backup: ${backup})` : ""}`;
+  }
+  mkdirSync(dirname(marker), { recursive: true });
+  writeFileSync(marker, "");
+  return message;
+}
+
 function main(args) {
   if (args.length > 1 || (args.length && !["--check", "--dry-run"].includes(args[0]))) {
     console.log("fail usage: agent-prompt.mjs [--check | --dry-run]");
     return 2;
   }
-  const dir = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode");
+  const dir = configDir(process.env);
   const file = configFile(dir);
   const exists = existsSync(file);
-  const original = exists ? readFileSync(file, "utf8") : '{\n  "$schema": "https://opencode.ai/config.json"\n}\n';
+  const original = exists ? readFileSync(file, "utf8") : EMPTY;
   const updated = setString(
     parseJsonc(original).value.agents?.build?.system === LEGACY_BUILD_PROMPT
       ? setString(original, ["agents", "build", "system"], "")
@@ -50,28 +96,26 @@ function main(args) {
     console.log(`info ${file}: would set agents.apana-build.system and clear the previous managed build override if present`);
     return 0;
   }
-  mkdirSync(dir, { recursive: true });
-  const target = exists ? realpathSync(file) : file;
-  const suffix = `${Date.now()}-${process.pid}`;
-  if (exists) {
-    const backup = `${file}.bak-agent-prompt-${suffix}`;
-    copyFileSync(target, backup);
-    console.log(`info backup: ${backup}`);
-  }
-  const temporary = `${target}.tmp-agent-prompt-${suffix}`;
-  try {
-    writeFileSync(temporary, updated, { mode: exists ? statSync(target).mode & 0o777 : 0o600, flag: "wx" });
-    renameSync(temporary, target);
-  } finally {
-    if (existsSync(temporary)) unlinkSync(temporary);
-  }
+  const backup = save(file, exists, updated);
+  if (backup) console.log(`info backup: ${backup}`);
   console.log(`ok ${file}: set agents.apana-build.system`);
   return 0;
 }
 
-try {
-  process.exitCode = main(process.argv.slice(2));
-} catch (error) {
-  console.log(`fail ${error.message}`);
-  process.exitCode = 1;
+// OpenCode imports this file for makeDefaultOnce. Inside OpenCode's terminal argv[1] is a virtual path that exists but has no real path, so an error means "imported".
+const isScript = () => {
+  try {
+    return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+};
+
+if (isScript()) {
+  try {
+    process.exitCode = main(process.argv.slice(2));
+  } catch (error) {
+    console.log(`fail ${error.message}`);
+    process.exitCode = 1;
+  }
 }

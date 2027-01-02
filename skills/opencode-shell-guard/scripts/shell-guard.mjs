@@ -445,7 +445,16 @@ export function run(argv, { env = process.env, platform = process.platform, home
   return finish(lines.some((line) => line.startsWith("fail ")) ? 1 : 0);
 }
 
-if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Inside OpenCode's terminal argv[1] is a virtual path that exists but has no real path, so an error means "imported".
+const isScript = () => {
+  try {
+    return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+};
+
+if (isScript()) {
   const { code, output } = run(process.argv.slice(2));
   process.stdout.write(output);
   process.exitCode = code;

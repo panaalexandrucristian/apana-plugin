@@ -19,7 +19,6 @@ export const STEPS = Object.freeze([
   { name: "opencode-tool-mask", file: "tool-mask.mjs", check: ["--check"], update: [], preview: ["--dry-run"] },
   { name: "opencode-claude-rules", file: "claude-rules.mjs", check: ["--check"], update: [], preview: ["--dry-run"] },
   { name: "opencode-plugin-skills-sync", file: "install.py", check: ["--check"], update: [], preview: ["--dry-run"], warnOnlyPreview: true },
-  { name: "opencode-claude-mem", file: "claude-mem.mjs", check: ["--check"], update: [], preview: ["--dry-run"], timeoutMs: 20 * 60_000 },
   { name: "opencode-agent-prompt", file: "agent-prompt.mjs", check: ["--check"], update: [], preview: ["--dry-run"] },
   { name: "opencode-rust-read", file: "install.mjs", check: ["--check"], update: [], preview: ["--dry-run"], timeoutMs: 30 * 60_000 },
 ]);

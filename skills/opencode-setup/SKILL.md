@@ -5,9 +5,9 @@ description: "Checks and updates Apana's OpenCode setup in one command, includin
 
 # opencode-setup
 
-One wrapper, `scripts/setup.mjs`, over eight scripts. It finds them next to this skill (`skills/<name>/scripts/`), so it works from a checkout, the marketplace clone and the plugin cache. It copies none of their logic, adds no backups and has no uninstall mode (use the skill of each piece for that).
+One wrapper, `scripts/setup.mjs`, over seven scripts. It finds them next to this skill (`skills/<name>/scripts/`), so it works from a checkout, the marketplace clone and the plugin cache. It copies none of their logic, adds no backups and has no uninstall mode (use the skill of each piece for that).
 
-**An update starts with the plugin.** With no argument, the script first runs `claude plugin marketplace update apana-private && claude plugin update apana@apana-private` in the caller's directory. Then it reads Claude Code's install record (`installed_plugins.json` under `$CLAUDE_CONFIG_DIR` or `~/.claude`). If the update installed a copy other than the one running, the script runs that copy's `setup.mjs` for the eight steps and prints its output and exit code; `APANA_SETUP_PLUGIN_UPDATED=1` keeps that copy from updating the plugin again. A failed plugin update, including `claude` missing from PATH, stops the run before any step. `--check` and `--dry-run` do not update the plugin, so they judge the setup against the plugin already installed.
+**An update starts with the plugin.** With no argument, the script first runs `claude plugin marketplace update apana-private && claude plugin update apana@apana-private` in the caller's directory. Then it reads Claude Code's install record (`installed_plugins.json` under `$CLAUDE_CONFIG_DIR` or `~/.claude`). If the update installed a copy other than the one running, the script runs that copy's `setup.mjs` for the seven steps and prints its output and exit code; `APANA_SETUP_PLUGIN_UPDATED=1` keeps that copy from updating the plugin again. A failed plugin update, including `claude` missing from PATH, stops the run before any step. `--check` and `--dry-run` do not update the plugin, so they judge the setup against the plugin already installed.
 
 **Where it runs from decides where the links point.** Scripts 2 and 3 link OpenCode to the copy of the repository they run from (a plugin cache copy links to the marketplace clone instead). Run from a checkout or a worktree, `--check` reports their links as `needs update` and an update would move them into that checkout, which breaks when it is removed. An update from a checkout hands over to the installed copy, so its links point there; it runs the steps from the checkout only when Claude Code records no install of apana. Still, apply an update to the real config from the installed skill (`${CLAUDE_SKILL_DIR}` of the plugin), and from a checkout use `--check` and `--dry-run` only.
 
@@ -18,9 +18,8 @@ One wrapper, `scripts/setup.mjs`, over eight scripts. It finds them next to this
 | 3 | `opencode-tool-mask` | `tool-mask.mjs --check` | `tool-mask.mjs` | `tool-mask.mjs --dry-run` |
 | 4 | `opencode-claude-rules` | `claude-rules.mjs --check` | `claude-rules.mjs` | `claude-rules.mjs --dry-run` |
 | 5 | `opencode-plugin-skills-sync` | `install.py --check` | `install.py` | `install.py --dry-run` |
-| 6 | `opencode-claude-mem` | `claude-mem.mjs --check` | `claude-mem.mjs` | `claude-mem.mjs --dry-run` |
-| 7 | `opencode-agent-prompt` | `agent-prompt.mjs --check` | `agent-prompt.mjs` | `agent-prompt.mjs --dry-run` |
-| 8 | `opencode-rust-read` | `install.mjs --check` | `install.mjs` | `install.mjs --dry-run` |
+| 6 | `opencode-agent-prompt` | `agent-prompt.mjs --check` | `agent-prompt.mjs` | `agent-prompt.mjs --dry-run` |
+| 7 | `opencode-rust-read` | `install.mjs --check` | `install.mjs` | `install.mjs --dry-run` |
 
 The Rust read check reports stock compatibility and managed files on disk. For isolated proof of native dispatch and TypeScript fallback, run the Rust read skill's `install.mjs --verify` separately. Neither check confirms the active backend of the shared service.
 
@@ -51,7 +50,7 @@ A script's check is `failed` when it cannot be run, ends by a signal or a status
    node "${CLAUDE_SKILL_DIR}/scripts/setup.mjs" --dry-run
    ```
 
-3. Update. Run this only when the user explicitly asked to apply the update (a request to check or preview is not one), and only from the installed skill, never from a checkout or a worktree (see the top of this file). It updates the apana plugin first. Allow time for the upstream build in step 8 as well as the other installers:
+3. Update. Run this only when the user explicitly asked to apply the update (a request to check or preview is not one), and only from the installed skill, never from a checkout or a worktree (see the top of this file). It updates the apana plugin first. Allow time for the upstream build in step 7 as well as the other installers:
 
    ```bash
    node "${CLAUDE_SKILL_DIR}/scripts/setup.mjs"
@@ -64,9 +63,8 @@ A script's check is `failed` when it cannot be run, ends by a signal or a status
 - **Backups.** Each underlying script makes its own backups or safe writes where it makes any; this skill adds none. The plugin installer replaces a config file by rename and the sync installer overwrites files that differ.
 - **Skill 1** needs the OpenCode service to be running and healthy for `--check` to say `ok`. Right after `--migrate` the check can still fail until OpenCode loads the plugin; the script's own advice (reload, or `opencode service restart` after finishing active sessions) is shown. The update then stops there.
 - **Skill 5** warns, and exits 1, when OpenCode's config does not list its links folder in `"skills"`. The script never edits the config, and neither does this skill; the warning is shown and the run stops until the user adds the entry.
-- **Skill 6** can run claude-mem's own installer (npx, minutes); its update gets 20 minutes instead of the default 2. Run the update with a shell timeout of at least 1800000 ms, or the shell tool moves it to the background after its own default. It stops before writing when Claude Code is not on PATH or not logged in (`claude auth login`).
-- **Skill 7** installs the concise prompt on the optional `apana-build` agent. It backs up the config and clears the previous managed override on `build`, leaving the council executor on the native prompt. Use `/apana:raspuns-50` separately for 50+50 replies.
-- **Skill 8** builds a managed OpenCode launcher on supported macOS ARM64 npm installations. Setup leaves the shared service running as-is. Follow the launcher's activation instructions after active sessions finish.
+- **Skill 6** installs the concise prompt on the optional `apana-build` agent. It backs up the config and clears the previous managed override on `build`, leaving the council executor on the native prompt. Use `/apana:raspuns-50` separately for 50+50 replies.
+- **Skill 7** builds a managed OpenCode launcher on supported macOS ARM64 npm installations. Setup leaves the shared service running as-is. Follow the launcher's activation instructions after active sessions finish.
 - Script paths with spaces work; the scripts run in the caller's working directory and environment.
 
 ## Tests
