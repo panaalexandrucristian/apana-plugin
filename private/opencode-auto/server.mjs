@@ -1,10 +1,13 @@
-// opencode-auto, server part (OpenCode 2.4.x): hands a marked session off to a new one before its context fills up.
-// The TUI part (tui.mjs) marks the sessions of a TUI that was started by `opencode-auto` (metadata apana.auto, which carries the settings)
+// Automatic handoff, server part (OpenCode 2.4.x): hands a marked session off to a new one before its context fills up.
+// The TUI part (tui.mjs) marks the sessions of a TUI (unless APANA_OPENCODE_AUTO=0; metadata apana.auto, which carries the settings)
 // and follows `apana.next` to the new session; this part never sees the TUI's environment, so the mark is the only thing it goes by.
 // What it relies on was measured, not read: see PRIVATE.md, "opencode-auto". In short: there is one instance of this plugin per location and
 // every instance receives the events of every location (so an instance acts only on its own location's sessions); metadata is replaced
 // as a whole on update; interrupt ends a running tool and the step at once but not the background subagents; the handoff must precede
-// OpenCode's own compaction, which starts at the next turn once the context reaches its ceiling.
+// OpenCode's own compaction, which starts at the next turn once the context reaches its ceiling. When that compaction comes first anyway, the
+// `compaction` hook hands the session off in its place (measured on 2.6.7: the hook also runs for the background summary and for /compact; a throw
+// fails that compaction, and the turn too when it is the automatic one). Anything this plugin would not hand off keeps its session and gets the
+// handoff note as the hook's `result`, so that OpenCode asks no model for a summary.
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -39,11 +42,16 @@ const TRACKED = 2000;
 // A mode that stays on until the user ends it: reloaded after the handoff when the session loaded it (same list as claude-auto).
 const KEPT_SKILLS = ["caveman"];
 
+const IN_PLACE =
+  " Contextul acestei sesiuni a fost compactat: nota este a ei, iar lucrul continuă aici, nu într-o sesiune nouă. " +
+  "Excepție de la regula „răspunde și așteaptă”: după ce ai citit ce îți trebuie, reia imediat lucrul din punctul în care a rămas, fără să repeți acțiuni deja terminate. " +
+  "Păstrează cerințele pentru răspunsul final, inclusiv formatul exact.";
+const VETO = "Apana auto: this session is handed off to a new one instead of being compacted.";
 const REFUSAL = "Apana auto: the context is nearly full, so this session is being handed off to a new one. Stop here and do not retry this call.";
 /** The refusal once the new session exists: the old one is still refused, also in a later turn, so its model must not tell the user that nothing happened. */
 export const refusalAfter = (next) =>
   `Apana auto: this session was handed off to a new session, ${next}, which continues the work; tool calls in this session are refused. ` +
-  `Do not retry this call. Tell the user to continue in ${next}: \`opencode-auto -s ${next}\` (or \`opencode -s ${next}\`, without automatic handoffs).`;
+  `Do not retry this call. Tell the user to continue in ${next}: \`opencode -s ${next}\`.`;
 
 /** The size of the context at the end of a step, the way OpenCode counts it for its compaction; null when the event carries no usage. */
 export function contextOf(tokens) {
@@ -115,7 +123,7 @@ const shareOf = (key) => {
 };
 
 /**
- * @param ctx plugin context. @param options paths and clocks, all replaceable by a test: stateDir (the `enabled` file and auto.log), dataDir (the notes),
+ * @param ctx plugin context. @param options paths and clocks, all replaceable by a test: stateDir (auto.log), dataDir (the notes),
  * db, script, run(args, timeoutMs) -> {code, stdout, stderr}, now, log(message), waitMs (how long to wait for execution.interrupted).
  */
 export function createAuto(ctx, options = {}) {
@@ -149,6 +157,7 @@ export function createAuto(ctx, options = {}) {
   const { claims, failedAt, handedTo } = share; // sessions whose handoff is running or done in this process (a written `next` covers a restart), the failures, the new sessions
   const goalJobs = (share.goalJobs ??= new Set()); // live transfers and reconciliation, including across reloads
   const pendingGoals = (share.pendingGoals ??= new Set()); // sources whose journal still needs to be resolved
+  const compacting = (share.compacting ??= new Set()); // subagents asked to compact and not yet back under their limit
   const goals = goalHandoff(ctx);
   const inFlight = new Set(); // the claims of this instance whose handoff has not ended: given back when the instance is disposed
   let disposed = false;
@@ -156,7 +165,6 @@ export function createAuto(ctx, options = {}) {
   const noted = new Set();
   const models = { at: 0, list: [] };
 
-  const enabled = () => existsSync(join(stateDir, "enabled"));
   const isOwn = (directory) => here === null || (typeof directory === "string" && real(directory) === here);
   const cap = (map) => {
     while (map.size > TRACKED) {
@@ -224,7 +232,7 @@ export function createAuto(ctx, options = {}) {
     return { busy };
   }
 
-  /** Starts a handoff when one is due and allowed -> whether it started. The claim is taken before anything is awaited. */
+  /** Starts a handoff when one is due and allowed -> its promise, or false. The claim is taken before anything is awaited. */
   function trigger(sessionID, info, settings, total, limits, via) {
     if (disposed) return false;
     const verdict = admit(sessionID, total, settings, limits);
@@ -234,8 +242,7 @@ export function createAuto(ctx, options = {}) {
     }
     claims.add(sessionID);
     inFlight.add(sessionID);
-    void handoff(sessionID, info, settings, total, verdict.busy, via);
-    return true;
+    return handoff(sessionID, info, settings, total, verdict.busy, via);
   }
 
   function waitForEnd(sessionID) {
@@ -383,6 +390,76 @@ export function createAuto(ctx, options = {}) {
     return chosen.length ? ["--skills", chosen.join(",")] : ["--no-skills"];
   }
 
+  /** What a session is told to read of a fresh note, from the output of make_context.py. */
+  function resumeOf(note, stdout) {
+    const status = /^auto status: (.+)$/m.exec(stdout)?.[1];
+    let inline = "";
+    try {
+      const parsed = status === undefined ? null : JSON.parse(status);
+      if (typeof parsed === "string" && parsed) inline = "\n\n" + parsed;
+    } catch {
+      // A missing or unreadable status does not prevent the handoff.
+    }
+    const index = parseResumeIndex(stdout);
+    const excerpt = index?.excerpt;
+    const useExcerpt = typeof excerpt === "string" && excerpt.length > 0 && Buffer.byteLength(excerpt) <= 12_000;
+    let resume = note.prompt;
+    if (useExcerpt) {
+      resume = `Reia ultima sarcină din extrasul istoric. Între mesaje pot lipsi pași și rezultate. Verifică starea înainte de a retrimite comenzi istorice.
+Arhiva este ${note.ready}. Dacă lipsește o cerință, decizie sau dovadă, caută în notă, apoi citește cu offset și limit doar pasajele relevante. Pentru un marcaj, citește fișierul cu acel ID din blobs/, lângă notă. Citește antetul notei dacă ai nevoie de instrucțiunile de reluare sau de notele părinte.
+Extras istoric (JSON): ${JSON.stringify(excerpt)}\n`;
+    } else if (index?.required.length) {
+      const range = ([file, start, end]) =>
+        `- ${JSON.stringify(join(dirname(note.ready), file))}: offset=${start}, limit=${end - start + 1}`;
+      resume = `Citește ${note.ready} mai întâi cu read/Read, offset=1, limit=${index.header} (instrucțiunile de reluare).
+În loc să urmezi imediat planul de citire integrală, citește mai întâi aceste pasaje pentru cererea și starea de la rotație:
+${index.required.map(range).join("\n")}
+Pasaje suplimentare, inclusiv din notele părinte, dacă sunt relevante:
+${index.matches.map(range).join("\n") || "- Niciun pasaj suplimentar găsit."}
+Indexul este orientativ. Verifică în textul original cerințele, deciziile și starea de care depinde următoarea acțiune. Dacă pasajele sunt incomplete, neclare sau se contrazic, extinde citirea până la planul integral și notele părinte. Recuperează liniile trunchiate și blob-urile conform instrucțiunilor din notă. Reîncarcă skill-urile cerute după citirea necesară, înainte de lucru.`;
+    }
+    return { resume, inline, index, useExcerpt };
+  }
+
+  /** A new folder for the note of a session, and the --auto-parent options when the session came from a handoff in the same root. */
+  function noteFolder(sessionID, info, settings) {
+    const digest = createHash("sha256").update(sessionID).digest("hex");
+    const root = settings.dir ?? join(dataDir, "handoffs", "auto");
+    mkdirSync(root, { recursive: true });
+    const folder = mkdtempSync(join(root, `${digest}-`));
+    const previousNote = info.metadata?.apana?.handoffNote;
+    const parent = typeof previousNote === "string" && isAbsolute(previousNote) && !previousNote.includes("\0") ? resolve(previousNote) : null;
+    const parentOptions = parent && basename(parent) === "HANDOFF.md" && dirname(dirname(parent)) === resolve(root)
+      ? ["--auto-parent", parent] : [];
+    return { folder, parentOptions };
+  }
+
+  /**
+   * The handoff without a new session: its note, written for this session, takes the place of the model's summary. For what cannot move to a
+   * new session: a subagent (its parent waits for its answer here), /compact, an unmarked session, a handoff that is not allowed or has failed.
+   */
+  async function compactInPlace(event, info) {
+    const { sessionID } = event;
+    try {
+      const settings = settingsOf(info.metadata?.apana?.auto);
+      const { folder, parentOptions } = noteFolder(sessionID, info, settings);
+      const skillOptions = await skillsArgs(settings.skills, sessionID);
+      const result = await run(["--opencode", db, folder, "--session", sessionID, "--auto-status", ...parentOptions, ...skillOptions], HANDOFF_TIMEOUT_MS);
+      const note = result.code === 0 ? parseHandoff(result.stdout) : null;
+      if (!note) throw new Error(`make_context.py exit ${result.code}: ${(result.stderr || result.stdout).slice(-300).trim()}`);
+      const { resume, inline } = resumeOf(note, result.stdout);
+      event.result = { summary: resume + IN_PLACE + inline };
+      log(`${sessionID}: compacted in the same session, note ${note.ready}`);
+    } catch (error) {
+      log(`${sessionID}: compaction in the same session failed (${describe(error)})`);
+      // A review-diff reviewer has its own replacement (compaction.mjs), which is asked after this one.
+      if (info.metadata?.apana?.review === "diff") return;
+      const failure = new Error("Apana: the handoff note could not be written; the context is unchanged and no summary was requested.");
+      failure.stack = failure.message;
+      throw failure;
+    }
+  }
+
   /** The handoff itself. An uncertain goal submission keeps its journal instead of starting a second destination. */
   async function handoff(sessionID, info, settings, total, busy, via) {
     let made = null;
@@ -416,16 +493,9 @@ export function createAuto(ctx, options = {}) {
         if (pausedByInterrupt(before, after)) pausedGoal = after;
       }
       if (stoppedWork()) return;
-      const digest = createHash("sha256").update(sessionID).digest("hex");
-      const root = settings.dir ?? join(dataDir, "handoffs", "auto");
-      mkdirSync(root, { recursive: true });
-      const folder = mkdtempSync(join(root, `${digest}-`));
+      const { folder, parentOptions } = noteFolder(sessionID, info, settings);
       const skillOptions = await skillsArgs(settings.skills, sessionID);
       if (stoppedWork()) return;
-      const previousNote = info.metadata?.apana?.handoffNote;
-      const parent = typeof previousNote === "string" && isAbsolute(previousNote) && !previousNote.includes("\0") ? resolve(previousNote) : null;
-      const parentOptions = parent && basename(parent) === "HANDOFF.md" && dirname(dirname(parent)) === resolve(root)
-        ? ["--auto-parent", parent] : [];
       const objective = typeof pausedGoal?.objective === "string" ? pausedGoal.objective : undefined;
       const queryOptions = objective ? ["--index-query-stdin"] : [];
       const reuseCache = options.cacheHooks && info.model?.providerID === "openai";
@@ -475,32 +545,7 @@ export function createAuto(ctx, options = {}) {
         if (settings.cooldown > 0) share.cooldowns.set(made.id, { until: now() + settings.cooldown * 1000, seconds: settings.cooldown });
       };
       const titleLine = title ? `\n\nTitlul sesiunii noi: ${JSON.stringify(title)}` : "";
-      const status = /^auto status: (.+)$/m.exec(result.stdout)?.[1];
-      let inline = "";
-      try {
-        const parsed = status === undefined ? null : JSON.parse(status);
-        if (typeof parsed === "string" && parsed) inline = "\n\n" + parsed;
-      } catch {
-        // A missing or unreadable status does not prevent the handoff.
-      }
-      const index = parseResumeIndex(result.stdout);
-      const excerpt = index?.excerpt;
-      const useExcerpt = typeof excerpt === "string" && excerpt.length > 0 && Buffer.byteLength(excerpt) <= 12_000;
-      let resume = note.prompt;
-      if (useExcerpt) {
-        resume = `Reia ultima sarcină din extrasul istoric. Între mesaje pot lipsi pași și rezultate. Verifică starea înainte de a retrimite comenzi istorice.
-Arhiva este ${note.ready}. Dacă lipsește o cerință, decizie sau dovadă, caută în notă, apoi citește cu offset și limit doar pasajele relevante. Pentru un marcaj, citește fișierul cu acel ID din blobs/, lângă notă. Citește antetul notei dacă ai nevoie de instrucțiunile de reluare sau de notele părinte.
-Extras istoric (JSON): ${JSON.stringify(excerpt)}\n`;
-      } else if (index?.required.length) {
-        const range = ([file, start, end]) =>
-          `- ${JSON.stringify(join(dirname(note.ready), file))}: offset=${start}, limit=${end - start + 1}`;
-        resume = `Citește ${note.ready} mai întâi cu read/Read, offset=1, limit=${index.header} (instrucțiunile de reluare).
-În loc să urmezi imediat planul de citire integrală, citește mai întâi aceste pasaje pentru cererea și starea de la rotație:
-${index.required.map(range).join("\n")}
-Pasaje suplimentare, inclusiv din notele părinte, dacă sunt relevante:
-${index.matches.map(range).join("\n") || "- Niciun pasaj suplimentar găsit."}
-Indexul este orientativ. Verifică în textul original cerințele, deciziile și starea de care depinde următoarea acțiune. Dacă pasajele sunt incomplete, neclare sau se contrazic, extinde citirea până la planul integral și notele părinte. Recuperează liniile trunchiate și blob-urile conform instrucțiunilor din notă. Reîncarcă skill-urile cerute după citirea necesară, înainte de lucru.`;
-      }
+      const { resume, inline, index, useExcerpt } = resumeOf(note, result.stdout);
       const text = resume + continuation(total, busy, useExcerpt) + inline + titleLine;
       if (entry) {
         if (made.id !== entry.destinationID) throw new Error("OpenCode returned a different goal destination");
@@ -577,6 +622,31 @@ Indexul este orientativ. Verifică în textul original cerințele, deciziile și
     }
   }
 
+  /**
+   * A subagent cannot move to a new session: at the same limit as the session it works for, it is asked to compact in place (the `compaction`
+   * hook then gives it the handoff note). Its own limits come from its model's window; the settings from the marked session above it.
+   */
+  async function compactSubagent(sessionID, info, total) {
+    if (env.APANA_OPENCODE_AUTO === "0" || !has(ctx, "session.compact") || info.metadata?.apana?.makePlan2 === true) return;
+    let root = info;
+    for (let hops = 0; hops < 16 && root?.parentID; hops += 1) root = await getInfo(root.parentID);
+    const raw = root?.metadata?.apana?.auto;
+    if (!raw || typeof raw !== "object") return;
+    const limits = limitsOf(settingsOf(raw), await windowFor(info.model ?? stepModel.get(sessionID)));
+    if (total < limits.step) return void compacting.delete(sessionID);
+    // Once per crossing: a context that stays over the limit after its compaction is left to OpenCode's ceiling.
+    if (disposed || compacting.has(sessionID)) return;
+    compacting.add(sessionID);
+    if (compacting.size > TRACKED) compacting.delete(compacting.values().next().value);
+    try {
+      await ctx.session.compact({ sessionID, delivery: "steer" });
+      log(`${sessionID}: subagent at ${total} tokens >= ${limits.step}; asked for a compaction`);
+    } catch (error) {
+      compacting.delete(sessionID);
+      log(`${sessionID}: could not ask for the compaction of a subagent (${describe(error)})`);
+    }
+  }
+
   async function onStepEnded(event) {
     const data = event.data ?? {};
     const total = contextOf(data.tokens);
@@ -584,11 +654,12 @@ Indexul este orientativ. Verifică în textul original cerințele, deciziile și
     if (event.location?.directory !== undefined && !isOwn(event.location.directory)) return; // another location's instance handles it
     last.set(data.sessionID, total);
     cap(last);
-    if (!enabled()) return;
     // Recovery can write `next`, so read the session for admission only after it finishes.
     await recover();
     const info = await getInfo(data.sessionID);
     if (!info || !isOwn(info.location?.directory)) return;
+    // A step that ends the turn carries the answer the parent waits for: nothing is left to compact for.
+    if (info.parentID) return data.finish === "stop" ? undefined : compactSubagent(data.sessionID, info, total);
     const settings = marked(info);
     if (!settings) return;
     const limits = limitsOf(settings, await windowFor(info.model ?? stepModel.get(data.sessionID)));
@@ -635,7 +706,7 @@ Indexul este orientativ. Verifică în textul original cerințele, deciziile și
    */
   async function beforeTool(event) {
     const sessionID = event?.sessionID;
-    if (typeof sessionID !== "string" || !enabled()) return;
+    if (typeof sessionID !== "string") return;
     if (claims.has(sessionID)) throw new Error(refusal(sessionID)); // a parallel call of the step that started the handoff, or one that came after it
     const total = last.get(sessionID);
     if (total === undefined) return;
@@ -650,6 +721,46 @@ Indexul este orientativ. Verifică în textul original cerințele, deciziile și
     if (claims.has(sessionID) || trigger(sessionID, info, settings, total, limits, "tool")) throw new Error(refusal(sessionID));
   }
 
+  /**
+   * Before OpenCode summarises a session (the `compaction` hook): no summary is asked of a model. A session this plugin hands off gets the handoff
+   * instead of the automatic summary; every other compaction keeps the session and takes the handoff note as its summary.
+   * APANA_OPENCODE_AUTO=0 in the server's environment leaves everything to OpenCode.
+   */
+  async function beforeCompaction(event) {
+    const sessionID = event?.sessionID;
+    if (typeof sessionID !== "string" || env.APANA_OPENCODE_AUTO === "0") return;
+    let latest;
+    let unread = false;
+    try {
+      latest = (await ctx.session.context({ sessionID })).at(-1);
+    } catch {
+      unread = true; // which compaction this is is unknown: keep the session and give it the note, never a model's summary
+    }
+    // OpenCode records a compaction as running before it asks for the summary; the background summary has no such record.
+    const running = latest?.type === "compaction" && latest.status === "running";
+    // The user's compact-session asks for its own replacement (compaction.mjs).
+    if ((await ctx.storage?.get?.(`compact/${sessionID}`))?.state === "requested") return;
+    await recover();
+    const info = await getInfo(sessionID);
+    // make-plan2 hands its workers off itself.
+    if (info && (!isOwn(info.location?.directory) || info.metadata?.apana?.makePlan2 === true)) return;
+    if (info && !unread && (!running || latest.reason === "auto")) {
+      if (claims.has(sessionID) && !handedTo.has(sessionID)) throw new Error(VETO);
+      const settings = marked(info);
+      const failed = failedAt.get(sessionID);
+      if (settings && !handedTo.has(sessionID) && (failed === undefined || now() - failed >= RETRY_MS) && !(settings.max > 0 && settings.chain >= settings.max)) {
+        if (!running) throw new Error(VETO); // a summary made ahead of time would be thrown away with the session
+        const limits = limitsOf(settings, await windowFor(info.model ?? stepModel.get(sessionID)));
+        const ended = waitForEnd(sessionID);
+        const job = trigger(sessionID, info, settings, Math.max(last.get(sessionID) ?? 0, limits.step), limits, "compaction");
+        if (job) await Promise.race([ended.promise, job]);
+        ended.cancel();
+        if (claims.has(sessionID)) throw new Error(VETO); // a failed handoff has given the claim back
+      }
+    }
+    await compactInPlace(event, info ?? {});
+  }
+
   async function consume(events) {
     for await (const event of events) {
       try {
@@ -662,6 +773,7 @@ Indexul este orientativ. Verifică în textul original cerințele, deciziile și
 
   return {
     beforeTool,
+    beforeCompaction,
     consume,
     markGoalPrompt: goals.supported ? goals.markPrompt : undefined,
     start(signal) {
@@ -688,22 +800,24 @@ export async function setupAuto(ctx, env = process.env, options = {}) {
   const controller = new AbortController();
   let hook;
   let goalHook;
+  let compactionHook;
   let running;
   try {
     hook = await ctx.tool.hook("execute.before", auto.beforeTool);
     if (auto.markGoalPrompt) goalHook = await ctx.session.hook("prompt", auto.markGoalPrompt);
+    if (has(ctx, "session.hook") && has(ctx, "session.context")) compactionHook = await ctx.session.hook("compaction", auto.beforeCompaction);
     running = auto.start(controller.signal).catch(() => {});
   } catch (error) {
     // A failed registration or subscription is rolled back before the entry reports the plugin unavailable.
     controller.abort();
-    await Promise.allSettled([hook?.dispose(), goalHook?.dispose(), ...cacheHooks.map((hook) => hook.dispose())]);
+    await Promise.allSettled([hook?.dispose(), goalHook?.dispose(), compactionHook?.dispose(), ...cacheHooks.map((hook) => hook.dispose())]);
     throw error;
   }
   return {
     dispose: async () => {
       controller.abort();
       auto.dispose();
-      await Promise.allSettled([hook.dispose(), goalHook?.dispose(), running, ...cacheHooks.map((hook) => hook.dispose())]);
+      await Promise.allSettled([hook.dispose(), goalHook?.dispose(), compactionHook?.dispose(), running, ...cacheHooks.map((hook) => hook.dispose())]);
     },
   };
 }

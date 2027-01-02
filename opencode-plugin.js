@@ -10,6 +10,14 @@ export default {
     } catch {
       console.warn("[logic-test-debug] activation unavailable");
     }
+    // The automatic handoff stands apart too, and comes before setupApana so that its compaction hook is the first one asked.
+    let auto;
+    try {
+      const { setupAuto } = await import("./private/opencode-auto/server.mjs");
+      auto = await setupAuto(ctx, process.env);
+    } catch {
+      console.warn("[apana] the automatic handoff is unavailable");
+    }
     let apana;
     let advisor;
     try {
@@ -65,6 +73,7 @@ export default {
     return async () => {
       try {
         apana.dispose();
+        await auto?.dispose();
         await advisor?.dispose();
         await makePlan?.dispose();
         await fileSummary?.dispose();

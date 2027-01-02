@@ -1,11 +1,11 @@
-// opencode-auto, TUI part (OpenCode 2.4.x): marks the sessions of a TUI that `opencode-auto` started and follows them to the new session.
-// The launcher sets APANA_OPENCODE_AUTO for the TUI process only; the server never sees it (measured, also with a TUI connected to a separate
+// Automatic handoff, TUI part (OpenCode 2.4.x): marks the sessions of a TUI and follows them to the new session, unless APANA_OPENCODE_AUTO=0.
+// The server never sees the TUI's environment (measured, also with a TUI connected to a separate
 // server), so the mark on the session (metadata apana.auto, which carries the settings) is the only way the server part learns which sessions are
-// automatic. Without the variable it marks nothing and follows nothing, and it takes the mark off a session it opens: the mark outlives the
-// window that set it (the server copies it to the new session of a chain, and a marked session can be reopened in a plain `opencode`), and a
-// plain window cannot follow a handoff, so the server would hand the session off under it and refuse every tool call of the old session that
+// automatic. With APANA_OPENCODE_AUTO=0 it marks nothing and follows nothing, and it takes the mark off a session it opens: the mark outlives the
+// window that set it (the server copies it to the new session of a chain, and a marked session can be reopened in an excluded window), and a
+// window that marks nothing cannot follow a handoff, so the server would hand the session off under it and refuse every tool call of the old session that
 // the window keeps showing (measured 2026-11-21 on 2.3.2, n=1 on the owner's machine and n=1 in live_check.py). Only sessions shown in a window
-// that `opencode-auto` started are handed off (owner decision).
+// that is not excluded are handed off (owner decision).
 // Measured on 2.3.0: the TUI loads this plugin from the server's plugin folder; client.session.get returns the session itself; update replaces
 // `metadata` as a whole (so it is read, changed and written back); router.navigate moves the same TUI process to the new session.
 import { appendFileSync, mkdirSync } from "node:fs";
@@ -24,8 +24,10 @@ const TEXTS = { APANA_OPENCODE_AUTO_SKILLS: "skills", APANA_OPENCODE_AUTO_DIR: "
 const has = (context, path) => typeof path.split(".").reduce((value, key) => value?.[key], context) === "function";
 const object = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
 
-/** Whether the launcher started this TUI. */
-export const isAuto = (env) => Boolean(env.APANA_OPENCODE_AUTO) && env.APANA_OPENCODE_AUTO !== "0";
+const stateHome = (env) => env.XDG_STATE_HOME || join(homedir(), ".local", "state");
+
+/** Whether this TUI hands its sessions off: every one does, unless it was started with APANA_OPENCODE_AUTO=0. */
+export const isAuto = (env) => env.APANA_OPENCODE_AUTO !== "0";
 
 /** The settings to put on a session: only what the environment sets, as numbers or text; the server falls back to its defaults for the rest. */
 export function markOf(env) {
@@ -52,7 +54,7 @@ const sessionOf = (got) => (got && typeof got === "object" && "id" in got ? got 
  */
 export async function setupAutoTui(context, env = process.env, options = {}) {
   for (const path of REQUIRED) if (!has(context, path)) throw new Error(`OpenCode does not offer ${path}`);
-  // The line in the sidebar belongs to the mark on the session. A window that was not started by `opencode-auto` takes the mark off the session it
+  // The line in the sidebar belongs to the mark on the session. A window started with APANA_OPENCODE_AUTO=0 takes the mark off the session it
   // opens, so there the line only stays on a session that was already handed off ("done"). A sidebar that cannot be registered must not stop the marking.
   let unslot = () => {};
   if (typeof options.sidebar === "function" && has(context, "ui.slot")) {
@@ -71,7 +73,7 @@ export async function setupAutoTui(context, env = process.env, options = {}) {
     options.log ??
     ((message) => {
       try {
-        const dir = join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "opencode", "apana", "auto");
+        const dir = join(stateHome(env), "opencode", "apana", "auto");
         mkdirSync(dir, { recursive: true });
         appendFileSync(join(dir, "auto.log"), `${new Date(now()).toISOString()} tui ${process.pid}: ${message}\n`);
       } catch {

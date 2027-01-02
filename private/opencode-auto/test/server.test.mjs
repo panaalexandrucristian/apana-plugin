@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -26,16 +26,12 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const marked = (auto = { tokens: 200_000 }, extra = {}) => ({ agent: "build", model: MODEL, metadata: { apana: { auto } }, ...extra });
 
 /** One auto instance over a fake context. `handler` answers make_context.py; `t` stops the event loop when the test ends. */
-function setup(t, { models = BIG, sessions = {}, enabled = true, handler, configure, root = marked(), pause = async () => {} } = {}) {
+function setup(t, { models = BIG, sessions = {}, handler, configure, root = marked(), pause = async () => {}, env } = {}) {
   const dir = tempDir("apana-auto-");
   const directory = tempDir("apana-ws-");
   const located = (session) => ({ location: { directory }, ...session });
   const fake = fakeCtx({ directory, models, sessions: Object.fromEntries(Object.entries({ ses_root: root, ...sessions }).map(([id, s]) => [id, located(s)])) });
   configure?.(fake);
-  if (enabled) {
-    mkdirSync(join(dir, "state"), { recursive: true });
-    writeFileSync(join(dir, "state", "enabled"), "");
-  }
   const runs = [];
   const logs = [];
   const clock = { t: 1_000_000 };
@@ -45,6 +41,7 @@ function setup(t, { models = BIG, sessions = {}, enabled = true, handler, config
     dataDir: join(dir, "data"),
     db: "/db/opencode.db",
     script: "/s/make_context.py",
+    ...(env ? { env } : {}),
     now: () => clock.t,
     pause,
     log: (message) => logs.push(message),
@@ -434,7 +431,7 @@ describe("the handoff before a tool call", () => {
     for (let i = 0; i < 2; i += 1) await assert.rejects(s.tool(), (error) => error.message === refusalAfter("ses_new1"));
     const text = refusalAfter("ses_new1");
     assert.match(text, /handed off to a new session, ses_new1, which continues the work/);
-    assert.ok(text.includes("`opencode-auto -s ses_new1`") && text.includes("`opencode -s ses_new1`"), text);
+    assert.ok(text.includes("`opencode -s ses_new1`"), text);
     assert.match(text, /Do not retry this call/);
   });
   it("does not name a new session whose prompt could not be sent: it was removed, and the retry says only that a handoff is under way", async (t) => {
@@ -458,13 +455,9 @@ describe("the handoff before a tool call", () => {
     assert.equal(s.fake.calls.create.length, 0);
     assert.equal(await s.tool(), undefined, "nothing is being handed off, so the tool runs");
   });
-  it("does nothing for a session it has not seen a step of, and when it is switched off", async (t) => {
+  it("does nothing for a session it has not seen a step of", async (t) => {
     const s = setup(t);
     assert.equal(await s.tool(), undefined);
-    const off = setup(t, { enabled: false });
-    await off.step(300_000);
-    assert.equal(await off.tool(), undefined);
-    assert.equal(off.fake.calls.create.length, 0);
   });
 });
 
@@ -490,21 +483,57 @@ describe("which sessions it touches", () => {
     assert.equal(s.fake.calls.create.length, 0);
     assert.equal(s.fake.calls.interrupt.length, 0);
   });
-  it("does nothing without the `enabled` file, and starts again as soon as it is there", async (t) => {
-    const s = setup(t, { enabled: false });
-    await s.step(250_000);
-    assert.equal(s.fake.calls.create.length, 0);
-    mkdirSync(join(s.dir, "state"), { recursive: true });
-    writeFileSync(join(s.dir, "state", "enabled"), "");
-    await s.step(251_000);
-    assert.equal(s.fake.calls.create.length, 1);
-  });
   it("ignores a step whose event carries no usage", async (t) => {
     const s = setup(t);
     s.fake.emit({ type: "session.step.ended", location: { directory: s.directory }, data: { sessionID: "ses_root" } });
     await flush();
     assert.equal(s.fake.calls.create.length, 0);
     assert.equal(await s.tool(), undefined);
+  });
+});
+
+describe("the limit of a subagent", () => {
+  const child = (extra = {}) => ({ agent: "general", model: MODEL, parentID: "ses_root", ...extra });
+  const asked = (s) => s.fake.calls.compact.map((c) => `${c.sessionID}:${c.delivery}`);
+
+  it("asks once for a compaction when it crosses the threshold, and again after it was back under it", async (t) => {
+    const s = setup(t, { sessions: { ses_child: child(), ses_deep: child({ parentID: "ses_child" }) } });
+    await s.step(199_000, "ses_child");
+    assert.deepEqual(asked(s), []);
+    await s.step(200_000, "ses_child");
+    await s.step(210_000, "ses_child");
+    assert.deepEqual(asked(s), ["ses_child:steer"]);
+    await s.step(5_000, "ses_child");
+    await s.step(200_000, "ses_child");
+    await s.step(200_000, "ses_deep");
+    assert.deepEqual(asked(s), ["ses_child:steer", "ses_child:steer", "ses_deep:steer"]);
+    assert.equal(s.fake.calls.create.length, 0);
+  });
+  it("takes the lower limit of a small model", async (t) => {
+    const s = setup(t, { models: SMALL, sessions: { ses_child: child() } });
+    await s.step(68_999, "ses_child");
+    assert.deepEqual(asked(s), []);
+    await s.step(69_000, "ses_child");
+    assert.deepEqual(asked(s), ["ses_child:steer"]);
+  });
+  it("leaves the step that ends the turn, a make-plan2 worker, an unmarked family and APANA_OPENCODE_AUTO=0 alone", async (t) => {
+    const s = setup(t, { sessions: { ses_child: child(), ses_worker: child({ metadata: { apana: { makePlan2: true } } }), ses_plain: { model: MODEL }, ses_other: child({ parentID: "ses_plain" }), ses_lost: child({ parentID: "ses_gone" }) } });
+    const ending = s.stepEnded("ses_child", 250_000);
+    s.fake.emit({ ...ending, data: { ...ending.data, finish: "stop" } });
+    await flush();
+    for (const id of ["ses_worker", "ses_other", "ses_lost"]) await s.step(250_000, id);
+    const off = setup(t, { sessions: { ses_child: child() }, env: { APANA_OPENCODE_AUTO: "0" } });
+    await off.step(250_000, "ses_child");
+    assert.deepEqual([...asked(s), ...asked(off)], []);
+  });
+  it("logs a refused request and tries again at the next step", async (t) => {
+    const s = setup(t, { sessions: { ses_child: child() } });
+    s.fake.state.compactError = new Error("no");
+    await s.step(200_000, "ses_child");
+    assert.match(s.logs.at(-1), /could not ask for the compaction of a subagent \(no\)/);
+    s.fake.state.compactError = null;
+    await s.step(200_000, "ses_child");
+    assert.deepEqual(asked(s), ["ses_child:steer"]);
   });
 });
 
@@ -1128,6 +1157,52 @@ describe("native goal handoff", () => {
     assert.match(s.logs.join("\n"), /has no durable admission proof/);
   });
 
+  it("removes the journal of a handoff that stopped before it made its destination", async (t) => {
+    const s = goalSetup(t, paused, { seedJournal({ ctx, storage }) {
+      storage.set(journalKey, { sourceID, directory: ctx.location.directory, id: "j", destinationID: "ses_none", phase: "prepared" });
+    } });
+    await flush();
+    assert.equal(s.fake.storage.has(journalKey), false);
+  });
+
+  it("starts no second transfer over a journal written since the start", async (t) => {
+    const s = goalSetup(t);
+    await flush();
+    await s.fake.ctx.storage.set(journalKey, { sourceID, destinationID: "ses_other", phase: "submitting" });
+    await s.step(200_000);
+    assert.equal(s.fake.calls.create.length, 0);
+    assert.match(s.logs.at(-1), /a goal handoff is already journaled/);
+  });
+
+  it("keeps the journal when the submitted destination cannot be checked", async (t) => {
+    let fake;
+    const s = goalSetup(t, active, { seedJournal: (f) => { fake = f; }, submit: (seen) => {
+      for (const id of fake.sessions.keys()) if (id !== sourceID) fake.sessions.delete(id);
+      throw new Error("lost");
+    } });
+    await s.step(200_000);
+    assert.match(s.logs.join("\n"), /could not finish goal handoff/);
+    assert.equal(s.fake.storage.get(journalKey).phase, "submitting");
+  });
+
+  it("says when the source goal cannot be resumed after a failed handoff", async (t) => {
+    const s = goalSetup(t, active, { put: () => { throw new Error("entry could not be written"); } });
+    s.fake.ctx.session.command = async () => { throw new Error("no command"); };
+    await s.step(200_000);
+    assert.match(s.logs.join("\n"), /could not resume the source goal/);
+  });
+
+  it("gives the goal back when the source got a destination while the note was written", async (t) => {
+    let fake;
+    const s = goalSetup(t, active, { seedJournal: (f) => { fake = f; }, handler: (args) => {
+      if (!args.includes("--list-skills")) fake.sessions.get(sourceID).metadata.apana.next = "ses_elsewhere";
+      return { code: 0, stdout: args.includes("--list-skills") ? LISTED() : BUILT };
+    } });
+    await s.step(200_000);
+    assert.equal(s.fake.calls.create.length, 0);
+    assert.match(s.logs.join("\n"), /already has a handoff destination/);
+  });
+
   it("reconciles an admitted destination before handling a threshold event or tool call at startup", async (t) => {
     const destinationID = "ses_recovered";
     const { promise: scanning, resolve: finishScan } = Promise.withResolvers();
@@ -1216,8 +1291,6 @@ describe("two instances of one directory", () => {
   function twoInstances(t, handler) {
     const directory = tempDir("apana-ws-");
     const dir = tempDir("apana-auto-");
-    mkdirSync(join(dir, "state"), { recursive: true });
-    writeFileSync(join(dir, "state", "enabled"), "");
     const make = () => {
       const fake = fakeCtx({ directory, models: BIG, sessions: { ses_root: { ...marked({ tokens: 200_000, cooldown: 0 }), location: { directory } } } });
       const answer = (args) => ({ code: 0, stdout: args.includes("--list-skills") ? LISTED() : BUILT, stderr: "" });
@@ -1285,7 +1358,7 @@ describe("setup", () => {
     assert.equal(fake.subscribers.size, 1);
     await auto.dispose();
     assert.deepEqual(fake.disposed, [
-      "tool.hook:execute.before", "session.hook:model.request",
+      "tool.hook:execute.before", "session.hook:compaction", "session.hook:model.request",
       "session.hook:experimental.ws.send", "session.hook:http.request",
     ]);
     assert.equal(fake.subscribers.size, 0);
@@ -1303,7 +1376,7 @@ describe("setup", () => {
     const fake = fakeCtx({ failAt: "event.subscribe" });
     await assert.rejects(setupAuto(fake.ctx, {}, {}), /injected failure at event\.subscribe/);
     assert.deepEqual(fake.disposed, [
-      "tool.hook:execute.before", "session.hook:model.request",
+      "tool.hook:execute.before", "session.hook:compaction", "session.hook:model.request",
       "session.hook:experimental.ws.send", "session.hook:http.request",
     ]);
     assert.equal(fake.hooks.get("tool.execute.before").length, 0);
@@ -1317,5 +1390,127 @@ describe("setup", () => {
     assert.equal(fake.hooks.get("session.prompt").length, 1);
     await auto.dispose();
     assert.equal(fake.hooks.get("session.prompt").length, 0);
+  });
+});
+
+describe("OpenCode's compaction of a session that is handed off", () => {
+  const compaction = (reason) => [{ type: "compaction", status: "running", reason }];
+  const hookOf = async (s, latest, sessionID = "ses_root") => {
+    s.fake.state.context = latest;
+    const event = { sessionID };
+    await s.auto.beforeCompaction(event);
+    return event.result;
+  };
+
+  it("is replaced by a handoff when it is the automatic one", async (t) => {
+    const s = setup(t);
+    await assert.rejects(hookOf(s, compaction("auto")), /instead of being compacted/);
+    await flush();
+    assert.equal(s.fake.calls.prompt.length, 1);
+  });
+  it("refuses the summary made ahead of time without starting a handoff", async (t) => {
+    const s = setup(t);
+    await assert.rejects(hookOf(s, [{ type: "assistant" }]), /instead of being compacted/);
+    await flush();
+    assert.equal(s.fake.calls.prompt.length, 0);
+  });
+  it("takes the handoff note as its summary, in the same session, for /compact, an unmarked session and a subagent", async (t) => {
+    const s = setup(t, { sessions: { ses_plain: { model: MODEL }, ses_child: marked({}, { parentID: "ses_root" }) } });
+    for (const [reason, id] of [["manual", "ses_root"], ["auto", "ses_plain"], ["auto", "ses_child"]]) {
+      const result = await hookOf(s, compaction(reason), id);
+      assert.match(result.summary, /HANDOFF\.md/, id);
+      assert.match(result.summary, /nu într-o sesiune nouă/, id);
+    }
+    await flush();
+    assert.equal(s.built().length, 3);
+    assert.equal(s.fake.calls.prompt.length, 0);
+  });
+  it("also prepares the summary made ahead of time for a subagent", async (t) => {
+    const s = setup(t, { sessions: { ses_child: marked({}, { parentID: "ses_root" }) } });
+    assert.match((await hookOf(s, [{ type: "assistant" }], "ses_child")).summary, /HANDOFF\.md/);
+  });
+  it("compacts in the same session once the limit of handoffs is reached", async (t) => {
+    const s = setup(t, { root: marked({ max: 1, chain: 1 }) });
+    assert.match((await hookOf(s, compaction("auto"))).summary, /HANDOFF\.md/);
+    assert.equal(s.fake.calls.prompt.length, 0);
+  });
+  it("leaves a requested compact-session, a make-plan2 worker and APANA_OPENCODE_AUTO=0 alone", async (t) => {
+    const s = setup(t, { sessions: { ses_worker: { metadata: { apana: { makePlan2: true } } } } });
+    await s.fake.ctx.storage.set("compact/ses_root", { state: "requested" });
+    assert.equal(await hookOf(s, compaction("manual")), undefined);
+    assert.equal(await hookOf(s, compaction("manual"), "ses_worker"), undefined);
+    assert.equal(s.built().length, 0);
+    const off = setup(t, { env: { APANA_OPENCODE_AUTO: "0" } });
+    assert.equal(await hookOf(off, compaction("manual")), undefined);
+  });
+  it("fails the compaction, and asks no model, when no note can be written", async (t) => {
+    const s = setup(t, { handler: () => ({ code: 1, stdout: "", stderr: "boom" }) });
+    s.fake.state.interruptResult = { interrupted: false }; // an interrupted turn would end the wait before the handoff does
+    await assert.rejects(hookOf(s, compaction("auto")), /no summary was requested/);
+    await assert.rejects(hookOf(s, compaction("manual")), /no summary was requested/);
+    assert.equal(s.fake.calls.prompt.length, 0);
+  });
+});
+
+describe("what goes wrong around a handoff", () => {
+  const running = [{ type: "compaction", status: "running", reason: "auto" }];
+  const compact = async (s, sessionID = "ses_root") => {
+    const event = { sessionID };
+    await s.auto.beforeCompaction(event);
+    return event.result;
+  };
+
+  it("keeps the session and asks no model when OpenCode gives neither its context nor its info", async (t) => {
+    const unread = setup(t);
+    unread.fake.state.contextError = new Error("no context");
+    assert.match((await compact(unread)).summary, /HANDOFF\.md/);
+    const unknown = setup(t);
+    unknown.fake.state.context = running;
+    unknown.fake.ctx.session.get = async () => { throw new Error("no info"); };
+    assert.match((await compact(unknown)).summary, /HANDOFF\.md/);
+    assert.equal(unread.fake.calls.prompt.length + unknown.fake.calls.prompt.length, 0);
+  });
+  it("hands off with the settings' threshold when the model list cannot be read", async (t) => {
+    const s = setup(t);
+    s.fake.ctx.model.list = async () => { throw new Error("no models"); };
+    await s.step(200_000);
+    assert.equal(s.fake.calls.prompt.length, 1);
+  });
+  it("hands off when the status line is broken, and passes a short excerpt on", async (t) => {
+    const stdout = READY + "auto status: {broken\n" + `resume index: ${JSON.stringify({ header: 30, required: [["HANDOFF.md", 41, 43]], matches: [], excerpt: "the last request" })}\n` + COMMAND;
+    const s = setup(t, { handler: (args) => ({ code: 0, stdout: args.includes("--list-skills") ? LISTED() : stdout }) });
+    await s.step(200_000);
+    assert.match(s.fake.calls.prompt[0].text, /Extras istoric \(JSON\): "the last request"/);
+  });
+  it("makes no session when the plugin unloads while the note is written", async (t) => {
+    let s;
+    s = setup(t, { handler: (args) => { if (!args.includes("--list-skills")) s.auto.dispose(); return { code: 0, stdout: BUILT }; } });
+    await s.step(200_000);
+    assert.equal(s.fake.calls.create.length, 0);
+  });
+  it("removes the session it was making when the plugin unloads meanwhile", async (t) => {
+    const s = setup(t);
+    const create = s.fake.ctx.session.create;
+    s.fake.ctx.session.create = async (input) => { const made = await create(input); s.auto.dispose(); return made; };
+    await s.step(200_000);
+    assert.equal(s.fake.calls.remove.length, 1);
+    assert.equal(s.fake.calls.prompt.length, 0);
+  });
+  it("goes on after an event it cannot read, and forgets the oldest of very many subagents", async (t) => {
+    const s = setup(t);
+    s.fake.emit({ type: "session.step.ended", get data() { throw new Error("unreadable"); } });
+    for (let i = 0; i < 2001; i += 1) s.fake.emit({ type: "session.created", data: { sessionID: `ses_kid${i}`, parentID: "ses_root" } });
+    for (let i = 0; i < 80; i += 1) await flush();
+    await s.step(200_000);
+    assert.match(s.logs.join("\n"), /event session\.step\.ended: unreadable/);
+    assert.equal(s.fake.calls.prompt.length, 1);
+  });
+  it("is not stopped by a log it cannot write", async (t) => {
+    const s = setup(t, { root: marked({ max: 1, chain: 1 }) });
+    const file = join(tempDir("apana-auto-nolog-"), "file");
+    writeFileSync(file, "");
+    const auto = createAuto(s.fake.ctx, { stateDir: join(file, "under"), dataDir: join(s.dir, "data"), run: async () => ({ code: 1, stdout: "", stderr: "" }) });
+    await assert.rejects(auto.beforeCompaction({ sessionID: "ses_root" }), /no summary was requested/);
+    auto.dispose();
   });
 });

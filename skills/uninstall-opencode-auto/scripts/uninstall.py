@@ -3,11 +3,11 @@
 
     uninstall.py [--dry-run] [--no-rc] [--purge-notes] [--rc FILE] [--home DIR]
 
-  1. removes the block the install-opencode-auto skill added to the rc file (and the one blank line before it), nothing else in the rc;
+  1. removes the block the former installer added to the rc file (and the one blank line before it), nothing else in the rc;
      the <rc>.opencode-auto.bak copy goes too when the rc is back to exactly what it saved;
   2. removes the link <config>/plugins/apana-auto (the repository behind it is not touched) and the launcher <config>/opencode-auto/,
      then their folders only when empty;
-  3. removes the `enabled` file under <state>/opencode/apana/auto/: handoffs stop at once, in sessions that are already running too;
+  3. removes the `enabled` file under <state>/opencode/apana/auto/;
   4. keeps the handoff notes (<data>/opencode/apana/handoffs/auto/) and auto.log unless --purge-notes is given.
 
 <config> is $XDG_CONFIG_HOME/opencode or ~/.config/opencode, <state> is $XDG_STATE_HOME or ~/.local/state, <data> is $XDG_DATA_HOME or
@@ -184,7 +184,7 @@ def remove_enabled(state, dry):
     if os.path.lexists(flag):
         if not dry:
             os.remove(flag)
-        say("ok", "%s: %sremoved (handoffs stop at once)" % (flag, "would be " if dry else ""))
+        say("ok", "%s: %sremoved" % (flag, "would be " if dry else ""))
     else:
         say("ok", "%s: not there, nothing to remove" % flag)
     log = os.path.join(folder, "auto.log")
@@ -243,7 +243,6 @@ def main():
     print()
     say("done" if not problems else "done*", "dry run, nothing was removed" if args.dry_run else "uninstalled")
     if not args.dry_run:
-        print("      A running OpenCode drops the server part within about 10 seconds; a TUI that is already open keeps its TUI part until it is closed (it does nothing without handoffs).")
         print("      Open a new terminal (or run `exec zsh`): the one you are in still has the old PATH.")
     if problems:
         print("      %d thing(s) need attention, see the 'warn' lines above." % len(problems))

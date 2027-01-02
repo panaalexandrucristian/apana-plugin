@@ -1,5 +1,5 @@
-// opencode-auto on a real OpenCode 2.4.x: a private server (own HOME and XDG folders), the plugin folder reached through a link in
-// plugins/ as the installer makes it, a stand-in provider that reports the token usage a test chooses, no credentials, no cost.
+// The automatic handoff on a real OpenCode 2.4.x or 2.6.x: a private server (own HOME and XDG folders), this repository reached through the link
+// plugins/apana as the plugin installer makes it, a stand-in provider that reports the token usage a test chooses, no credentials, no cost.
 // Off unless APANA_OPENCODE_RUNTIME=1, and only for the release line it was written for: a run that skips proves nothing about OpenCode.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -11,7 +11,7 @@ import { tempDir } from "../../opencode/test/support/fake-ctx.mjs";
 import { opencodeVersion, startRuntime, textOfRole } from "../../opencode/test/support/runtime.mjs";
 
 const version = process.env.APANA_OPENCODE_RUNTIME === "1" ? opencodeVersion() : null;
-const reason = process.env.APANA_OPENCODE_RUNTIME !== "1" ? "set APANA_OPENCODE_RUNTIME=1 to run the tests on a real OpenCode" : !/^v?2\.4\./.test(version ?? "") ? `written for OpenCode 2.4.x, found ${version}` : false;
+const reason = process.env.APANA_OPENCODE_RUNTIME !== "1" ? "set APANA_OPENCODE_RUNTIME=1 to run the tests on a real OpenCode" : !/^v?2\.(4|6)\./.test(version ?? "") ? `written for OpenCode 2.4.x and 2.6.x, found ${version}` : false;
 
 // The stand-in provider's model has a window of 100000 tokens: OpenCode's compaction ceiling is then 84000 (100000 - max(15%, 16000)),
 // and a session marked with `tokens: 60000` hands off at the end of a step at 60000 and before a tool call at 45000.
@@ -19,23 +19,19 @@ const MARK = { tokens: 60_000, cooldown: 0, max: 1 };
 
 const open = [];
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-/** A server whose plugins/ folder holds the link to opencode-auto/ and whose state has the `enabled` file (unless `enabled` is false). */
-const start = async ({ enabled = true, entry, ...options } = {}) => {
+/** A server whose plugins/ folder holds the link to this repository (or, with `entry`, a folder with that server.js). */
+const start = async ({ entry, ...options } = {}) => {
   const rt = await startRuntime({
     dir: join(tempDir("apana-auto-rt-"), "run"),
     plugin: null,
     setup: (sub) => {
       mkdirSync(join(sub("config/opencode"), "plugins"), { recursive: true });
-      const path = join(sub("config/opencode"), "plugins", "apana-auto");
+      const path = join(sub("config/opencode"), "plugins", "apana");
       if (entry) {
         mkdirSync(path);
         writeFileSync(join(path, "server.js"), entry);
       } else {
-        symlinkSync(join(ROOT, "opencode-auto"), path);
-      }
-      if (enabled) {
-        mkdirSync(join(sub("state"), "opencode", "apana", "auto"), { recursive: true });
-        writeFileSync(join(sub("state"), "opencode", "apana", "auto", "enabled"), "");
+        symlinkSync(ROOT, path);
       }
     },
     ...options,
@@ -44,12 +40,12 @@ const start = async ({ enabled = true, entry, ...options } = {}) => {
   // The server loads a location's plugins on its first request; its log says which file it loaded (the real path, not the link).
   await rt.commands();
   const end = Date.now() + 30000;
-  while (!/loading plugin" id=\S*plugins\/apana-auto /.test(rt.log())) {
+  while (!/loading plugin" id=\S*plugins\/apana /.test(rt.log())) {
     if (Date.now() > end) throw new Error(`the plugin was not loaded:\n${rt.log().split("\n").filter((l) => /plugin|ERROR|WARN/.test(l)).slice(0, 8).join("\n")}`);
     await wait(200);
   }
   await wait(700);
-  assert.ok(!rt.log().includes("[apana-auto]"), `the plugin warned:\n${rt.log().split("\n").filter((l) => l.includes("[apana-auto]")).join("\n")}`);
+  assert.ok(!rt.log().includes("the automatic handoff is unavailable"), "the plugin warned");
   return rt;
 };
 after(async () => {
@@ -106,7 +102,7 @@ function stoppedGoalEntry(phase, barrier) {
     import { writeFileSync } from "node:fs";
     import { setupAuto } from ${JSON.stringify(server.href)};
     export default {
-      id: "apana-auto",
+      id: "apana",
       async setup(ctx) {
         const stop = (id) => {
           writeFileSync(${JSON.stringify(barrier)}, id);
@@ -128,7 +124,7 @@ function stoppedGoalEntry(phase, barrier) {
     };`;
 }
 
-describe("opencode-auto on a real OpenCode 2.4.x", { skip: reason, timeout: 600000 }, () => {
+describe("the automatic handoff on a real OpenCode", { skip: reason, timeout: 600000 }, () => {
   it("carries the exact goal twice, then the native reviewer has the agent read the note and completes the goal", async () => {
     const objective = '"Check <proof> & keep the quotes.\nRead the note and verify the result."';
     const evidence = "Verified by reading the handoff note.";
@@ -199,7 +195,9 @@ describe("opencode-auto on a real OpenCode 2.4.x", { skip: reason, timeout: 6000
       assert.equal((await first.command(source, "goal", objective)).status, 204);
       const destination = await until("the crash barrier was not reached", async () => existsSync(barrier) && readFileSync(barrier, "utf8"), Boolean, 15000);
       const goal = await getGoal(first, destination);
-      assert.equal(goal.objective, objective, "OpenCode has already persisted the goal");
+      // 2.4.x has persisted the destination's goal before prompt admission, 2.6.7 has not; the source keeps it either way.
+      if (phase === "after") assert.equal(goal.objective, objective, "OpenCode has already persisted the goal");
+      else assert.equal((await getGoal(first, source)).objective, objective);
       const markedKickoff = async (rt) => (await rt.messages(destination)).find((m) => m.metadata?.apanaGoalHandoff);
       if (phase === "after") {
         const admitted = await until("the kickoff was not delivered before the crash", () => markedKickoff(first), Boolean);
@@ -227,7 +225,9 @@ describe("opencode-auto on a real OpenCode 2.4.x", { skip: reason, timeout: 6000
         assert.equal(await markedKickoff(second), undefined);
       }
       assert.equal((await getSession(second, source)).metadata.keep, "source metadata");
-      assert.equal((await getGoal(second, destination)).id, goal.id);
+      assert.equal((await getGoal(second, destination))?.id, goal?.id);
+      const kept = await getGoal(second, source);
+      assert.deepEqual([kept.objective, kept.status], [objective, "paused"]);
       assert.equal((await allSessions(second)).length, 2);
       assert.equal(second.mainRequests().length, 0);
     });
@@ -322,7 +322,7 @@ describe("opencode-auto on a real OpenCode 2.4.x", { skip: reason, timeout: 6000
     const link = join(tempDir("apana-auto-link-"), "ws");
     symlinkSync(rt.ws, link);
     await rt.api("GET", "/api/command", undefined, link); // a request from that spelling makes the server load the plugin a second time
-    await until("the plugin was not loaded for the second location", async () => (rt.log().match(/loading plugin" id=\S*plugins\/apana-auto /g) ?? []).length, (n) => n >= 2, 30000);
+    await until("the plugin was not loaded for the second location", async () => (rt.log().match(/loading plugin" id=\S*plugins\/apana /g) ?? []).length, (n) => n >= 2, 30000);
     await wait(700);
     const id = await rt.session("twice", { metadata: { apana: { auto: MARK } } });
     await rt.prompt(id, "do the task");
@@ -381,7 +381,7 @@ describe("opencode-auto on a real OpenCode 2.4.x", { skip: reason, timeout: 6000
     );
     const text = refusals.find((t) => t.includes(next));
     assert.match(text, /handed off to a new session/);
-    assert.ok(text.includes(`opencode-auto -s ${next}`), text);
+    assert.ok(text.includes(`opencode -s ${next}`), text);
     assert.ok(!existsSync(third), "the refused call did not run");
   });
 
@@ -393,13 +393,149 @@ describe("opencode-auto on a real OpenCode 2.4.x", { skip: reason, timeout: 6000
     return { session: await getSession(rt, id), log: autoLog(rt), notes: notes(rt), marked: (await allSessions(rt)).filter((s) => s.metadata?.apana?.auto).length };
   }
 
-  it("does nothing for a session that is not marked, however large its context (also one that has other apana metadata)", async () => {
+  const compactions = async (rt, id) => (await rt.messages(id)).filter((m) => m.type === "compaction");
+  const noteSummary = (entry) => {
+    assert.equal(entry.status, "completed", JSON.stringify(entry).slice(0, 600));
+    assert.match(entry.summary, /HANDOFF\.md/);
+    assert.match(entry.summary, /nu într-o sesiune nouă/);
+  };
+
+  it("compacts a subagent in its own session with the handoff note, and its answer still reaches the parent", async () => {
+    let rt;
+    rt = await start({
+      usage: { prompt: 100, completion: 10 },
+      respond({ body, tools }) {
+        const request = { body };
+        const user = textOfRole(request, "user");
+        if (!tools.length) return { text: "title" };
+        if (user.includes("SPAWN")) {
+          if (textOfRole(request, "tool")) return { text: "PARENT-DONE" };
+          return { tool: { name: "subagent", args: { agent: "general", description: "child", prompt: "CHILD-TASK: read the file" } } };
+        }
+        if (JSON.stringify(body.messages).includes("nu într-o sesiune nouă")) {
+          rt.setUsage({ prompt: 100, completion: 10 });
+          return { text: "CHILD-DONE" };
+        }
+        rt.setUsage({ prompt: 90_000, completion: 10 });
+        return { tool: { name: "read", args: { path: join(rt.ws, "a.txt") } } };
+      },
+    });
+    writeFileSync(join(rt.ws, "a.txt"), "hello\n");
+    const parent = await rt.session("parent");
+    await rt.prompt(parent, "SPAWN");
+    const child = await until("no subagent session was compacted", async () => {
+      for (const session of await allSessions(rt)) if (session.parentID === parent && (await compactions(rt, session.id)).some((c) => c.status !== "running")) return session.id;
+    }, Boolean);
+    noteSummary((await compactions(rt, child)).at(-1));
+    await until("the parent never got the answer of the subagent", async () => JSON.stringify(await rt.messages(parent)), (text) => text.includes("PARENT-DONE") && text.includes("CHILD-DONE"));
+    assert.equal((await allSessions(rt)).length, 2);
+  });
+
+  // The window of the stand-in's model is 100000: OpenCode's own ceiling is 84000, so below it only the plugin asks for a compaction.
+  for (const [name, mark, prompt] of [["the threshold of the parent", MARK, 70_000], ["15,000 under the model's ceiling, with the default threshold", { cooldown: 0 }, 75_000]]) {
+    it(`compacts a subagent of a marked session at ${name}, and the subagent goes on`, async () => {
+      let rt;
+      rt = await start({
+        usage: { prompt: 100, completion: 10 },
+        respond({ body, tools }) {
+          const request = { body };
+          if (!tools.length) return { text: "title" };
+          if (textOfRole(request, "user").includes("SPAWN")) {
+            rt.setUsage({ prompt: 100, completion: 10 });
+            if (textOfRole(request, "tool")) return { text: "PARENT-DONE" };
+            return { tool: { name: "subagent", args: { agent: "general", description: "child", prompt: "CHILD-TASK: read the file" } } };
+          }
+          if (JSON.stringify(body.messages).includes("nu într-o sesiune nouă")) {
+            rt.setUsage({ prompt: 100, completion: 10 });
+            return { text: "CHILD-DONE" };
+          }
+          rt.setUsage({ prompt, completion: 10 });
+          return { tool: { name: "read", args: { path: join(rt.ws, "a.txt") } } };
+        },
+      });
+      writeFileSync(join(rt.ws, "a.txt"), "hello\n");
+      const parent = await rt.session("parent", { metadata: { apana: { auto: mark } } });
+      await rt.prompt(parent, "SPAWN");
+      await until("the parent never got the answer of the compacted subagent", async () => JSON.stringify(await rt.messages(parent)), (text) => text.includes("PARENT-DONE") && text.includes("CHILD-DONE"));
+      const sessions = await allSessions(rt);
+      assert.equal(sessions.length, 2);
+      const done = await compactions(rt, sessions.find((x) => x.parentID === parent).id);
+      assert.equal(done.length, 1, JSON.stringify(done).slice(0, 600));
+      noteSummary(done[0]);
+      assert.match(autoLog(rt), /subagent at \d+ tokens >= \d+; asked for a compaction/);
+    });
+  }
+
+  it("replaces /compact by the handoff note in the same session", async () => {
+    const rt = await start({ usage: { prompt: 100, completion: 10 } });
+    const id = await rt.session("manual");
+    await rt.prompt(id, "do the task");
+    await until("the turn did not end", () => getSession(rt, id), (x) => x?.outcome === "succeeded");
+    const before = rt.mainRequests().length;
+    const res = await rt.api("POST", `/api/session/${id}/compact`, {});
+    assert.ok(res.status < 300, res.text);
+    const done = await until("no compaction was recorded", () => compactions(rt, id), (c) => c.length && c.at(-1).status !== "running");
+    noteSummary(done.at(-1));
+    // No model was asked for a summary: the one request with the history is the turn itself (the title request aside).
+    assert.equal(rt.mainRequests().length, before);
+    assert.ok(!rt.requests().slice(2).length, "a request was made for the compaction");
+    assert.equal((await allSessions(rt)).length, 1);
+  });
+
+  /** A session with one long tool result, then /compact: what the compaction recorded. */
+  async function compactAfterRead(options, metadata) {
+    let rt;
+    rt = await start({
+      usage: { prompt: 100, completion: 10 },
+      respond({ body, tools }) {
+        const request = { body };
+        if (!tools.length) return { text: "title" };
+        if (textOfRole(request, "tool")) return { text: "read it" };
+        return { tool: { name: "read", args: { path: join(rt.ws, "big.txt") } } };
+      },
+      ...options,
+    });
+    writeFileSync(join(rt.ws, "big.txt"), "a line of the big file\n".repeat(1500));
+    const id = await rt.session("compacted", { metadata });
+    await rt.prompt(id, "read big.txt");
+    await until("the turn did not end", () => getSession(rt, id), (x) => x?.outcome === "succeeded");
+    const before = rt.requests().length;
+    const res = await rt.api("POST", `/api/session/${id}/compact`, {});
+    assert.ok(res.status < 300, res.text);
+    const done = await until("no compaction was recorded", () => compactions(rt, id), (c) => c.length && c.at(-1).status !== "running");
+    return { rt, entry: done.at(-1), asked: rt.requests().length - before };
+  }
+
+  it("fails the compaction and asks no model when the note cannot be written", async () => {
+    const file = join(tempDir("apana-auto-nodir-"), "file");
+    writeFileSync(file, "");
+    const { rt, entry, asked } = await compactAfterRead({}, { apana: { auto: { ...MARK, dir: file } } });
+    assert.equal(entry.status, "failed", JSON.stringify(entry).slice(0, 600));
+    assert.equal(asked, 0);
+    assert.match(autoLog(rt), /compaction in the same session failed/);
+  });
+
+  it("leaves the compaction to OpenCode with APANA_OPENCODE_AUTO=0 in the server's environment", async () => {
+    const { rt, entry, asked } = await compactAfterRead({ env: { APANA_OPENCODE_AUTO: "0" } });
+    // The stand-in's reply is no summary, so OpenCode may refuse it: what matters is that it asked its model.
+    assert.ok(asked > 0, JSON.stringify(entry).slice(0, 600));
+    assert.doesNotMatch(entry.summary ?? "", /HANDOFF\.md/);
+    assert.deepEqual(notes(rt), []);
+  });
+
+  it("keeps the verified transcript of a review-diff reviewer over the handoff note", async () => {
+    const { entry, asked } = await compactAfterRead({}, { apana: { review: "diff" } });
+    assert.equal(entry.status, "completed", JSON.stringify(entry).slice(0, 600));
+    assert.doesNotMatch(entry.summary, /nu într-o sesiune nouă/);
+    assert.equal(asked, 0);
+  });
+
+  it("never hands off a session that is not marked, however large its context (also one that has other apana metadata)", async () => {
     const rt = await start({ usage: { prompt: 250_000, completion: 10 } });
     const id = await rt.session("plain", { metadata: { keep: 1, apana: { other: true } } });
     const seen = await quietTurn(rt, id);
     assert.equal(seen.session.metadata?.apana?.next, undefined);
-    assert.deepEqual(seen.notes, []);
-    assert.doesNotMatch(seen.log, /handoff/);
+    assert.doesNotMatch(seen.log, /handoff \(/); // a note may be written: it is the summary of a compaction in place
     assert.equal(seen.marked, 0);
   });
 
@@ -412,13 +548,4 @@ describe("opencode-auto on a real OpenCode 2.4.x", { skip: reason, timeout: 6000
     assert.doesNotMatch(seen.log, /handoff/);
   });
 
-  it("stops at once when the `enabled` file is removed, in a server that is already running", async () => {
-    const rt = await start({ usage: { prompt: 70_000, completion: 10 } });
-    rmSync(join(rt.dir, "state", "opencode", "apana", "auto", "enabled"));
-    const id = await rt.session("off", { metadata: { apana: { auto: MARK } } });
-    const seen = await quietTurn(rt, id);
-    assert.equal(seen.session.metadata?.apana?.next, undefined);
-    assert.deepEqual(seen.notes, []);
-    assert.doesNotMatch(seen.log, /handoff/);
-  });
 });

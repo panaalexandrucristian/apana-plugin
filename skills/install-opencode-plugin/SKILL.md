@@ -5,7 +5,7 @@ description: "Installs and diagnoses the full Apana plugin for OpenCode, includi
 
 # Install the Apana plugin for OpenCode
 
-This installs Apana's server and terminal components together: its OpenCode skills, hooks, modes, compaction and Advisor. It does not install the `opencode-auto` launcher. `/apana:advisor` starts a consultation.
+This installs Apana's server and terminal components together: its OpenCode skills, hooks, modes, compaction and Advisor. The automatic handoff comes with it. `/apana:advisor` starts a consultation.
 
 Run the bundled Node.js installer from the affected OpenCode project (or pass `--directory DIR`). Run it from Claude Code for initial setup if OpenCode has not loaded Apana yet. Without either skill catalog, use the direct command in the repository README.
 

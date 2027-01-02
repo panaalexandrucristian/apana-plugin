@@ -14,7 +14,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SETUP = join(HERE, "..", "setup.mjs");
 const SKILL_DIR = join(HERE, "..", "..");
 const NAMES = STEPS.map((step) => step.name);
-const [PLUGIN, SHELL, MASK, RULES, SYNC, AUTO, MEM, PROMPT, RUST] = NAMES;
+const [PLUGIN, SHELL, MASK, RULES, SYNC, MEM, PROMPT, RUST] = NAMES;
 
 const FAKE_NODE = `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -26,7 +26,7 @@ appendFileSync(join(dir, "calls.log"), [name, args.join(" "), process.cwd()].joi
 const cfg = JSON.parse(readFileSync(join(dir, name + ".json"), "utf8"));
 const fixed = existsSync(join(dir, name + ".fixed"));
 const dry = args.includes("--dry-run");
-const kind = args.includes("--check") || (name === "install-opencode-auto" && dry) ? "check" : dry ? "preview" : "update";
+const kind = args.includes("--check") ? "check" : dry ? "preview" : "update";
 if (kind === "update") writeFileSync(join(dir, name + ".fixed"), "1");
 const r = (kind === "check" && fixed && cfg.checkAfter) || cfg[kind];
 process.stdout.write(r.o ?? "");
@@ -43,7 +43,7 @@ with open(os.path.join(d, "calls.log"), "a") as f:
 cfg = json.load(open(os.path.join(d, name + ".json")))
 fixed = os.path.exists(os.path.join(d, name + ".fixed"))
 dry = "--dry-run" in args
-kind = "check" if ("--check" in args or (name == "install-opencode-auto" and dry)) else ("preview" if dry else "update")
+kind = "check" if "--check" in args else ("preview" if dry else "update")
 if kind == "update":
     open(os.path.join(d, name + ".fixed"), "w").write("1")
 r = (kind == "check" and fixed and cfg.get("checkAfter")) or cfg[kind]
@@ -88,11 +88,10 @@ after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true 
 
 const OK = { s: 0, o: "ok fine\n" };
 const DRIFT = { s: 1, o: "warn something differs\n" };
-const AUTO_CLEAN = { s: 0, o: "ok /x/link -> /y: unchanged\nok /rc: PATH block already there\n" };
 
 function defaults() {
   return Object.fromEntries(NAMES.map((name) => [name, {
-    check: name === AUTO ? AUTO_CLEAN : OK, checkAfter: name === AUTO ? AUTO_CLEAN : OK, update: { s: 0, o: "ok updated\n" }, preview: { s: 0, o: "info would write\n" },
+    check: OK, checkAfter: OK, update: { s: 0, o: "ok updated\n" }, preview: { s: 0, o: "info would write\n" },
   }]));
 }
 
@@ -140,28 +139,27 @@ function tree(overrides = {}, claude = {}) {
 const summary = (out) => out.split("\n").filter((line) => /^(ok|needs update|failed|not run)\s/.test(line));
 
 describe("check", () => {
-  it("visits all nine skills in order with the right arguments and exits 0 when all are ok", () => {
+  it("visits all eight skills in order with the right arguments and exits 0 when all are ok", () => {
     const { go, cwd } = tree();
     const r = go("--check");
     assert.equal(r.code, 0, r.out + r.err);
-    assert.deepEqual(r.calls, [`${PLUGIN} --check`, `${SHELL} --check`, `${MASK} --check`, `${RULES} --check`, `${SYNC} --check`, `${AUTO} --dry-run`, `${MEM} --check`, `${PROMPT} --check`, `${RUST} --check`]);
+    assert.deepEqual(r.calls, [`${PLUGIN} --check`, `${SHELL} --check`, `${MASK} --check`, `${RULES} --check`, `${SYNC} --check`, `${MEM} --check`, `${PROMPT} --check`, `${RUST} --check`]);
     assert.deepEqual(summary(r.out).map((line) => line.split(/\s+/)), NAMES.map((name) => ["ok", name]));
     assert.ok(r.cwds.every((c) => c === cwd), "children run in the caller's cwd");
   });
 
-  it("visits all nine when some are not ok and exits 1", () => {
+  it("visits all eight when some are not ok and exits 1", () => {
     const { go } = tree({
       [PLUGIN]: { check: { s: 1, o: "Apana is not active in this directory.\n" } },
       [SHELL]: { check: { s: 1, o: "fail invalid JSONC in opencode.jsonc\n" } },
       [MASK]: { check: { s: 2, o: "" } },
       [SYNC]: { check: DRIFT },
-      [AUTO]: { check: { s: 0, o: "ok /rc: would add the PATH block\n" } },
     });
     const r = go("--check");
     assert.equal(r.code, 1);
     assert.equal(r.calls.length, NAMES.length);
     assert.deepEqual(summary(r.out).map((line) => line.replace(/\s+/g, " ")), [
-      `needs update ${PLUGIN}`, `failed ${SHELL}`, `failed ${MASK}`, `ok ${RULES}`, `needs update ${SYNC}`, `needs update ${AUTO}`, `ok ${MEM}`, `ok ${PROMPT}`, `ok ${RUST}`,
+      `needs update ${PLUGIN}`, `failed ${SHELL}`, `failed ${MASK}`, `ok ${RULES}`, `needs update ${SYNC}`, `ok ${MEM}`, `ok ${PROMPT}`, `ok ${RUST}`,
     ]);
     assert.match(r.out, /Apana is not active/);
     assert.match(r.out, /fail invalid JSONC/);
@@ -192,22 +190,6 @@ describe("check", () => {
     assert.equal(r.code, 1);
     assert.match(r.out, new RegExp(`failed\\s+${RULES}`));
     assert.match(r.out, /does not exist/);
-  });
-
-  it("classifies the install-opencode-auto probe only by anchored change lines", () => {
-    for (const line of [
-      "ok /a b/plugins/apana-auto -> /src: would be new", "ok /a/plugins/apana-auto -> /src: would be updated", "ok /a/opencode-auto: would be updated",
-      "ok /a/enabled: would be new", "ok /home/.zshrc: would add the PATH block", "ok /home/.zshrc: would update the PATH block",
-    ]) {
-      const r = tree({ [AUTO]: { check: { s: 0, o: `${line}\n` } } }).go("--check");
-      assert.equal(summary(r.out).find((l) => l.endsWith(AUTO)).replace(/\s+/g, " "), `needs update ${AUTO}`, line);
-    }
-    const clean = tree({ [AUTO]: { check: { s: 0, o: "ok /would be new/link -> /src: unchanged\ninfo opencode would be new\nwarn no handoff would happen\n" } } }).go("--check");
-    assert.match(summary(clean.out).find((l) => l.endsWith(AUTO)), /^ok\s/);
-    const failing = tree({ [AUTO]: { check: { s: 1, o: "warn /rc is not a regular file\n" } } }).go("--check");
-    assert.match(summary(failing.out).find((l) => l.endsWith(AUTO)), /^failed\s/);
-    const fatal = tree({ [AUTO]: { check: { s: 2, o: "fail missing assets\n" } } }).go("--check");
-    assert.match(summary(fatal.out).find((l) => l.endsWith(AUTO)), /^failed\s/);
   });
 });
 
@@ -244,7 +226,6 @@ describe("update", () => {
     const { go } = tree({
       [PLUGIN]: { check: { s: 1, o: "Apana is not active in this directory.\n" } },
       [SYNC]: { check: DRIFT },
-      [AUTO]: { check: { s: 0, o: "ok /rc: would update the PATH block\n" } },
       [MEM]: { check: DRIFT },
     });
     const r = go();
@@ -253,12 +234,10 @@ describe("update", () => {
       `${PLUGIN} --check`, `${PLUGIN} --migrate`, `${PLUGIN} --check`,
       `${SHELL} --check`, `${MASK} --check`, `${RULES} --check`,
       `${SYNC} --check`, `${SYNC}`, `${SYNC} --check`,
-      `${AUTO} --dry-run`, `${AUTO}`, `${AUTO} --dry-run`,
       `${MEM} --check`, `${MEM}`, `${MEM} --check`,
       `${PROMPT} --check`, `${RUST} --check`,
     ]);
     assert.match(r.out, new RegExp(`${PLUGIN}: before=needs update, after=ok`));
-    assert.match(r.out, new RegExp(`${AUTO}: before=needs update, after=ok`));
     assert.match(r.out, new RegExp(`${MEM}: before=needs update, after=ok`));
     assert.match(r.out, new RegExp(`${SHELL}: up to date, unchanged`));
   });
@@ -268,7 +247,7 @@ describe("update", () => {
     assert.equal(r.code, 1);
     assert.deepEqual(r.calls, [`${PLUGIN} --check`, `${SHELL} --check`]);
     assert.match(r.out, new RegExp(`failed\\s+${SHELL}`));
-    for (const name of [MASK, RULES, SYNC, AUTO, MEM]) assert.match(r.out, new RegExp(`not run\\s+${name}`));
+    for (const name of [MASK, RULES, SYNC, MEM]) assert.match(r.out, new RegExp(`not run\\s+${name}`));
   });
 
   it("repairs the shell guard's non-executable bash through its writer", () => {
@@ -290,10 +269,10 @@ describe("update", () => {
     const r = tree({ [SYNC]: { check: DRIFT, checkAfter: { s: 1, o: "warn OpenCode's config does not list the folder in \"skills\"\n" } } }).go();
     assert.equal(r.code, 1);
     assert.deepEqual(r.calls.slice(-3), [`${SYNC} --check`, `${SYNC}`, `${SYNC} --check`]);
-    assert.ok(!r.calls.some((call) => call.startsWith(AUTO)));
+    assert.ok(!r.calls.some((call) => call.startsWith(MEM)));
     assert.match(r.out, new RegExp(`${SYNC}: before=needs update, after=needs update`));
     assert.match(r.out, /does not list the folder/);
-    assert.match(r.out, new RegExp(`not run\\s+${AUTO}`));
+    assert.match(r.out, new RegExp(`not run\\s+${MEM}`));
   });
 });
 
@@ -367,19 +346,17 @@ describe("dry run", () => {
     const { go, fake } = tree({
       [PLUGIN]: { check: { s: 1, o: "Apana is not active in this directory.\n" }, preview: { s: 0, o: "Would link /x\n" } },
       [SYNC]: { check: DRIFT },
-      [AUTO]: { check: { s: 0, o: "ok /enabled: would be new\n" } },
       [MEM]: { check: DRIFT },
     });
     const r = go("--dry-run");
     assert.equal(r.code, 0, r.out);
     assert.deepEqual(r.calls, [
       `${PLUGIN} --check`, `${PLUGIN} --migrate --dry-run`, `${SHELL} --check`, `${MASK} --check`, `${RULES} --check`,
-      `${SYNC} --check`, `${SYNC} --dry-run`, `${AUTO} --dry-run`, `${MEM} --check`, `${MEM} --dry-run`,
+      `${SYNC} --check`, `${SYNC} --dry-run`, `${MEM} --check`, `${MEM} --dry-run`,
       `${PROMPT} --check`, `${RUST} --check`,
     ]);
-    assert.ok(!existsSync(join(fake, `${PLUGIN}.fixed`)) && !existsSync(join(fake, `${SYNC}.fixed`)) && !existsSync(join(fake, `${AUTO}.fixed`)));
+    assert.ok(!existsSync(join(fake, `${PLUGIN}.fixed`)) && !existsSync(join(fake, `${SYNC}.fixed`)));
     assert.match(r.out, /Would link \/x/);
-    assert.match(r.out, /would be new/);
     assert.match(r.out, /nothing was written/);
   });
 
@@ -426,77 +403,9 @@ describe("arguments", () => {
   });
 });
 
-/** A checkout-shaped tree (not under plugins/cache) with fakes for skills 1-5 and the real install-opencode-auto, in a throw-away home. */
-function realAutoTree() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "setup auto ")));
-  roots.push(root);
-  const repo = join(root, "repo");
-  const skills = join(repo, "skills");
-  const home = join(root, "home");
-  const fake = join(root, "fake");
-  for (const folder of [fake, join(home, ".config"), join(home, ".local", "state")]) mkdirSync(folder, { recursive: true });
-  mkdirSync(join(skills, "opencode-setup", "scripts"), { recursive: true });
-  copyFileSync(SETUP, join(skills, "opencode-setup", "scripts", "setup.mjs"));
-  const config = defaults();
-  for (const step of STEPS.slice(0, 5)) {
-    mkdirSync(join(skills, step.name, "scripts"), { recursive: true });
-    writeFileSync(join(skills, step.name, "scripts", step.file), step.file.endsWith(".py") ? FAKE_PY : FAKE_NODE);
-    writeFileSync(join(fake, `${step.name}.json`), JSON.stringify(config[step.name]));
-  }
-  const realAuto = join(SKILL_DIR, "..", AUTO);
-  for (const part of ["scripts/install.py", "assets/opencode-auto"]) {
-    mkdirSync(dirname(join(skills, AUTO, part)), { recursive: true });
-    copyFileSync(join(realAuto, part), join(skills, AUTO, part));
-  }
-  for (const part of ["opencode-auto/server.js", "opencode-auto/tui.js", "private/opencode-auto/server.mjs",
-    "private/opencode-auto/cache.mjs", "private/opencode-auto/tui.mjs",
-    "private/opencode/handoff.mjs", "private/opencode/window.mjs",
-    "skills/compact-handoff/scripts/make_context.py", "skills/compact-handoff/scripts/resume_index.py"]) {
-    mkdirSync(dirname(join(repo, part)), { recursive: true });
-    writeFileSync(join(repo, part), "");
-  }
-  const env = {
-    PATH: `${fakeClaude(root)}:${process.env.PATH}`, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_STATE_HOME: join(home, ".local", "state"),
-    ZDOTDIR: home, FAKE_DIR: fake,
-  };
-  const install = () => spawnSync("python3", ["-I", join(skills, AUTO, "scripts", "install.py")], { cwd: root, env, encoding: "utf8" });
-  const go = (...args) => spawnSync(process.execPath, [join(skills, "opencode-setup", "scripts", "setup.mjs"), ...args], { cwd: root, env, encoding: "utf8" });
-  const link = join(home, ".config", "opencode", "plugins", "apana-auto");
-  const conflict = () => { rmSync(link, { force: true }); mkdirSync(link, { recursive: true }); };
-  return { go, install, conflict, home, launcher: join(home, ".config", "opencode", "opencode-auto", "opencode-auto") };
-}
-
-describe("install-opencode-auto through its real installer", () => {
-  const status = (out) => summary(out).find((line) => line.includes(AUTO)).match(/^(ok|needs update|failed|not run)\s/)[1];
-
-  it("is ok when installed and needs an update on a fresh home", () => {
-    const current = realAutoTree();
-    current.install();
-    assert.equal(status(current.go("--check").stdout), "ok");
-    assert.equal(status(realAutoTree().go("--check").stdout), "needs update");
-  });
-
-  it("fails, and runs no installer, when plugins/apana-auto is not a link, with or without another change to make", () => {
-    const changeToo = realAutoTree();
-    changeToo.conflict();
-    const checked = changeToo.go("--check");
-    assert.equal(status(checked.stdout), "failed", checked.stdout);
-    assert.match(checked.stdout, /exists and is not a link/);
-    const updated = changeToo.go();
-    assert.equal(updated.status, 1, updated.stdout);
-    assert.match(updated.stdout, new RegExp(`failed\\s+${AUTO}: the check failed; nothing was run for it`));
-    assert.ok(!existsSync(changeToo.launcher), "the installer did not run");
-
-    const conflictOnly = realAutoTree();
-    conflictOnly.install();
-    conflictOnly.conflict();
-    assert.equal(status(conflictOnly.go("--check").stdout), "failed");
-  });
-});
-
 describe("the skill itself", () => {
-  it("finds the nine real scripts next to it, in setup order", () => {
-    assert.deepEqual(NAMES, ["install-opencode-plugin", "opencode-shell-guard", "opencode-tool-mask", "opencode-claude-rules", "opencode-plugin-skills-sync", "install-opencode-auto", "opencode-claude-mem", "opencode-agent-prompt", "opencode-rust-read"]);
+  it("finds the eight real scripts next to it, in setup order", () => {
+    assert.deepEqual(NAMES, ["install-opencode-plugin", "opencode-shell-guard", "opencode-tool-mask", "opencode-claude-rules", "opencode-plugin-skills-sync", "opencode-claude-mem", "opencode-agent-prompt", "opencode-rust-read"]);
     for (const step of STEPS) assert.ok(existsSync(join(SKILL_DIR, "..", step.name, "scripts", step.file)), step.name);
   });
 

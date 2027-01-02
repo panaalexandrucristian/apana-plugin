@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -99,13 +99,11 @@ it("reconciles a missed event on reconnect and retries a failed route change", a
 });
 
 describe("the environment", () => {
-  it("is automatic only when the launcher set the variable", () => {
-    assert.equal(isAuto({}), false);
-    assert.equal(isAuto({ APANA_OPENCODE_AUTO: "" }), false);
+  it("is automatic unless the variable is \"0\"", () => {
+    for (const env of [{}, { APANA_OPENCODE_AUTO: "1" }, { APANA_OPENCODE_AUTO: "" }]) assert.equal(isAuto(env), true);
     assert.equal(isAuto({ APANA_OPENCODE_AUTO: "0" }), false);
-    assert.equal(isAuto({ APANA_OPENCODE_AUTO: "1" }), true);
   });
-  it("turns the settings of the launcher into the mark: numbers as numbers, text as text, anything else left out", () => {
+  it("turns the settings of the environment into the mark: numbers as numbers, text as text, anything else left out", () => {
     assert.deepEqual(markOf({}), {});
     assert.deepEqual(
       markOf({
@@ -132,7 +130,7 @@ describe("setup", () => {
   });
   it("follows nothing without the variable: no subscription, so no move, no toast, no archive when `next` appears", async () => {
     const fake = fakeTui({ route: open("ses_a"), sessions: { ses_a: {} } });
-    const auto = await start(fake, {});
+    const auto = await start(fake, { APANA_OPENCODE_AUTO: "0" });
     await auto.check();
     fake.metadataEvent("ses_a", { apana: { next: "ses_b" } });
     await flush();
@@ -244,7 +242,7 @@ describe("marking the open session", () => {
 describe("a plain window (no variable) takes the mark off the session it opens", () => {
   // The mark outlives the window that set it (the new session of a chain carries it, and a marked session can be reopened in a plain `opencode`),
   // and a plain window cannot follow a handoff: measured 2026-11-21 (n=1), the server handed such a session off and refused its tool calls on screen.
-  const PLAIN = {};
+  const PLAIN = { APANA_OPENCODE_AUTO: "0" };
 
   it("removes the mark and keeps the rest of the metadata", async () => {
     const fake = fakeTui({ route: open("ses_a"), sessions: { ses_a: { metadata: { keep: 1, apana: { other: true, auto: { tokens: 90000, chain: 3 } } } } } });
@@ -430,7 +428,7 @@ describe("following a handoff", () => {
     assert.deepEqual(lines, ["automatic window started", "could not move the window from ses_a to ses_b (injected)", "moved the window from ses_a to ses_b"]);
     auto.dispose();
     const plainLines = [];
-    const plain = await start(fakeTui({ route: open("ses_a"), sessions: { ses_a: {} } }), {}, { log: (line) => plainLines.push(line) });
+    const plain = await start(fakeTui({ route: open("ses_a"), sessions: { ses_a: {} } }), { APANA_OPENCODE_AUTO: "0" }, { log: (line) => plainLines.push(line) });
     await plain.check();
     assert.deepEqual(plainLines, []);
     plain.dispose();
@@ -555,7 +553,7 @@ describe("the sidebar line", () => {
       calls.push({ context, label });
       return () => (removed += 1);
     };
-    const plain = await start(fake, {}, { sidebar });
+    const plain = await start(fake, { APANA_OPENCODE_AUTO: "0" }, { sidebar });
     assert.equal(calls.length, 1);
     assert.equal(calls[0].context, fake.context);
     assert.equal(calls[0].label, sidebarLabel);
@@ -582,4 +580,44 @@ describe("the sidebar line", () => {
     assert.ok(fake.store.get("s1").metadata.apana.auto);
     auto.dispose();
   });
+});
+
+it("keeps the window going when the router and the log cannot be used", async () => {
+  const broken = fakeTui({ route: open("ses_a"), sessions: { ses_a: { metadata: { apana: { auto: {}, next: "ses_b" } } } } });
+  broken.state.failNavigate = true;
+  // The default log, pointed at a place it cannot write.
+  const plugin = await setupAutoTui(broken.context, { ...AUTO, XDG_STATE_HOME: "/dev/null" }, { pollMs: 0 });
+  await flush();
+  broken.context.ui.router.current = () => { throw new Error("no route"); };
+  broken.metadataEvent("ses_a", { apana: { auto: {}, next: "ses_b" } });
+  await flush();
+  assert.deepEqual(broken.calls.navigate, []);
+  plugin.dispose();
+});
+
+it("follows the successor announced for the session the window shows", async () => {
+  const fake = fakeTui({ route: open("ses_a"), sessions: { ses_a: { metadata: { apana: { auto: {} } } } } });
+  const plugin = await start(fake);
+  await flush();
+  fake.store.get("ses_a").metadata.apana.next = "ses_b";
+  fake.metadataEvent("ses_a", fake.store.get("ses_a").metadata);
+  await flush();
+  fake.metadataEvent("ses_a", fake.store.get("ses_a").metadata);
+  await flush();
+  assert.deepEqual(fake.state.route, open("ses_b"));
+  plugin.dispose();
+});
+
+it("keeps a successor announced before the open session has been read, and follows it", async () => {
+  const fake = fakeTui({ route: open("ses_a"), sessions: { ses_a: { metadata: { apana: { auto: {} } } } } });
+  const get = fake.context.client.session.get;
+  const first = Promise.withResolvers();
+  let reads = 0;
+  fake.context.client.session.get = async (input) => { if ((reads += 1) === 1) await first.promise; return get(input); };
+  const plugin = await start(fake);
+  fake.metadataEvent("ses_a", { apana: { auto: {}, next: "ses_b" } });
+  first.resolve();
+  await flush();
+  assert.deepEqual(fake.state.route, open("ses_b"));
+  plugin.dispose();
 });

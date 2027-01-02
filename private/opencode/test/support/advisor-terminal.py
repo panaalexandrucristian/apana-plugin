@@ -4,7 +4,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "skills" / "install-opencode-auto" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "opencode-auto"))
 from live_check import Terminal, until  # noqa: E402
 
 

@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""live_check.py: opencode-auto in a real TUI, on a pseudo-terminal, against a private server and a stand-in model.
+"""live_check.py: the automatic handoff in a real TUI, on a pseudo-terminal, against a private server and a stand-in model.
 
     live_check.py [--keep] [--only auto|background|plain|parallel] [--opencode NAME_OR_PATH]
 
 What it does, in a throw-away folder for each scenario (own HOME and XDG folders: nothing of yours is read or written, and no
 credentials or network beyond 127.0.0.1 are involved, so it costs nothing):
-  1. starts `opencode serve` with the plugin folder linked into plugins/ and the `enabled` file in place, and a stand-in provider (OpenAI chat
+  1. starts `opencode serve` with this repository linked into plugins/ as the apana plugin, and a stand-in provider (OpenAI chat
      completions, streaming) whose reported token usage this script controls;
-  2. the automatic window: starts the launcher of this repository (assets/opencode-auto) as a TUI connected to that server, on the session it
+  2. the automatic window: starts a plain `opencode` (no variable) as a TUI connected to that server, on the session it
      opens; waits until the TUI has marked the session, makes the stand-in report a context over the threshold and sends a prompt; checks that
      the plugin made a handoff (`next` on the old session, a note, a new session), that the SAME TUI process then shows the new session on
      screen with the toast, that the old session was archived and the new one was not, and that no second handoff happened;
    3. with no TUI left (OpenCode 2.6.x): checks that the server archives the old session, keeps its transcript and leaves unrelated sessions alone;
-   4. the plain window: starts a plain `opencode` (no variable) on a session that already carries the mark, as the new session of a chain or one
+   4. the plain window: starts a plain `opencode` (`APANA_OPENCODE_AUTO=0`) on a session that already carries the mark, as the new session of a chain or one
      marked by an earlier automatic window does; checks that the TUI took the mark off and that a context over the threshold then makes no
      handoff (a plain window cannot follow one, and the old session would refuse every tool call).
 
-It starts processes and uses a terminal of 45x160, so it is not part of `npm test`; run it after a change to the TUI part or to the launcher.
+It starts processes and uses a terminal of 45x160, so it is not part of `npm test`; run it after a change to the TUI part.
 Exit codes: 0 every check passed, 1 a check failed, 2 it could not run (no compatible OpenCode, no free port, the server did not start).
 """
 import argparse, base64, fcntl, json, os, pty, re, select, shlex, shutil, signal, socket, struct, subprocess, sys, tempfile, termios, threading, time
@@ -25,8 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-LAUNCHER = os.path.join(HERE, "..", "assets", "opencode-auto")
+REPO = os.path.dirname(os.path.dirname(HERE))
 PASSWORD = "live-check"
 THRESHOLD = 60000          # the mark; the stand-in's model has a window of 100000, so OpenCode's own ceiling is 84000
 OVER = 70000
@@ -146,13 +145,14 @@ def until(read, ok, seconds, step=0.4):
 
 
 class Rig:
-    """A private server in its own throw-away folder, with the plugin linked in, the `enabled` file and a stand-in provider."""
+    """A private server in its own throw-away folder, with the plugin linked in and a stand-in provider."""
     def __init__(self, binary, name):
         self.root = tempfile.mkdtemp(prefix="apana-live-%s-" % name)
         for folder in ("config/opencode/plugins", "data", "cache", "state/opencode/apana/auto", "tmp", "ws", "home"):
             os.makedirs(self.sub(*folder.split("/")), exist_ok=True)
-        os.symlink(os.path.join(REPO, "opencode-auto"), self.sub("config", "opencode", "plugins", "apana-auto"))
-        open(self.sub("state", "opencode", "apana", "auto", "enabled"), "w").close()
+        os.symlink(REPO, self.sub("config", "opencode", "plugins", "apana"))
+        if name == "auto":
+            self.old_install()
         self.stand_in = StandIn()
         threading.Thread(target=self.stand_in.serve_forever, daemon=True).start()
         config = {
@@ -179,6 +179,15 @@ class Rig:
 
     def sub(self, *names):
         return os.path.join(self.root, *names)
+
+    def old_install(self):
+        """What the former separate install leaves after the update: a dangling link, the launcher, the `enabled` file and the PATH block."""
+        os.symlink(self.sub("gone"), self.sub("config", "opencode", "plugins", "apana-auto"))
+        os.makedirs(self.sub("config", "opencode", "opencode-auto"))
+        open(self.sub("config", "opencode", "opencode-auto", "opencode-auto"), "w").close()
+        open(self.sub("state", "opencode", "apana", "auto", "enabled"), "w").close()
+        with open(self.sub("home", ".zshrc"), "w") as f:
+            f.write("export A=1\n\n# >>> opencode-auto >>>\nexport PATH=/x:$PATH\n# <<< opencode-auto <<<\n")
 
     def api(self, method, path, body=None):
         request = urllib.request.Request(self.base + path, method=method, headers=self.headers, data=None if body is None else json.dumps(body).encode())
@@ -240,15 +249,20 @@ class Rig:
 
 
 def auto_window(rig):
-    """The launcher's window marks the session it opens, hands it off over the threshold and moves to the new session."""
+    """A plain window marks the session it opens, hands it off over the threshold and moves to the new session."""
     old = rig.first_turn()
     tui_env = rig.tui_env(APANA_OPENCODE_AUTO_TOKENS=str(THRESHOLD), APANA_OPENCODE_AUTO_COOLDOWN="0", APANA_OPENCODE_AUTO_MAX="1")
-    rig.terminal = terminal = Terminal(["/bin/sh", LAUNCHER, "--server", rig.base, "--session", old, rig.sub("ws")], tui_env, rig.sub("ws"))
+    rig.terminal = terminal = Terminal([BINARY, "--server", rig.base, "--session", old, rig.sub("ws")], tui_env, rig.sub("ws"))
     tui_pid = terminal.pid
     marked = until(lambda: rig.session(old).get("metadata", {}).get("apana", {}).get("auto"), bool, 30)
     if not check(bool(marked), "the TUI marked the session it opened", str(rig.session(old).get("metadata"))):
         rig.show_failure()
-    check(bool(marked) and marked.get("tokens") == THRESHOLD, "the mark carries the settings of the launcher", str(marked))
+    check(bool(marked) and marked.get("tokens") == THRESHOLD, "the mark carries the settings of the environment", str(marked))
+
+    left = [rig.sub("config", "opencode", "plugins", "apana-auto"), rig.sub("config", "opencode", "opencode-auto"), rig.sub("state", "opencode", "apana", "auto", "enabled")]
+    until(lambda: [p for p in left if os.path.lexists(p)], lambda found: not found, 30)
+    check(not any(os.path.lexists(p) for p in left) and open(rig.sub("home", ".zshrc")).read() == "export A=1\n",
+          "the former separate install was removed by itself", rig.auto_log()[-600:])
 
     rig.stand_in.usage = {"prompt": OVER, "completion": 10}
     before = len(terminal.text())
@@ -277,9 +291,9 @@ def auto_window(rig):
 
 
 def plain_window(rig):
-    """A plain `opencode` on a session that carries the mark takes the mark off, so that no handoff leaves this window behind."""
+    """`APANA_OPENCODE_AUTO=0 opencode` on a session that carries the mark takes the mark off, so that no handoff leaves this window behind."""
     old = rig.first_turn(metadata={"keep": 1, "apana": {"other": True, "auto": {"tokens": THRESHOLD, "cooldown": 0, "max": 3, "chain": 2}}})
-    rig.terminal = terminal = Terminal([BINARY, "--server", rig.base, "--session", old, rig.sub("ws")], rig.tui_env(), rig.sub("ws"))
+    rig.terminal = terminal = Terminal([BINARY, "--server", rig.base, "--session", old, rig.sub("ws")], rig.tui_env(APANA_OPENCODE_AUTO="0"), rig.sub("ws"))
     metadata = until(lambda: rig.session(old).get("metadata", {}), lambda m: "auto" not in m.get("apana", {}), 30)
     if not check("auto" not in metadata.get("apana", {}), "the plain TUI took the mark off the session it opened", str(metadata)):
         rig.show_failure()
@@ -292,7 +306,7 @@ def plain_window(rig):
     time.sleep(8)   # a handoff takes about 3 s from the end of the step
     meta = rig.session(old).get("metadata", {})
     check("next" not in meta.get("apana", {}), "no handoff over the threshold: the old session has no `next`", str(meta))
-    check(rig.notes() == [] and "handoff (" not in rig.auto_log(), "no note was written and the log has no handoff", " | ".join(rig.auto_log().splitlines())[-600:])
+    check("handoff (" not in rig.auto_log(), "the log has no handoff (a note may be the summary of a compaction in place)", " | ".join(rig.auto_log().splitlines())[-600:])
     check(not rig.session(old).get("time", {}).get("archived"), "the session the window shows is not archived")
     check(terminal.alive(), "the plain TUI is still running")
 
@@ -301,9 +315,9 @@ def background_handoff(rig):
     old = rig.first_turn()
     unrelated = rig.first_turn()
     env = rig.tui_env(APANA_OPENCODE_AUTO_TOKENS=str(THRESHOLD), APANA_OPENCODE_AUTO_MAX="1")
-    rig.terminal = Terminal(["/bin/sh", LAUNCHER, "--server", rig.base, "--session", old, rig.sub("ws")], env, rig.sub("ws"))
+    rig.terminal = Terminal([BINARY, "--server", rig.base, "--session", old, rig.sub("ws")], env, rig.sub("ws"))
     if not check(bool(until(lambda: rig.session(old).get("metadata", {}).get("apana", {}).get("auto"), bool, 30)),
-                 "the launcher marked the source"):
+                 "the window marked the source"):
         rig.show_failure()
         return
     rig.terminal.kill()
@@ -353,7 +367,7 @@ os.execv(sys.executable, [sys.executable, *args])
     env = rig.tui_env(APANA_OPENCODE_AUTO_TOKENS=str(THRESHOLD), APANA_OPENCODE_AUTO_COOLDOWN="60",
                       APANA_OPENCODE_AUTO_MAX="1", APANA_OPENCODE_AUTO_SKILLS="all")
     for source in sources:
-        rig.extra_terminals.append(Terminal(["/bin/sh", LAUNCHER, "--server", rig.base, "--session", source, rig.sub("ws")], env, rig.sub("ws")))
+        rig.extra_terminals.append(Terminal([BINARY, "--server", rig.base, "--session", source, rig.sub("ws")], env, rig.sub("ws")))
     def apana(sid):
         return (rig.session(sid).get("metadata") or {}).get("apana", {})
     if not check(bool(until(lambda: all(apana(s).get("auto") for s in sources), bool, 30)), "both parallel windows marked their source"):
@@ -388,7 +402,7 @@ os.execv(sys.executable, [sys.executable, *args])
 
 def main():
     global BINARY
-    ap = argparse.ArgumentParser(description="Run opencode-auto in a real TUI against a private server and a stand-in model.")
+    ap = argparse.ArgumentParser(description="Run the automatic handoff in a real TUI against a private server and a stand-in model.")
     ap.add_argument("--opencode", default=os.environ.get("APANA_OPENCODE", "opencode"), help="the opencode binary (default: opencode on PATH)")
     ap.add_argument("--keep", action="store_true", help="keep the throw-away folders and print their paths")
     ap.add_argument("--only", choices=("auto", "background", "plain", "parallel"), help="run one scenario only")

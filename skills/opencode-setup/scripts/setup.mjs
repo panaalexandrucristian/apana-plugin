@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const SKILLS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TIMEOUT_MS = 120_000;
 
-/** The skills in the order they run. `check`, `update` and `preview` are the arguments of each script; skill 6 has no --check.
+/** The skills in the order they run. `check`, `update` and `preview` are the arguments of each script.
  * `timeoutMs` replaces the default for a script whose update runs a slow installer. */
 export const STEPS = Object.freeze([
   { name: "install-opencode-plugin", file: "install.mjs", check: ["--check"], update: ["--migrate"], preview: ["--migrate", "--dry-run"] },
@@ -19,7 +19,6 @@ export const STEPS = Object.freeze([
   { name: "opencode-tool-mask", file: "tool-mask.mjs", check: ["--check"], update: [], preview: ["--dry-run"] },
   { name: "opencode-claude-rules", file: "claude-rules.mjs", check: ["--check"], update: [], preview: ["--dry-run"] },
   { name: "opencode-plugin-skills-sync", file: "install.py", check: ["--check"], update: [], preview: ["--dry-run"], warnOnlyPreview: true },
-  { name: "install-opencode-auto", file: "install.py", check: ["--dry-run"], update: [], preview: null, probe: true },
   { name: "opencode-claude-mem", file: "claude-mem.mjs", check: ["--check"], update: [], preview: ["--dry-run"], timeoutMs: 20 * 60_000 },
   { name: "opencode-agent-prompt", file: "agent-prompt.mjs", check: ["--check"], update: [], preview: ["--dry-run"] },
   { name: "opencode-rust-read", file: "install.mjs", check: ["--check"], update: [], preview: ["--dry-run"], timeoutMs: 30 * 60_000 },
@@ -28,7 +27,6 @@ export const STEPS = Object.freeze([
 const USAGE = "usage: setup.mjs [--check | --dry-run]; with no argument it updates";
 const FAIL_LINE = /^fail\s/m;
 const SHELL_REPAIRABLE = /^fail\s+"shell" is .*, which is not an executable bash$/;
-const AUTO_CHANGE = /^ok\s+.*: would (?:be new|be updated|add the PATH block|update the PATH block)$/m;
 
 /** The plugin update that runs before the steps, and the variable that tells the copy it hands over to not to run it again. */
 export const PLUGIN_COMMANDS = Object.freeze([["plugin", "marketplace", "update", "apana-private"], ["plugin", "update", "apana@apana-private"]]);
@@ -87,10 +85,6 @@ function exec(skillsDir, step, args, { env, cwd }) {
 /** ok, needs update or failed, from the exit status and the lines of one check run. */
 function classify(step, run) {
   if (run.launch) return "failed";
-  if (step.probe) {
-    if (run.status !== 0 || FAIL_LINE.test(run.stdout)) return "failed";
-    return AUTO_CHANGE.test(run.stdout) ? "needs update" : "ok";
-  }
   if (run.status === 0) return "ok";
   if (run.status !== 1 || run.stderr.trim()) return "failed";
   const fails = run.stdout.split("\n").filter((line) => /^fail\s/.test(line));
@@ -166,7 +160,7 @@ export function run(argv, { env = process.env, cwd = process.cwd(), skillsDir = 
       detail.push(details(`${step.name} check`, before.result));
       failed = true;
     } else if (mode === "dry-run") {
-      const preview = step.probe ? before.result : exec(skillsDir, step, step.preview, opts);
+      const preview = exec(skillsDir, step, step.preview, opts);
       if (!previewOk(step, preview)) {
         summary.push(`${"failed".padEnd(12)} ${step.name}: the preview failed`);
         detail.push(details(`${step.name} preview`, preview));
