@@ -11,6 +11,8 @@ Skills and hooks that do not need the jev plugin, split out of `panaalexandrucri
 
 ### Plugin version
 
+`0.70.0` for the automatic handoff shipping inside the plugin and replacing OpenCode's compaction (see «opencode-auto»), claude-mem being reduced to an on-demand uninstall (see «opencode-claude-mem») and `apana-build` becoming the default agent (see «opencode-setup»).
+
 `0.69.0` for restoring the opt-in `raspuns-50` skill and removing its format from the managed `apana-build` prompt (see «opencode-setup»).
 
 `0.68.0` for installing the concise OpenCode build prompt with the 50+50 format through setup and retiring the separate `raspuns-50` skill (see «opencode-setup»).
@@ -1101,6 +1103,8 @@ Scripts 2, 3 and 6 link OpenCode to the copy they run from, so `setup.mjs` run f
 
 *Opt-in reply format (`0.69.0`).* The managed prompt opens by identifying the OpenCode coding harness and no longer sets a reply length. The previous text is recognized only to clear an exact legacy override on `build`. The original `raspuns-50` skill is available again by explicit request.
 
+*`apana-build` is the default agent, and claude-mem left setup (`0.70.0`).* Owner decisions (2027-01-02). The terminal entry (`opencode-tui.js`) calls `makeDefaultOnce` of `agent-prompt.mjs`: once per computer (marker `<state>/opencode/apana/default-agent-set`) it writes `default_agent: "apana-build"` to the global config, with the agent's prompt when there is none and a backup; a default already named in either global config file stays. Setup has seven steps; it no longer installs, checks or repairs claude-mem. *Measured on 2027-01-02* (OpenCode 2.6.7, isolated HOME and XDG folders, stand-in provider, n=1): the default was written and the terminal showed `apana-build`. The same run first failed with no visible message: inside the terminal `process.argv[1]` is a virtual path that `existsSync` accepts and `realpathSync` rejects, so a run-as-script guard threw while being imported. The guards of the two imported scripts now treat that error as "imported"; Node cannot reproduce it, so no unit test covers it.
+
 ## opencode-rust-read
 
 The initial release built the pinned npm OpenCode 2.4.4 release for macOS ARM64 and installed a separate launcher. Rust drives the regular file-read sequence, formats numbered text and scans LF bytes in the OpenCode process. The original TypeScript services handle authorization, routing, file access and paging policy. TypeScript is also the automatic fallback when the native library cannot load. The installer leaves the npm executable in place; the managed launcher takes over the shared service only on an explicit restart, and restarting through the npm executable restores stock behavior.
@@ -1150,3 +1154,5 @@ Verified in the 17.3.0 source (read 2026-12-08): the installer registers and ena
 - `SKIP_TOOLS` tested against enqueued `type=observation` lines in `n=3` daily logs (measured): `282/5,497` (`5.1%`, `2026-12-28`), `60/1,741` (`3.4%`, `2026-12-29`), and `69/2,061` (`3.3%`, `2026-12-30`) newly skipped tool calls (`claude-mem_work_state_write`, `claude-mem_work_state_read`, `claude-mem_save_memory`, `claude-mem_search`, `question`).
 - Deduplication baseline (measured): `347` exact normalized-title duplicates exist across `31,160` DB observations; `oyt` TF-IDF scan over `2,000` titles ran in `12.22 ms` (Node micro-benchmark, `n=1` run).
 - Live local run of `claude-mem.mjs` against `~/.claude-mem/settings.json` (`n=1` run, 2026-12-30): backed up and updated `settings.json`, warned that running worker PID `2141` kept pre-run settings, and passed `--check` (`exit 0`). *Not measured:* post-restart Haiku observer call/batch-loss reduction over live multi-day usage (worker PID `2141` was left running).
+
+**Only the uninstall is left (`0.70.0`).** Owner decision (2027-01-02): `opencode-claude-mem` is replaced by `opencode-claude-mem-uninstall`; the installer and repair script `claude-mem.mjs` are deleted, so what is written above about them describes earlier versions. It runs only when asked, with `--delete-memory`, and deletes the data folder with no copy. An automatic uninstall after an update was rejected: the repository is public, and it would delete other people's memory without asking them. *Measured on 2027-01-02* (n=1): `--dry-run` on the owner's machine listed 9 processes and 35,199 observations and wrote nothing; the deletion itself was not run there.
